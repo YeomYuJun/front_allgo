@@ -3,7 +3,7 @@ import { nextTick } from 'vue'
 import { describe, it, expect, afterEach } from 'vitest'
 import { createRouter, createMemoryHistory } from 'vue-router'
 import MainLayout from '../MainLayout.vue'
-import { ALGOS } from '../../lib/landingAlgorithms.js'
+import { ALL_LABS } from '../../lib/landingAlgorithms.js'
 
 const Stub = { template: '<div />' }
 
@@ -41,16 +41,17 @@ describe('MainLayout detail header', () => {
     expect(wrapper.get('.algotrigger').attributes('aria-expanded')).toBe('false')
   })
 
-  it('opens dropdown with all ALGOS entries numbered by their landing idx', async () => {
+  it('opens dropdown with all ALL_LABS entries numbered by their landing idx', async () => {
     await mountAt('/bezier')
     await wrapper.get('.algotrigger').trigger('click')
     const items = wrapper.findAll('.algopanel a')
-    expect(items).toHaveLength(ALGOS.length)
+    expect(items).toHaveLength(ALL_LABS.length)
     items.forEach((item, i) => {
-      expect(item.text()).toContain(ALGOS[i].idx)
-      expect(item.attributes('href')).toBe(ALGOS[i].route)
+      expect(item.text()).toContain(ALL_LABS[i].idx)
+      expect(item.attributes('href')).toBe(ALL_LABS[i].route)
     })
-    expect(items[3].text()).toContain('Monte Carlo')
+    expect(items.some((i) => i.text().includes('Monte Carlo'))).toBe(true)
+    expect(items.some((i) => i.text().includes('Sorting'))).toBe(true)
     expect(wrapper.get('.algotrigger').attributes('aria-expanded')).toBe('true')
   })
 

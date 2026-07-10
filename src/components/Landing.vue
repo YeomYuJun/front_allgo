@@ -1,7 +1,7 @@
 <script setup>
 import { ref, computed, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { useRoute } from 'vue-router'
-import { ALGOS } from '../lib/landingAlgorithms.js'
+import { ALGOS, SORTS } from '../lib/landingAlgorithms.js'
 import { makeSaddle, previews } from '../lib/landingViz.js'
 import { prefersReducedMotion } from '../lib/motion.js'
 
@@ -157,7 +157,7 @@ onBeforeUnmount(() => {
         <div class="sec-head reveal">
           <div class="l">
             <span class="tag">Index / Algorithms</span>
-            <h2><span class="num">10</span>Choose a visualization</h2>
+            <h2>Choose a visualization</h2>
           </div>
           <p class="desc">Hover an entry to preview it live, then open the full interactive plotter with controls and camera.</p>
         </div>
@@ -169,7 +169,7 @@ onBeforeUnmount(() => {
               :key="a.key"
               :to="a.route"
               class="algo-row"
-              :class="{ active: a.key === activeKey }"
+              :class="{ active: a.key === activeKey, sub: a.sub }"
               @mouseenter="activate(a.key)"
               @focus="activate(a.key)"
             >
@@ -211,31 +211,33 @@ onBeforeUnmount(() => {
         <div class="sec-head reveal">
           <div class="l">
             <span class="tag">Index / Sortings</span>
-            <h2><span class="num">00</span>Sorting algorithms</h2>
+            <h2>Sorting algorithms</h2>
           </div>
-          <p class="desc">Comparison and distribution sorts, visualized step by step. Currently in development.</p>
+          <p class="desc">Comparison sorts, visualized step by step with live comparison and swap counts.</p>
         </div>
-        <div class="soon-block reveal">
-          <div class="lft">
-            <h3>Sorting visualizations</h3>
-            <p>Bubble, merge, quick, radix and more — animated with live comparison counts and array states. Stay tuned for the next release.</p>
+        <RouterLink :to="SORTS[0].route" class="sort-card reveal">
+          <span class="idx">{{ SORTS[0].idx }}</span>
+          <div class="body">
+            <div class="name">{{ SORTS[0].name }}</div>
+            <div class="meta">{{ SORTS[0].meta }}</div>
           </div>
-          <div class="soon-right">
+          <div class="end">
             <div class="sort-bars">
               <i style="animation-delay:0s"></i><i style="animation-delay:.15s"></i><i style="animation-delay:.3s"></i>
               <i style="animation-delay:.45s"></i><i style="animation-delay:.6s"></i><i style="animation-delay:.75s"></i>
               <i style="animation-delay:.9s"></i>
             </div>
-            <span class="badge">Coming soon</span>
+            <div class="tags"><span class="chip" v-for="t in SORTS[0].tags" :key="t">{{ t }}</span></div>
+            <span class="go">↗</span>
           </div>
-        </div>
+        </RouterLink>
       </section>
     </main>
 
     <footer id="about">
       <div class="wrap">
         <div class="foot-grid">
-          <div class="big reveal">Made for<br>people who think in <span>functions.</span></div>
+          <div class="big reveal">Think in <span>functions.</span></div>
           <div class="foot-right reveal">
             <div class="tag" style="margin-bottom:6px;">Contact</div>
             <a href="mailto:yyj2046@gmail.com">yyj2046@gmail.com</a>
@@ -330,6 +332,11 @@ section { position: relative; z-index: 3; }
 .algo-row .chip { font-family: var(--mono); font-size: 10px; letter-spacing: .05em; color: var(--fg-mute); border: 1px solid var(--line); padding: 4px 8px; border-radius: 20px; white-space: nowrap; }
 .algo-row .go { width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--line-2); display: grid; place-items: center; color: var(--fg-dim); flex: none; transition: background .3s, color .3s, border-color .3s, transform .3s; }
 .algo-row:hover .go, .algo-row.active .go { background: var(--acc); color: var(--bg); border-color: var(--acc); transform: rotate(-45deg); }
+.algo-row.sub { margin-left: 44px; padding-top: 18px; padding-bottom: 18px; }
+.algo-row.sub::before { left: -44px; }
+.algo-row.sub .body .name { font-size: clamp(17px, 1.7vw, 21px); }
+.algo-row.sub .idx { font-size: 12px; }
+.algo-row.sub .go { width: 28px; height: 28px; }
 
 .algo-preview { position: sticky; top: 96px; }
 .pv-frame { border: 1px solid var(--line); border-radius: 14px; background: var(--panel); overflow: hidden; position: relative; }
@@ -349,18 +356,24 @@ section { position: relative; z-index: 3; }
 .pv-meta .pv-open:hover { background: rgba(200, 255, 0, .16); gap: 14px; }
 
 .sortings { padding: 0 0 130px; }
-.soon-block { margin-top: 48px; border: 1px dashed var(--line-2); border-radius: 14px; padding: 60px 48px; display: flex; align-items: center; justify-content: space-between; gap: 30px; background: linear-gradient(180deg, var(--panel), transparent); flex-wrap: wrap; }
-.soon-block .lft h3 { font-size: 26px; font-weight: 600; letter-spacing: -.02em; }
-.soon-block .lft p { color: var(--fg-dim); margin-top: 8px; font-size: 14px; max-width: 48ch; }
-.soon-block .badge { font-family: var(--mono); font-size: 11px; letter-spacing: .16em; text-transform: uppercase; color: var(--fg-mute); border: 1px solid var(--line); padding: 8px 16px; border-radius: 30px; white-space: nowrap; }
-.soon-right { display: flex; align-items: center; gap: 28px; }
+.sort-card { margin-top: 40px; border: 1px solid var(--line); border-radius: 14px; padding: 24px 30px; display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 24px; background: linear-gradient(180deg, var(--panel), transparent); transition: border-color .3s; }
+.sort-card:hover { border-color: var(--line-2); }
+.sort-card .idx { font-family: var(--mono); font-size: 13px; color: var(--fg-mute); }
+.sort-card .body .name { font-size: 22px; font-weight: 600; letter-spacing: -.02em; transition: color .3s; }
+.sort-card:hover .body .name { color: var(--acc); }
+.sort-card .body .meta { font-size: 13.5px; color: var(--fg-dim); margin-top: 6px; }
+.sort-card .end { display: flex; align-items: center; gap: 18px; }
+.sort-card .tags { display: flex; gap: 6px; }
+.sort-card .chip { font-family: var(--mono); font-size: 10px; letter-spacing: .05em; color: var(--fg-mute); border: 1px solid var(--line); padding: 4px 8px; border-radius: 20px; white-space: nowrap; }
+.sort-card .go { width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--line-2); display: grid; place-items: center; color: var(--fg-dim); flex: none; transition: background .3s, color .3s, border-color .3s, transform .3s; }
+.sort-card:hover .go { background: var(--acc); color: var(--bg); border-color: var(--acc); transform: rotate(-45deg); }
 .sort-bars { display: flex; align-items: flex-end; gap: 5px; height: 54px; }
 .sort-bars i { width: 8px; background: var(--line-2); border-radius: 2px; animation: bars 2.4s ease-in-out infinite; }
 @keyframes bars { 0%, 100% { height: 14px; } 50% { height: 48px; background: var(--acc-deep); } }
 
 footer { border-top: 1px solid var(--line); padding: 70px 0 50px; position: relative; z-index: 3; }
 .foot-grid { display: flex; justify-content: space-between; align-items: flex-start; gap: 40px; flex-wrap: wrap; }
-.foot-grid .big { font-size: clamp(30px, 5vw, 60px); font-weight: 700; letter-spacing: -.035em; line-height: .95; }
+.foot-grid .big { font-size: clamp(20px, 2.6vw, 30px); font-weight: 700; letter-spacing: -.03em; line-height: 1.1; }
 .foot-grid .big span { color: var(--fg-mute); }
 .foot-right { text-align: right; display: flex; flex-direction: column; gap: 10px; font-family: var(--mono); font-size: 12px; color: var(--fg-dim); }
 .foot-right a:hover { color: var(--acc); }

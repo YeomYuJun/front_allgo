@@ -24,6 +24,9 @@ export const ALGOS = [
   { key: 'fourier', idx: '02', name: 'Fourier Transform', meta: 'Signals as sums of rotating epicycles',
     eq: 'ƒ(t) = Σ aₙ·sin(nωt)', tags: ['signal', 'harmonics'], route: ROUTES.fourier,
     desc: 'Decompose a waveform into rotating circles and watch the harmonics reconstruct the signal.' },
+  { key: 'fouriertransform', idx: '02-1', sub: true, name: 'Fourier Transform (DFT)', meta: 'Winding machine + real DFT spectrum',
+    eq: 'X(f) = ∫ g(t) e^{-2πift} dt', tags: ['signal', 'spectrum'], route: ROUTES.fouriertransform,
+    desc: 'Wind a signal around the origin; the centre of mass spikes where the winding frequency matches a real component.' },
   { key: 'fractal', idx: '03', name: 'Fractal', meta: 'Recursive, self-similar structure',
     eq: 'z ↦ z² + c', tags: ['recursion', 'L-system'], route: ROUTES.fractal,
     desc: 'Grow self-similar structures through recursion — infinite detail from a single rule.' },
@@ -60,10 +63,12 @@ export const ALGOS = [
   { key: 'greedy', idx: '14', name: 'Greedy Scheduling', meta: 'Interval scheduling / activity selection',
     eq: 'keep if start ≥ last end', tags: ['greedy', 'optimization'], route: ROUTES.greedy,
     desc: 'Scan tasks on a timeline and keep each that fits — only earliest-finish is provably optimal.' },
-  { key: 'fouriertransform', idx: '15', name: 'Fourier Transform (DFT)', meta: 'Winding machine + real DFT spectrum',
-    eq: 'X(f) = ∫ g(t) e^{-2πift} dt', tags: ['signal', 'spectrum'], route: ROUTES.fouriertransform,
-    desc: 'Wind a signal around the origin; the centre of mass spikes where the winding frequency matches a real component — confirmed by a backend DFT.' },
-  { key: 'sorting', idx: '16', name: 'Sorting', meta: 'Bubble vs merge vs quick, comparison by comparison',
+]
+
+export const SORTS = [
+  { key: 'sorting', idx: '01', name: 'Sorting', meta: 'Bubble vs merge vs quick, comparison by comparison',
     eq: 'O(n²)  vs  O(n log n)', tags: ['sorting', 'complexity'], route: ROUTES.sorting,
     desc: 'Race three sorting strategies over the same array and count every comparison and swap live.' },
 ]
+
+export const ALL_LABS = [...ALGOS, ...SORTS]

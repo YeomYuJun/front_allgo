@@ -1,7 +1,7 @@
 <script setup>
 import { computed, ref, watch, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute } from 'vue-router'
-import { ALGOS } from '../lib/landingAlgorithms.js'
+import { ALL_LABS } from '../lib/landingAlgorithms.js'
 
 const route = useRoute()
 const isLanding = computed(() => route.path === '/')
@@ -15,14 +15,14 @@ function onApiError(e) {
   toastTimer = setTimeout(() => { apiError.value = '' }, 4000)
 }
 
-// 항목·순서·번호·경로는 ALGOS 정본에서 파생하고, 드롭다운 라벨만 짧은 표기로 바꾼다
+// 항목·순서·번호·경로는 ALL_LABS 정본에서 파생하고, 드롭다운 라벨만 짧은 표기로 바꾼다
 const SHORT_LABELS = {
   plotter: 'Plotter', fourier: 'Fourier', fractal: 'Fractal', montecarlo: 'Monte Carlo',
   bezier: 'Bezier', flowfield: 'Flow', life: 'Life', lissajous: 'Lissajous',
   pendulum: 'Pendulum', voronoi: 'Voronoi', bfs: 'BFS', dp: 'DP', dfs: 'DFS',
   greedy: 'Greedy', fouriertransform: 'FFT', sorting: 'Sorting',
 }
-const links = ALGOS.map((a) => ({ to: a.route, label: SHORT_LABELS[a.key] || a.name, idx: a.idx }))
+const links = ALL_LABS.map((a) => ({ to: a.route, label: SHORT_LABELS[a.key] || a.name, idx: a.idx }))
 
 const menuOpen = ref(false)
 const menuRef = ref(null)
