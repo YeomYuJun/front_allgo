@@ -100,7 +100,7 @@ function applyPreset(p) {
 
 <template>
   <AlgorithmLayout
-    index="11" title="Breadth-First Search"
+    index="C1" title="Breadth-First Search"
     subtitle="격자 미로 최단경로 — frontier가 파동처럼 번지고, goal에 닿으면 최단경로를 역추적한다. 벽을 칠하고 S·G를 옮긴 뒤 Run."
     :tags="['graph', 'pathfinding', 'BFS', 'interactive']" eq="dist(v) = dist(u) + 1">
     <template #viewport>

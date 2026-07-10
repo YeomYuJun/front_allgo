@@ -93,7 +93,7 @@ function applyPreset(p) {
 
 <template>
   <AlgorithmLayout
-    index="13" title="Depth-First Search"
+    index="C3" title="Depth-First Search"
     subtitle="스택을 따라 한 방향으로 깊이 파고들다 막다른 길에서 되돌아온다 — 찾은 경로가 최단은 아니다. 벽·S·G 편집 후 Run."
     :tags="['DFS', 'backtracking', 'graph', 'interactive']" eq="explore deep · backtrack on dead end">
     <template #viewport>

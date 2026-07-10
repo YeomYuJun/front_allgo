@@ -69,7 +69,7 @@ function applyPreset(p) {
 
 <template>
   <AlgorithmLayout
-    index="12" title="Dynamic Programming"
+    index="C2" title="Dynamic Programming"
     subtitle="격자를 셀 단위로 채워 최적 경로를 구하고, 역추적으로 경로를 복원한다. 셀을 클릭해 값을 바꾸고 Run."
     :tags="['DP', 'optimization', 'grid', 'interactive']" eq="dp[r][c] = a[r][c] + best(↑,←)">
     <template #viewport>

@@ -71,7 +71,7 @@ function applyPreset(p) {
 
 <template>
   <AlgorithmLayout
-    index="14" title="Greedy Scheduling"
+    index="C4" title="Greedy Scheduling"
     subtitle="타임라인 위 task를 전략 순서로 스캔하며 직전 선택과 안 겹치면 채택한다 — earliest-finish만이 최적. 전략을 바꿔 탐욕이 실패하는 걸 보라."
     :tags="['greedy', 'scheduling', 'optimization', 'interactive']" eq="keep if start ≥ last end">
     <template #viewport>
