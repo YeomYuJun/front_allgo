@@ -832,6 +832,148 @@ function makeSorting(canvas) {
   };
 }
 
+/* ---------------- Classic algorithm cards (ambient mini loops) ---------------- */
+const CARD_BASE = '#0e1524';
+
+function colA(hex, a) {
+  const n = parseInt(hex.slice(1), 16);
+  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
+}
+
+function cardGrid(W, H, cols, rows) {
+  const pad = 14;
+  const cell = Math.floor(Math.min((W - pad * 2) / cols, (H - pad * 2) / rows));
+  return { cell, ox: Math.round((W - cell * cols) / 2), oy: Math.round((H - cell * rows) / 2) };
+}
+
+function dfsCardEvents(cols, rows) {
+  const vis = new Uint8Array(cols * rows), ev = [], idx = (c, r) => r * cols + c;
+  vis[idx(1, 1)] = 1; ev.push({ t: 0, c: 1, r: 1 });
+  const stack = [[1, 1]];
+  const dirs = [[1, 0], [0, 1], [-1, 0], [0, -1]];
+  while (stack.length) {
+    const [c, r] = stack[stack.length - 1];
+    const opts = dirs.map(([dc, dr]) => [c + dc, r + dr])
+      .filter(([nc, nr]) => nc >= 0 && nc < cols && nr >= 0 && nr < rows && !vis[idx(nc, nr)]);
+    if (opts.length) {
+      const n = opts[(Math.random() * opts.length) | 0];
+      vis[idx(n[0], n[1])] = 1; ev.push({ t: 0, c: n[0], r: n[1] }); stack.push(n);
+    } else { ev.push({ t: 1 }); stack.pop(); }
+  }
+  return ev;
+}
+
+function cardInit(kind) {
+  if (kind === 'bfs') return { cols: 13, rows: 10, sx: 2, sy: 5 };
+  if (kind === 'dfs') { const cols = 11, rows = 8; return { cols, rows, ev: dfsCardEvents(cols, rows) }; }
+  if (kind === 'dp') {
+    const cols = 8, rows = 6; const path = []; let c = 0, r = 0; path.push([0, 0]);
+    while (c < cols - 1 || r < rows - 1) {
+      if (c === cols - 1) r++; else if (r === rows - 1) c++; else if (Math.random() < 0.5) c++; else r++;
+      path.push([c, r]);
+    }
+    return { cols, rows, path: new Set(path.map((p) => p[1] * cols + p[0])) };
+  }
+  if (kind === 'greedy') {
+    const tasks = [];
+    for (let i = 0; i < 5; i++) { const st = Math.random() * 0.7; tasks.push({ s: st, e: Math.min(1, st + 0.12 + Math.random() * 0.3), row: i }); }
+    const ord = tasks.map((_, i) => i).sort((i, j) => tasks[i].e - tasks[j].e);
+    let last = -1; const acc = {};
+    ord.forEach((i) => { if (tasks[i].s >= last) { acc[i] = true; last = tasks[i].e; } else acc[i] = false; });
+    return { tasks, acc };
+  }
+  return {};
+}
+
+const CARD_DRAW = {
+  bfs(ctx, W, H, t, s) {
+    const { cell, ox, oy } = cardGrid(W, H, s.cols, s.rows);
+    const maxR = Math.hypot(s.cols, s.rows), rad = (t * 1.05) % (maxR + 1.6);
+    for (let r = 0; r < s.rows; r++) for (let c = 0; c < s.cols; c++) {
+      const x = ox + c * cell, y = oy + r * cell, d = Math.hypot(c - s.sx, r - s.sy);
+      ctx.fillStyle = CARD_BASE; ctx.fillRect(x, y, cell - 2, cell - 2);
+      if (d <= rad) {
+        const tt = Math.min(1, d / maxR); const front = rad - d < 0.95;
+        ctx.fillStyle = front ? s.col : `rgba(${(20 + tt * 40) | 0},${(90 + tt * 118) | 0},${(120 + tt * 135) | 0},0.85)`;
+        ctx.fillRect(x, y, cell - 2, cell - 2);
+      }
+    }
+    ctx.fillStyle = s.col; ctx.fillRect(ox + s.sx * cell, oy + s.sy * cell, cell - 2, cell - 2);
+  },
+  dfs(ctx, W, H, t, s) {
+    const { cell, ox, oy } = cardGrid(W, H, s.cols, s.rows);
+    ctx.fillStyle = CARD_BASE;
+    for (let r = 0; r < s.rows; r++) for (let c = 0; c < s.cols; c++) ctx.fillRect(ox + c * cell, oy + r * cell, cell - 2, cell - 2);
+    const head = Math.floor((t * 7) % (s.ev.length + 24));
+    const stack = [];
+    for (let k = 0; k < head && k < s.ev.length; k++) { const e = s.ev[k]; if (e.t === 0) stack.push([e.c, e.r]); else stack.pop(); }
+    if (stack.length > 1) {
+      ctx.strokeStyle = s.col; ctx.lineWidth = Math.max(2, cell * 0.32); ctx.lineJoin = 'round'; ctx.lineCap = 'round'; ctx.beginPath();
+      stack.forEach((p, i) => {
+        const cx = ox + p[0] * cell + cell / 2 - 1, cy = oy + p[1] * cell + cell / 2 - 1;
+        if (i) ctx.lineTo(cx, cy); else ctx.moveTo(cx, cy);
+      });
+      ctx.stroke();
+    }
+    if (stack.length) {
+      const h = stack[stack.length - 1];
+      ctx.fillStyle = '#fff'; ctx.beginPath();
+      ctx.arc(ox + h[0] * cell + cell / 2 - 1, oy + h[1] * cell + cell / 2 - 1, Math.max(2.5, cell * 0.22), 0, 7); ctx.fill();
+    }
+  },
+  dp(ctx, W, H, t, s) {
+    const { cell, ox, oy } = cardGrid(W, H, s.cols, s.rows), total = s.cols * s.rows;
+    const filled = Math.floor((t * 9) % (total + 18));
+    for (let r = 0; r < s.rows; r++) for (let c = 0; c < s.cols; c++) {
+      const x = ox + c * cell, y = oy + r * cell, fi = r * s.cols + c, isF = fi < filled, onP = s.path.has(fi) && filled >= total;
+      ctx.fillStyle = onP ? colA(s.col, 0.9) : isF ? colA(s.col, 0.16) : CARD_BASE;
+      ctx.fillRect(x, y, cell - 2, cell - 2);
+      if (fi === filled - 1 && filled <= total) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; ctx.strokeRect(x + 1, y + 1, cell - 4, cell - 4); }
+    }
+  },
+  greedy(ctx, W, H, t, s) {
+    const pad = 16, top = 14, bot = H - 18, lh = (bot - top) / s.tasks.length;
+    const scan = (t * 0.34) % 1.35;
+    ctx.strokeStyle = 'rgba(255,255,255,0.12)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(pad, bot + 6); ctx.lineTo(W - pad, bot + 6); ctx.stroke();
+    const xOf = (v) => pad + v * (W - pad * 2);
+    s.tasks.forEach((tk) => {
+      const y = top + tk.row * lh + lh * 0.2, bh = lh * 0.6, x0 = xOf(tk.s), x1 = xOf(tk.e), decided = tk.e <= scan || tk.s < scan;
+      let fill = 'rgba(255,255,255,0.05)', stroke = 'rgba(255,255,255,0.16)';
+      if (decided) {
+        if (s.acc[tk.row]) { fill = colA(s.col, 0.9); stroke = s.col; }
+        else { fill = 'rgba(150,60,60,0.18)'; stroke = 'rgba(190,80,80,0.5)'; }
+      }
+      ctx.fillStyle = fill; ctx.strokeStyle = stroke; ctx.lineWidth = 1.2;
+      const rr = Math.min(4, bh / 2);
+      ctx.beginPath(); ctx.moveTo(x0 + rr, y); ctx.arcTo(x1, y, x1, y + bh, rr); ctx.arcTo(x1, y + bh, x0, y + bh, rr);
+      ctx.arcTo(x0, y + bh, x0, y, rr); ctx.arcTo(x0, y, x1, y, rr); ctx.closePath(); ctx.fill(); ctx.stroke();
+    });
+    const sx = xOf(scan);
+    ctx.strokeStyle = colA(s.col, 0.55); ctx.setLineDash([4, 3]); ctx.lineWidth = 1.4; ctx.beginPath();
+    ctx.moveTo(sx, top - 4); ctx.lineTo(sx, bot + 2); ctx.stroke(); ctx.setLineDash([]);
+  },
+};
+
+export function makeClassicCard(canvas, kind, col) {
+  const ctx = canvas.getContext('2d');
+  let dpr = 1, W = 0, H = 0, lastW = -1;
+  function size() {
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    W = canvas.clientWidth; H = canvas.clientHeight;
+    canvas.width = Math.max(1, (W * dpr) | 0); canvas.height = Math.max(1, (H * dpr) | 0);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  const s = cardInit(kind); s.col = col;
+  return {
+    draw(t) {
+      if (canvas.clientWidth !== lastW) { size(); lastW = canvas.clientWidth; }
+      if (!W || !H) return;
+      ctx.clearRect(0, 0, W, H);
+      CARD_DRAW[kind](ctx, W, H, t, s);
+    },
+  };
+}
+
 export { makeSaddle };
 
 export const previews = {

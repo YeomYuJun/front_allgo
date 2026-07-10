@@ -2,8 +2,9 @@
 import { ref, computed, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { useRoute } from 'vue-router'
 import { ALGOS, SORTS } from '../lib/landingAlgorithms.js'
-import { makeSaddle, previews } from '../lib/landingViz.js'
+import { makeSaddle, previews, makeClassicCard } from '../lib/landingViz.js'
 import { prefersReducedMotion } from '../lib/motion.js'
+import { tokenColor } from '../lib/theme.js'
 
 const route = useRoute()
 
@@ -12,8 +13,11 @@ const algoSecRef = ref(null)
 const heroCanvas = ref(null)
 const previewCanvas = ref(null)
 
+const indexAlgos = ALGOS.filter((a) => !a.classic)
+const classicAlgos = ALGOS.filter((a) => a.classic)
+
 const activeKey = ref('plotter')
-const active = computed(() => ALGOS.find((a) => a.key === activeKey.value) || ALGOS[0])
+const active = computed(() => indexAlgos.find((a) => a.key === activeKey.value) || indexAlgos[0])
 const navScrolled = ref(false)
 const pvStat = ref('')
 const hudTheta = ref('0.00')
@@ -50,6 +54,23 @@ function onMouseMove(e) {
   const x = ((e.clientX / window.innerWidth) * 4 - 2).toFixed(1)
   const y = ((e.clientY / window.innerHeight) * -4 + 2).toFixed(1)
   hudCur.value = `${x}, ${y}`
+}
+
+const classicSecRef = ref(null)
+const classicCanvases = []
+let cardPreviews = []
+let cardsActive = false
+let cardRaf = null
+let cardObserver = null
+
+function setCardCanvas(el, i) { if (el) classicCanvases[i] = el }
+
+function cardLoop() {
+  if (cardsActive && document.visibilityState === 'visible') {
+    const t = performance.now() / 1000
+    for (const p of cardPreviews) p.draw(t)
+  }
+  cardRaf = requestAnimationFrame(cardLoop)
 }
 
 function revealCheck() {
@@ -94,6 +115,18 @@ onMounted(() => {
   }), { threshold: 0.05 })
   if (algoSecRef.value) observer.observe(algoSecRef.value)
 
+  const cardCol = tokenColor('--pal-cyan', '#54d0ff')
+  cardPreviews = classicAlgos
+    .map((a, i) => (classicCanvases[i] ? makeClassicCard(classicCanvases[i], a.draw, cardCol) : null))
+    .filter(Boolean)
+  if (prefersReducedMotion()) {
+    requestAnimationFrame(() => { for (const p of cardPreviews) p.draw(8) })
+  } else {
+    cardObserver = new IntersectionObserver((entries) => entries.forEach((e) => { cardsActive = e.isIntersecting }), { threshold: 0.02 })
+    if (classicSecRef.value) cardObserver.observe(classicSecRef.value)
+    cardRaf = requestAnimationFrame(cardLoop)
+  }
+
   if (route.hash) nextTick(() => scrollToId(route.hash.slice(1)))
 })
 
@@ -107,6 +140,8 @@ onBeforeUnmount(() => {
   window.removeEventListener('resize', revealCheck)
   document.removeEventListener('visibilitychange', revealCheck)
   if (observer) observer.disconnect()
+  if (cardRaf) cancelAnimationFrame(cardRaf)
+  if (cardObserver) cardObserver.disconnect()
 })
 </script>
 
@@ -165,11 +200,12 @@ onBeforeUnmount(() => {
         <div class="algo-layout">
           <div class="algo-list">
             <RouterLink
-              v-for="a in ALGOS"
+              v-for="a in indexAlgos"
               :key="a.key"
               :to="a.route"
               class="algo-row"
               :class="{ active: a.key === activeKey, sub: a.sub }"
+              :data-theme="a.theme || null"
               @mouseenter="activate(a.key)"
               @focus="activate(a.key)"
             >
@@ -185,7 +221,7 @@ onBeforeUnmount(() => {
             </RouterLink>
           </div>
 
-          <aside class="algo-preview">
+          <aside class="algo-preview" :data-theme="active.theme || null">
             <div class="pv-frame">
               <div class="pv-top">
                 <span class="tag">{{ active.name.toLowerCase() }}</span>
@@ -207,6 +243,27 @@ onBeforeUnmount(() => {
         </div>
       </section>
 
+      <section class="classic wrap" id="classic" ref="classicSecRef">
+        <div class="sec-head reveal">
+          <div class="l">
+            <span class="tag">Index / Algorithms</span>
+            <h2>Classic algorithms</h2>
+          </div>
+          <p class="desc">The textbook problems, rebuilt as live games — paint a maze, fill a table, schedule a timeline. Step through each one or let it run.</p>
+        </div>
+        <div class="algo-cards">
+          <RouterLink v-for="(a, i) in classicAlgos" :key="a.key" :to="a.route" class="acard reveal">
+            <div class="ac-canvas"><span class="ac-idx">/ {{ a.idx }}</span><canvas :ref="(el) => setCardCanvas(el, i)"></canvas></div>
+            <div class="ac-body">
+              <div class="ac-name">{{ a.name }}</div>
+              <div class="ac-meta">{{ a.cardDesc }}</div>
+              <div class="ac-eq">{{ a.eq }}</div>
+              <div class="ac-open">Open <span>↗</span></div>
+            </div>
+          </RouterLink>
+        </div>
+      </section>
+
       <section class="sortings wrap" id="sortings">
         <div class="sec-head reveal">
           <div class="l">
@@ -215,7 +272,7 @@ onBeforeUnmount(() => {
           </div>
           <p class="desc">Comparison sorts, visualized step by step with live comparison and swap counts.</p>
         </div>
-        <RouterLink :to="SORTS[0].route" class="sort-card reveal">
+        <RouterLink :to="SORTS[0].route" class="sort-card reveal" :data-theme="SORTS[0].theme || null">
           <span class="idx">{{ SORTS[0].idx }}</span>
           <div class="body">
             <div class="name">{{ SORTS[0].name }}</div>
@@ -354,6 +411,27 @@ section { position: relative; z-index: 3; }
 .pv-meta .pv-desc { color: var(--fg-dim); font-size: 14px; line-height: 1.6; margin-top: 14px; }
 .pv-meta .pv-open { margin-top: 22px; display: inline-flex; align-items: center; gap: 10px; font-family: var(--mono); font-size: 12px; color: var(--acc); letter-spacing: .04em; border: 1px solid var(--acc-ghost); background: var(--acc-ghost); padding: 11px 18px; border-radius: 8px; transition: background .2s, gap .2s; }
 .pv-meta .pv-open:hover { background: rgba(200, 255, 0, .16); gap: 14px; }
+
+.algo-row[data-theme="amber"], .algo-preview[data-theme="amber"], .sort-card[data-theme="amber"] { --acc: var(--pal-amber); --acc-deep: #d9a437; --acc-ghost: rgba(255,200,87,.12); --theme-rot: -35deg; }
+.algo-row[data-theme="cyan"], .algo-preview[data-theme="cyan"], .sort-card[data-theme="cyan"] { --acc: var(--pal-cyan); --acc-deep: #2fa8d8; --acc-ghost: rgba(84,208,255,.10); --theme-rot: 122deg; }
+#previewCanvas { filter: hue-rotate(var(--theme-rot, 0deg)); }
+
+.classic { position: relative; padding: 110px 0 120px; }
+.classic::before { content: ""; position: absolute; top: 0; bottom: 0; left: 50%; width: 100vw; transform: translateX(-50%); background: var(--bg-2); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); z-index: -1; }
+.algo-cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 18px; margin-top: 52px; }
+.acard { --card-acc: var(--pal-cyan); display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); overflow: hidden; transition: transform .3s cubic-bezier(.2,.7,.2,1), border-color .3s, box-shadow .3s; }
+.acard:hover { transform: translateY(-4px); border-color: color-mix(in srgb, var(--card-acc) 45%, transparent); box-shadow: 0 16px 40px rgba(0,0,0,.42); }
+.acard .ac-canvas { position: relative; aspect-ratio: 4/3; background: radial-gradient(circle at 50% 45%, color-mix(in srgb, var(--card-acc) 6%, transparent), transparent 62%), var(--bg); border-bottom: 1px solid var(--line); }
+.acard canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.acard .ac-idx { position: absolute; top: 12px; left: 14px; font-family: var(--mono); font-size: 11px; color: var(--fg-mute); letter-spacing: .1em; z-index: 2; }
+.acard .ac-body { padding: 18px 18px 20px; display: flex; flex-direction: column; gap: 9px; flex: 1; }
+.acard .ac-name { font-size: 17px; font-weight: 600; letter-spacing: -.01em; line-height: 1.15; }
+.acard .ac-meta { font-size: 12.5px; color: var(--fg-dim); line-height: 1.5; flex: 1; }
+.acard .ac-eq { font-family: var(--mono); font-size: 11px; color: var(--card-acc); letter-spacing: .01em; }
+.acard .ac-open { margin-top: 4px; display: inline-flex; align-items: center; gap: 8px; font-family: var(--mono); font-size: 11.5px; color: var(--fg-mute); letter-spacing: .05em; transition: color .25s, gap .25s; }
+.acard:hover .ac-open { color: var(--card-acc); gap: 13px; }
+@media (max-width: 900px) { .algo-cards { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 560px) { .algo-cards { grid-template-columns: 1fr; } }
 
 .sortings { padding: 0 0 130px; }
 .sort-card { margin-top: 40px; border: 1px solid var(--line); border-radius: 14px; padding: 24px 30px; display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 24px; background: linear-gradient(180deg, var(--panel), transparent); transition: border-color .3s; }
