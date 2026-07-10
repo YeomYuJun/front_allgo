@@ -148,7 +148,7 @@ function applyPreset(p) {
 
     <template #explain>
       <div class="ex-head">
-        <p>너비 우선 탐색은 시작점에서 같은 거리의 셀을 한 겹씩 동심원처럼 확장한다. 가중치 없는 격자에서 goal에 처음 닿는 순간이 곧 최단경로이며, 부모 링크를 거꾸로 따라가면 그 경로가 복원된다. 연산은 백엔드가 한 번에 수행하고, 화면은 그 결과(방문 순서·거리·경로)를 재생할 뿐이다.</p>
+        <p>너비 우선 탐색은 시작점에서 같은 거리의 셀을 한 겹씩 동심원처럼 확장한다. 가중치 없는 격자에서 goal에 처음 닿는 순간이 곧 최단경로이며, 부모 링크를 거꾸로 따라가면 그 경로가 복원된다.</p>
       </div>
       <ApplicationCards :cards="APP_CARDS" @apply="applyPreset" />
     </template>

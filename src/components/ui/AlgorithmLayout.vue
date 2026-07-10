@@ -1,7 +1,7 @@
 <script setup>
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
-import { ALGOS } from '../../lib/landingAlgorithms.js'
+import { ALL_LABS } from '../../lib/landingAlgorithms.js'
 
 defineProps({
   index: { type: String, default: '' },
@@ -12,9 +12,9 @@ defineProps({
 })
 
 const route = useRoute()
-const pos = computed(() => ALGOS.findIndex((a) => a.route === route.path))
-const prevAlgo = computed(() => (pos.value < 0 ? null : ALGOS[(pos.value - 1 + ALGOS.length) % ALGOS.length]))
-const nextAlgo = computed(() => (pos.value < 0 ? null : ALGOS[(pos.value + 1) % ALGOS.length]))
+const pos = computed(() => ALL_LABS.findIndex((a) => a.route === route.path))
+const prevAlgo = computed(() => (pos.value < 0 ? null : ALL_LABS[(pos.value - 1 + ALL_LABS.length) % ALL_LABS.length]))
+const nextAlgo = computed(() => (pos.value < 0 ? null : ALL_LABS[(pos.value + 1) % ALL_LABS.length]))
 </script>
 
 <template>
@@ -36,11 +36,12 @@ const nextAlgo = computed(() => (pos.value < 0 ? null : ALGOS[(pos.value + 1) % 
     </header>
 
     <div class="workspace">
-      <div class="viewport"><slot name="viewport" /></div>
+      <div class="main-col">
+        <div class="viewport"><slot name="viewport" /></div>
+        <section v-if="$slots.explain" class="explain"><slot name="explain" /></section>
+      </div>
       <div class="controls"><slot name="controls" /></div>
     </div>
-
-    <section v-if="$slots.explain" class="explain"><slot name="explain" /></section>
 
     <nav v-if="prevAlgo && nextAlgo" class="pager" aria-label="Lab navigation">
       <RouterLink :to="prevAlgo.route" class="pg prev">
@@ -69,9 +70,10 @@ const nextAlgo = computed(() => (pos.value < 0 ? null : ALGOS[(pos.value + 1) % 
 .chip{font-family:var(--mono);font-size:10.5px;letter-spacing:.05em;color:var(--fg-mute);border:1px solid var(--line);padding:5px 11px;border-radius:20px;}
 .eqbig{font-family:var(--serif);font-style:italic;font-size:clamp(22px,3vw,34px);color:var(--acc);white-space:nowrap;}
 .workspace{display:grid;grid-template-columns:1.55fr 1fr;gap:24px;margin-top:34px;align-items:start;}
+.main-col{display:flex;flex-direction:column;gap:22px;min-width:0;}
 .viewport{border:1px solid var(--line);border-radius:14px;background:var(--panel);overflow:hidden;position:relative;}
 .controls{display:flex;flex-direction:column;gap:16px;}
-.explain{padding:80px 0 20px;}
+.explain{padding:4px 2px 8px;}
 .pager{display:flex;align-items:center;justify-content:space-between;gap:20px;border-top:1px solid var(--line);margin-top:40px;padding:26px 0 6px;}
 .pg{display:flex;flex-direction:column;gap:5px;min-width:0;}
 .pg .dir{font-family:var(--mono);font-size:10.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--fg-mute);transition:color .2s;}

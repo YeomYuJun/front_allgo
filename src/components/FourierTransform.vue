@@ -71,8 +71,8 @@ function applyPreset(p) {
 
 <template>
   <AlgorithmLayout
-    index="15" title="Fourier Transform"
-    subtitle="신호를 원점 주위로 감아 중심 질량이 스파이크하는 주파수를 찾는다. 성분을 편집하면 백엔드 DFT가 권위있는 스펙트럼을 반환한다."
+    index="02-1" title="Fourier Transform"
+    subtitle="신호를 원점 주위로 감아, 중심 질량이 치솟는 지점에서 숨어 있는 주파수를 찾아낸다."
     :tags="['signal', 'spectrum', 'DFT', 'interactive']" eq="X(f) = Σ g(t)·e^(-2πift)">
     <template #viewport>
       <AlgoViewport>
@@ -120,7 +120,7 @@ function applyPreset(p) {
 
     <template #explain>
       <div class="ex-head">
-        <p>신호를 원점 주위로 감으면 중심 질량이 진짜 성분 주파수에서 급등한다. 이 시각적 직관이 푸리에 변환의 본질이다. 성분 목록을 편집하면 백엔드 DFT가 권위있는 스펙트럼을 계산해 반환하고, 와인딩/COM 패널은 FE에서 기하학적으로 일러스트레이션한다.</p>
+        <p>신호를 원점 주위로 감으면 중심 질량이 진짜 성분 주파수에서 급등한다. 이 시각적 직관이 푸리에 변환의 본질이다. 성분 목록을 편집하면 스펙트럼이 다시 계산되어, 와인딩에서 본 직관을 수치로 확인할 수 있다.</p>
       </div>
       <ApplicationCards :cards="APP_CARDS" @apply="applyPreset" />
     </template>

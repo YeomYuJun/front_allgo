@@ -137,7 +137,7 @@ function applyPreset(p) {
 
     <template #explain>
       <div class="ex-head">
-        <p>깊이 우선 탐색은 스택에서 꺼낸 셀에서 갈 수 있는 방향을 하나씩 밀어 넣으며 끝까지 파고든다. 막다른 길에 닿으면 스택을 되감아 다른 분기를 탐색한다. 연산은 백엔드가 한 번에 수행하고, 화면은 그 결과(push/pop 이벤트·경로)를 재생할 뿐이다.</p>
+        <p>깊이 우선 탐색은 스택에서 꺼낸 셀에서 갈 수 있는 방향을 하나씩 밀어 넣으며 끝까지 파고든다. 막다른 길에 닿으면 스택을 되감아 다른 분기를 탐색한다. 이렇게 찾은 경로가 최단이라는 보장은 없다.</p>
       </div>
       <ApplicationCards :cards="APP_CARDS" @apply="applyPreset" />
     </template>

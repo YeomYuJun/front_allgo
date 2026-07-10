@@ -111,7 +111,7 @@ function applyPreset(p) {
 
     <template #explain>
       <div class="ex-head">
-        <p>동적 프로그래밍은 왼쪽 위에서 출발해 오른쪽·아래로만 이동할 수 있는 로봇 경로를 최적화한다. 각 셀의 값은 grid[r][c]에 위 또는 왼쪽 중 더 좋은 값을 더해 확정되고, 역추적으로 최적 경로를 복원한다. 연산은 백엔드가 수행하고, 화면은 dp 테이블 채우기와 경로 복원을 재생할 뿐이다.</p>
+        <p>큰 문제를 겹치는 부분 문제로 쪼개고, 한 번 구한 답은 저장해 다시 쓴다. 이 격자에서는 왼쪽 위에서 오른쪽·아래로만 이동하며, 각 셀의 최적값은 위/왼쪽 중 더 좋은 값에 자신의 값을 더해 확정된다. 표가 모두 채워지면 역추적이 최적 경로를 복원한다.</p>
         <p class="morelink"><RouterLink to="/problems/knapsack">실전 문제로: 평범한 배낭 (백준 12865) →</RouterLink></p>
       </div>
       <ApplicationCards :cards="APP_CARDS" @apply="applyPreset" />
