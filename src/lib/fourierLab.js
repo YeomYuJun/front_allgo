@@ -6,14 +6,15 @@
    the FE as illustrative geometry per spec.
    ============================================================ */
 
-import { accent } from './theme.js'
+import { accent, accentA } from './theme.js'
 
-const ACC = accent();
+let ACC = accent();
 const DUR = 2;          // signal window, seconds
 const NS = 480;         // integration / path samples
 const FMIN = 0.5, FMAX = 14;   // winding-frequency sweep range (Hz)
 
 export function createFourierLab(canvas, opts) {
+  ACC = accent();
   opts = opts || {};
   const ctx = canvas.getContext("2d");
   let dpr = 1, W = 0, H = 0;
@@ -79,7 +80,7 @@ export function createFourierLab(canvas, opts) {
     ctx.stroke();
     // scan dot
     const tx = x + trace * w, tt = trace * DUR;
-    ctx.strokeStyle = "rgba(200,255,0,.25)"; ctx.lineWidth = 1;
+    ctx.strokeStyle = accentA(0.25); ctx.lineWidth = 1;
     ctx.beginPath(); ctx.moveTo(tx, y + 4); ctx.lineTo(tx, y + h - 4); ctx.stroke();
     ctx.fillStyle = ACC; ctx.beginPath(); ctx.arc(tx, cy - g(tt) * sc, 3.2, 0, Math.PI * 2); ctx.fill();
     panelLabel("TIME DOMAIN  ·  ƒ(t)", x, y - 6);
@@ -108,7 +109,7 @@ export function createFourierLab(canvas, opts) {
           ctx.beginPath(); ctx.moveTo(px, py);
         }
       }
-      ctx.strokeStyle = "rgba(200,255,0,.16)"; ctx.stroke();
+      ctx.strokeStyle = accentA(0.16); ctx.stroke();
       // tracing dot
       const tt = trace * DUR, v = g(tt), ang = 2 * Math.PI * st.windF * tt;
       ctx.fillStyle = ACC;
@@ -140,7 +141,7 @@ export function createFourierLab(canvas, opts) {
       ctx.stroke();
       // fill under curve
       ctx.lineTo(fx(FMAX), baseY); ctx.lineTo(fx(FMIN), baseY); ctx.closePath();
-      ctx.fillStyle = "rgba(200,255,0,.08)"; ctx.fill();
+      ctx.fillStyle = accentA(0.08); ctx.fill();
       // peak ticks
       ctx.fillStyle = "rgba(255,255,255,.55)"; ctx.font = "9px 'Space Mono',monospace"; ctx.textAlign = "center";
       peaks.forEach(pf => {

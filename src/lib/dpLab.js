@@ -4,11 +4,12 @@
 import { randomGrid, cycleValue } from './dpGrid.js'
 import { makeTicker } from './clock.js'
 
-import { accent } from './theme.js'
+import { accent, accentA } from './theme.js'
 
-const ACC = accent()
+let ACC = accent()
 
 export function createDpLab(canvas, opts = {}) {
+  ACC = accent()
   const ctx = canvas.getContext('2d')
   const onStat = opts.onStat || null
   const onEdit = opts.onEdit || null
@@ -68,11 +69,11 @@ export function createDpLab(canvas, opts = {}) {
       const fi = r * n + c
       const isFilled = phase !== 'idle' && fillIndex(r, c) < filled
       const onPath = pathSet.has(fi)
-      ctx.fillStyle = onPath ? 'rgba(200,255,0,0.16)' : isFilled ? 'rgba(60,80,40,0.32)' : '#0e1013'
+      ctx.fillStyle = onPath ? accentA(0.16) : isFilled ? accentA(0.13) : '#0e1013'
       ctx.fillRect(x, y, cell - 2, cell - 2)
       if (onPath) { ctx.strokeStyle = ACC; ctx.lineWidth = 2; ctx.strokeRect(x + 1, y + 1, cell - 4, cell - 4) }
       // gold value (top-left small)
-      ctx.fillStyle = onPath ? 'rgba(200,255,0,0.7)' : 'rgba(154,158,164,0.7)'
+      ctx.fillStyle = onPath ? accentA(0.7) : 'rgba(154,158,164,0.7)'
       ctx.font = `${Math.max(9, Math.round(cell * 0.2))}px 'Space Mono', monospace`
       ctx.textAlign = 'left'; ctx.textBaseline = 'top'
       ctx.fillText(grid[r][c], x + 5, y + 4)
@@ -85,7 +86,7 @@ export function createDpLab(canvas, opts = {}) {
         // choice arrow
         const s = from[r] && from[r][c]
         if (s && cell >= 40) {
-          ctx.strokeStyle = onPath ? ACC : 'rgba(200,255,0,0.4)'; ctx.lineWidth = 1.5
+          ctx.strokeStyle = onPath ? ACC : accentA(0.4); ctx.lineWidth = 1.5
           ctx.beginPath()
           if (s === 'up') { ctx.moveTo(x + cell / 2, y + 4); ctx.lineTo(x + cell / 2, y + 13); ctx.moveTo(x + cell / 2 - 3, y + 9); ctx.lineTo(x + cell / 2, y + 4); ctx.lineTo(x + cell / 2 + 3, y + 9) }
           else { ctx.moveTo(x + 4, y + cell / 2); ctx.lineTo(x + 14, y + cell / 2); ctx.moveTo(x + 9, y + cell / 2 - 3); ctx.lineTo(x + 4, y + cell / 2); ctx.lineTo(x + 9, y + cell / 2 + 3) }

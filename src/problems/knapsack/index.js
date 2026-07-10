@@ -1,6 +1,6 @@
-import { accent } from '../../lib/theme.js'
+import { accent, accentA } from '../../lib/theme.js'
 
-const ACC = accent()
+let ACC = accent()
 
 // 캔버스 레이아웃: 왼쪽 아이템 목록 + 오른쪽 DP 테이블. draw와 클릭 판정이 공유한다.
 function geom(W, H, input, capacity) {
@@ -34,6 +34,7 @@ function capacityOf(view) {
 
 const renderer = {
   draw(ctx, view) {
+    ACC = accent()
     const input = view.input
     if (!input) return
     const K = capacityOf(view)
@@ -46,7 +47,7 @@ const renderer = {
       const y = g.padT + (i + 1) * g.cell
       const it = input.items[i]
       const isPicked = picked.has(i)
-      ctx.fillStyle = isPicked ? 'rgba(200,255,0,0.14)' : 'rgba(255,255,255,0.03)'
+      ctx.fillStyle = isPicked ? accentA(0.14) : 'rgba(255,255,255,0.03)'
       ctx.fillRect(g.padL, y + 1, g.listW, g.cell - 2)
       if (isPicked) { ctx.strokeStyle = ACC; ctx.lineWidth = 1.5; ctx.strokeRect(g.padL + 1, y + 2, g.listW - 2, g.cell - 4) }
       ctx.fillStyle = isPicked ? ACC : 'rgba(154,158,164,0.9)'
@@ -130,7 +131,7 @@ export default {
   eq: 'dp[i][w] = max(dp[i-1][w], dp[i-1][w-wᵢ]+vᵢ)',
   parent: { route: '/dynamic-programming', label: 'Dynamic Programming' },
   viewportHint: '아이템 행을 클릭하면 무게(왼쪽)/가치(오른쪽)가 바뀝니다',
-  explain: '각 아이템은 "안 넣은 경우의 최적(위 칸)"과 "넣은 경우의 최적(왼쪽 위 칸+가치)" 중 큰 쪽을 취한다. 테이블이 다 차면 오른쪽 아래에서 역추적해 어떤 아이템을 넣었는지 복원한다. 연산은 백엔드가 수행하고 화면은 표준 trace를 재생할 뿐이다.',
+  explain: '각 아이템은 "안 넣은 경우의 최적(위 칸)"과 "넣은 경우의 최적(왼쪽 위 칸+가치)" 중 큰 쪽을 취한다. 테이블이 다 차면 오른쪽 아래에서 역추적해 어떤 아이템을 넣었는지 복원한다.',
   params: [
     { key: 'capacity', label: 'Capacity', min: 5, max: 20, step: 1, default: 12 },
     { key: 'count', label: 'Items', min: 3, max: 8, step: 1, default: 5 },

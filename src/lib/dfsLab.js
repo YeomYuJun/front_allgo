@@ -4,11 +4,12 @@
 import { idx, inBounds, emptyWalls, randomMaze } from './bfsGrid.js'
 import { makeTicker } from './clock.js'
 
-import { accent } from './theme.js'
+import { accent, accentA } from './theme.js'
 
-const ACC = accent()
+let ACC = accent()
 
 export function createDfsLab(canvas, opts = {}) {
+  ACC = accent()
   const ctx = canvas.getContext('2d')
   const onStat = opts.onStat || null
   const onEdit = opts.onEdit || null
@@ -123,7 +124,7 @@ export function createDfsLab(canvas, opts = {}) {
 
   function drawMarker(i, fill, ring, label) {
     const r = (i / st.cols) | 0, c = i % st.cols, x = ox + c * cell, y = oy + r * cell
-    ctx.fillStyle = ring === ACC ? 'rgba(200,255,0,0.18)' : ACC; ctx.fillRect(x, y, cell - 1, cell - 1)
+    ctx.fillStyle = ring === ACC ? accentA(0.18) : ACC; ctx.fillRect(x, y, cell - 1, cell - 1)
     ctx.fillStyle = ring === ACC ? ACC : '#0a0b0c'
     ctx.font = `700 ${Math.round(cell * 0.5)}px 'Archivo', sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'
     ctx.fillText(label, x + cell / 2, y + cell / 2 + 1)

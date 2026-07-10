@@ -101,13 +101,13 @@ onBeforeUnmount(() => {
 <style scoped>
 nav{position:fixed;top:0;left:0;right:0;z-index:50;display:flex;align-items:center;justify-content:space-between;padding:16px 40px;background:rgba(10,11,12,.72);backdrop-filter:blur(14px);border-bottom:1px solid var(--line);}
 .brand{display:flex;align-items:center;gap:12px;}
-.brand .mark{width:24px;height:24px;border:1.5px solid var(--acc);border-radius:5px;display:grid;place-items:center;flex:none;}
-.brand .mark::after{content:"";width:7px;height:7px;background:var(--acc);border-radius:50%;}
+.brand .mark{width:24px;height:24px;border:1.5px solid var(--cta);border-radius:5px;display:grid;place-items:center;flex:none;}
+.brand .mark::after{content:"";width:7px;height:7px;background:var(--cta);border-radius:50%;}
 .brand .name{font-weight:700;font-size:16px;letter-spacing:-.01em;}
 .navlinks{display:flex;align-items:center;gap:28px;}
 .navlinks a{font-family:var(--mono);font-size:12px;letter-spacing:.06em;color:var(--fg-dim);transition:color .2s;}
 .navlinks a:hover,.navlinks a.on{color:var(--fg);}
-.navlinks a.cta{color:var(--bg);background:var(--acc);padding:8px 16px;border-radius:6px;font-weight:700;}
+.navlinks a.cta{color:var(--bg);background:var(--cta);padding:8px 16px;border-radius:6px;font-weight:700;}
 .algomenu{position:relative;}
 .algotrigger{display:flex;align-items:center;gap:6px;font-family:var(--mono);font-size:12px;letter-spacing:.06em;color:var(--fg-dim);background:none;border:none;padding:0;cursor:pointer;transition:color .2s;}
 .algotrigger:hover,.algotrigger[aria-expanded="true"]{color:var(--fg);}

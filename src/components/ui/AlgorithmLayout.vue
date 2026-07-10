@@ -82,7 +82,7 @@ const nextAlgo = computed(() => (pos.value < 0 ? null : ALL_LABS[(pos.value + 1)
 .pg:hover .nm{color:var(--fg);}
 .pg.next{text-align:right;align-items:flex-end;}
 .pg.home{font-family:var(--mono);font-size:11px;letter-spacing:.08em;color:var(--fg-mute);border:1px solid var(--line);border-radius:20px;padding:7px 16px;flex:none;transition:color .2s,border-color .2s;}
-.pg.home:hover{color:var(--acc);border-color:rgba(200,255,0,.4);}
+.pg.home:hover{color:var(--acc);border-color:color-mix(in srgb,var(--acc) 40%,transparent);}
 @media (max-width:1080px){ .eqbig{display:none;} }
 @media (max-width:1000px){ .workspace{grid-template-columns:1fr;} }
 </style>

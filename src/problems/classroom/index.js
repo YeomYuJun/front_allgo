@@ -1,6 +1,6 @@
 import { accent } from '../../lib/theme.js'
 
-const ACC = accent()
+let ACC = accent()
 const T = 100
 
 function roomColor(r, alpha = 0.85) {
@@ -44,6 +44,7 @@ function roundRect(ctx, x, y, w, h, r) {
 
 const renderer = {
   draw(ctx, view) {
+    ACC = accent()
     const input = view.input
     if (!input) return
     const g = geom(view.W, view.H, input)
@@ -137,7 +138,7 @@ export default {
   eq: 'reuse if min(roomEnd) ≤ start, else open new room',
   parent: { route: '/greedy', label: 'Greedy Scheduling' },
   viewportHint: '강의 막대를 좌우로 드래그해 시간을 옮겨 보세요',
-  explain: '겹치는 강의는 같은 방에 둘 수 없으므로, 필요한 강의실 수는 "동시에 진행 중인 강의의 최대 개수"다. 시작시각 순으로 보며 가장 일찍 끝나는 방이 비어 있으면 재사용하고 아니면 새 방을 연다 — 최소힙 하나로 최적이 보장되는 탐욕이다. 연산은 백엔드가 수행하고 화면은 표준 trace를 재생할 뿐이다.',
+  explain: '겹치는 강의는 같은 방에 둘 수 없으므로, 필요한 강의실 수는 "동시에 진행 중인 강의의 최대 개수"다. 시작시각 순으로 보며 가장 일찍 끝나는 방이 비어 있으면 재사용하고 아니면 새 방을 연다 — 최소힙 하나로 최적이 보장되는 탐욕이다.',
   params: [
     { key: 'count', label: 'Lectures', min: 3, max: 12, step: 1, default: 6 },
   ],

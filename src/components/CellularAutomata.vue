@@ -257,7 +257,7 @@ function applyPreset(p) {
 .rk{font-family:var(--mono);font-size:12px;color:var(--fg-dim);width:14px;flex:none;}
 .rbtn{flex:1;min-width:0;font-family:var(--mono);font-size:11px;color:var(--fg-dim);background:transparent;border:1px solid var(--line);border-radius:6px;padding:7px 0;cursor:pointer;transition:color .2s,border-color .2s,background .2s;}
 .rbtn:hover{color:var(--fg);}
-.rbtn.on{color:var(--acc);border-color:rgba(200,255,0,.4);background:var(--acc-ghost);}
+.rbtn.on{color:var(--acc);border-color:color-mix(in srgb,var(--acc) 40%,transparent);background:var(--acc-ghost);}
 .hint{font-family:var(--mono);font-size:11px;color:var(--fg-mute);}
 .ln b{color:var(--acc);font-weight:400;}
 .ex-head{max-width:60ch;}

@@ -1,6 +1,8 @@
 // src/router/index.js
 import { createRouter, createWebHistory } from 'vue-router';
 import Landing from '../components/Landing.vue';
+import { ALL_LABS } from '../lib/landingAlgorithms.js';
+import { resetTokenCache } from '../lib/theme.js';
 
 // 랜딩만 즉시 로드, 나머지는 라우트별 지연 로드(초기 번들 축소)
 const routes = [
@@ -106,6 +108,17 @@ const routes = [
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
   routes,
+});
+
+// 도메인 테마: 라우트별 data-theme을 :root에 주입 (lime은 기본값 = 속성 제거)
+const PROBLEM_THEMES = { '/problems/knapsack': 'cyan', '/problems/classroom': 'cyan' };
+
+router.afterEach((to) => {
+  const lab = ALL_LABS.find((a) => a.route === to.path);
+  const theme = lab?.theme || PROBLEM_THEMES[to.path];
+  if (theme) document.documentElement.dataset.theme = theme;
+  else delete document.documentElement.dataset.theme;
+  resetTokenCache();
 });
 
 export default router;

@@ -2,13 +2,14 @@
    this module only generates the task set locally and replays an injected trace.
    Ported from Allgomath-publish/greedy-lab.js. */
 
-import { accent } from './theme.js'
+import { accent, accentA } from './theme.js'
 import { makeTicker } from './clock.js'
 
-const ACC = accent()
+let ACC = accent()
 const T = 100
 
 export function createGreedyLab(canvas, opts = {}) {
+  ACC = accent()
   const ctx = canvas.getContext('2d')
   const onStat = opts.onStat || null
   const onEdit = opts.onEdit || null
@@ -108,7 +109,7 @@ export function createGreedyLab(canvas, opts = {}) {
       const d = decision[i]
       let fill, stroke
       if (!d) { fill = 'rgba(255,255,255,0.04)'; stroke = 'rgba(255,255,255,0.16)' }
-      else if (d.accepted) { fill = 'rgba(200,255,0,0.9)'; stroke = ACC }
+      else if (d.accepted) { fill = accentA(0.9); stroke = ACC }
       else { fill = 'rgba(150,60,60,0.18)'; stroke = 'rgba(190,80,80,0.55)' }
       roundRect(x0, y, x1 - x0, bh, Math.min(6, bh / 2))
       ctx.fillStyle = fill; ctx.fill()
@@ -134,9 +135,9 @@ export function createGreedyLab(canvas, opts = {}) {
     // lastEnd marker
     if (phase !== 'idle' && lastEnd >= 0) {
       const lx = xOf(lastEnd)
-      ctx.strokeStyle = 'rgba(200,255,0,0.55)'; ctx.lineWidth = 1.5; ctx.setLineDash([5, 4])
+      ctx.strokeStyle = accentA(0.55); ctx.lineWidth = 1.5; ctx.setLineDash([5, 4])
       ctx.beginPath(); ctx.moveTo(lx, padTop - 6); ctx.lineTo(lx, H - padBot + 6); ctx.stroke(); ctx.setLineDash([])
-      ctx.fillStyle = 'rgba(200,255,0,0.75)'; ctx.font = "10px 'Space Mono', monospace"; ctx.textAlign = 'center'
+      ctx.fillStyle = accentA(0.75); ctx.font = "10px 'Space Mono', monospace"; ctx.textAlign = 'center'
       ctx.fillText('last end', lx, padTop - 10)
     }
   }
