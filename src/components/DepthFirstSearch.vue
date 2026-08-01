@@ -94,7 +94,7 @@ function applyPreset(p) {
 <template>
   <AlgorithmLayout
     index="C3" title="Depth-First Search"
-    subtitle="스택을 따라 한 방향으로 깊이 파고들다 막다른 길에서 되돌아온다 — 찾은 경로가 최단은 아니다. 벽·S·G 편집 후 Run."
+    subtitle="격자 미로에서 깊이 우선 탐색의 진행과 백트래킹 과정 시각화."
     :tags="['DFS', 'backtracking', 'graph', 'interactive']" eq="explore deep · backtrack on dead end">
     <template #viewport>
       <AlgoViewport hint="드래그로 벽을 그리고, Start/Goal 툴로 끝점을 옮겨 보세요">

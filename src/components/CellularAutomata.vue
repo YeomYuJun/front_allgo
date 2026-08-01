@@ -192,7 +192,7 @@ function applyPreset(p) {
 <template>
   <AlgorithmLayout
     index="07" title="Cellular Automata"
-    subtitle="단순한 국소 규칙에서 복잡한 패턴이 창발한다 — B/S 규칙을 직접 편집하며 다른 우주를 실험하라."
+    subtitle="B/S 규칙 세포 자동자의 세대별 패턴 변화 시뮬레이션."
     :tags="['automata', 'emergence', 'rule editor']" :eq="ruleString">
     <template #viewport>
       <AlgoViewport hint="클릭/드래그로 셀을 그려 보세요">

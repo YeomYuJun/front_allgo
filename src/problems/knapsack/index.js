@@ -126,7 +126,7 @@ export default {
   id: 'knapsack',
   index: 'P1',
   title: 'Knapsack',
-  subtitle: '0/1 배낭 (백준 12865) — 아이템별로 "넣는다/뺀다" 두 선택을 무게 축 전체에 펼쳐 최적을 확정한다. 아이템을 클릭해 무게·가치를 바꿔 보라.',
+  subtitle: '0/1 배낭 (백준 12865) — 무게 축 DP 테이블로 최적 가치를 계산하는 과정 시각화.',
   tags: ['DP', 'knapsack', 'BOJ 12865', 'interactive'],
   eq: 'dp[i][w] = max(dp[i-1][w], dp[i-1][w-wᵢ]+vᵢ)',
   parent: { route: '/dynamic-programming', label: 'Dynamic Programming' },

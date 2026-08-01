@@ -70,7 +70,7 @@ function applyPreset(p) {
 <template>
   <AlgorithmLayout
     index="C2" title="Dynamic Programming"
-    subtitle="격자를 셀 단위로 채워 최적 경로를 구하고, 역추적으로 경로를 복원한다. 셀을 클릭해 값을 바꾸고 Run."
+    subtitle="격자 경로 문제의 DP 테이블 채우기와 역추적 과정 시각화."
     :tags="['DP', 'optimization', 'grid', 'interactive']" eq="dp[r][c] = a[r][c] + best(↑,←)">
     <template #viewport>
       <AlgoViewport hint="셀을 클릭해 값을 바꿔 보세요">

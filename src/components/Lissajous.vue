@@ -197,7 +197,7 @@ const readoutItems = computed(() => [
 <template>
   <AlgorithmLayout
     index="08" title="Lissajous Figures"
-    subtitle="수직으로 결합된 두 진동이 하나의 곡선을 그린다 — 주파수비와 위상이 모양을 결정한다."
+    subtitle="주파수비와 위상차에 따른 리사주 곡선의 형태 변화 시각화."
     :tags="['parametric', 'harmonic', 'oscilloscope']" eq="x = sin(at+δ), y = sin(bt)">
     <template #viewport>
       <AlgoViewport size="tall">

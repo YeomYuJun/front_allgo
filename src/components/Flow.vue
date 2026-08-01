@@ -193,7 +193,7 @@ const readoutItems = computed(() => [{ k: 'particles', v: count.value, acc: true
 <template>
   <AlgorithmLayout
     index="06" title="Perlin Flow Field"
-    subtitle="부드러운 의사난수 노이즈가 방향의 장이 되고, 수많은 입자가 유기적인 흐름을 만든다."
+    subtitle="노이즈 기반 벡터장을 따라 이동하는 입자 흐름 시각화."
     :tags="['noise', 'procedural', 'vector field', 'particles']" eq="θ(x,y) = noise(x,y)·2π">
     <template #viewport>
       <AlgoViewport size="tall" hint="드래그로 바람을 일으켜 입자를 밀어 보세요">

@@ -1,17 +1,15 @@
 <script setup>
 defineProps({
-  // { angle: 'life'|'dev'|'math' 또는 뱃지에 그대로 표시할 문자열, title, body, preset?, presetLabel? }[]
+  // { angle: 뱃지에 표시할 라벨, title, body, preset?, presetLabel? }[]
   cards: { type: Array, required: true },
 })
 defineEmits(['apply'])
-
-const ANGLE = { life: '실생활', dev: '개발자', math: '수학자' }
 </script>
 
 <template>
   <div class="appcards">
     <article v-for="(c, i) in cards" :key="i" class="card">
-      <span class="chip">{{ ANGLE[c.angle] || c.angle }}</span>
+      <span class="chip">{{ c.angle }}</span>
       <h4>{{ c.title }}</h4>
       <p>{{ c.body }}</p>
       <button v-if="c.preset" type="button" class="preset" @click="$emit('apply', c.preset)">

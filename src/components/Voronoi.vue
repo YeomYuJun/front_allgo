@@ -206,7 +206,7 @@ useLabHotkeys({
 <template>
   <AlgorithmLayout
     index="10" title="Voronoi Diagram"
-    subtitle="평면을 영역으로 가른다 — 모든 점은 가장 가까운 사이트에 속한다. 사이트를 더하고 끌어 보라."
+    subtitle="최근접 사이트 기준으로 평면을 분할하는 보로노이 다이어그램 시각화."
     :tags="['geometry', 'spatial', 'Delaunay', 'interactive']" eq="V(pᵢ) = { x : |x−pᵢ| ≤ |x−pⱼ| }">
     <template #viewport>
       <AlgoViewport size="tall" hint="빈 곳을 클릭해 사이트를 추가하고, 드래그로 옮겨 보세요">

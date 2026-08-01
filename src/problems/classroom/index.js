@@ -133,7 +133,7 @@ export default {
   id: 'classroom',
   index: 'P2',
   title: 'Classroom Assignment',
-  subtitle: '강의실 배정 (백준 11000) — 시작시각 순으로 스캔하며 가장 일찍 비는 강의실(최소힙)에 넣는다. 강의를 드래그해 겹침을 바꿔 보라.',
+  subtitle: '강의실 배정 (백준 11000) — 최소힙 기반 탐욕 배정으로 필요 강의실 수를 계산하는 과정 시각화.',
   tags: ['greedy', 'min-heap', 'BOJ 11000', 'interactive'],
   eq: 'reuse if min(roomEnd) ≤ start, else open new room',
   parent: { route: '/greedy', label: 'Greedy Scheduling' },

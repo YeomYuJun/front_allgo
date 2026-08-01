@@ -175,7 +175,7 @@ const readoutItems = computed(() => {
 <template>
   <AlgorithmLayout
     index="04" title="Monte Carlo"
-    subtitle="무작위 샘플링으로 영역 비율을 추정해 적분값을 근사한다."
+    subtitle="무작위 샘플링으로 적분값을 근사하는 몬테카를로 방법 시각화."
     :tags="['probability', 'sampling']" eq="π ≈ 4·(inside/total)">
     <template #viewport>
       <AlgoViewport>

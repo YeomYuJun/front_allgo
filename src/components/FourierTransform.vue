@@ -72,7 +72,7 @@ function applyPreset(p) {
 <template>
   <AlgorithmLayout
     index="02-1" title="Fourier Transform"
-    subtitle="신호를 원점 주위로 감아, 중심 질량이 치솟는 지점에서 숨어 있는 주파수를 찾아낸다."
+    subtitle="신호를 원점 둘레에 감아 주파수 성분을 검출하는 푸리에 변환 시각화."
     :tags="['signal', 'spectrum', 'DFT', 'interactive']" eq="X(f) = Σ g(t)·e^(-2πift)">
     <template #viewport>
       <AlgoViewport>

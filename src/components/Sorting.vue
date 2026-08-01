@@ -125,7 +125,7 @@ const readoutItems = computed(() => [
 <template>
   <AlgorithmLayout
     index="S-01" title="Sorting"
-    subtitle="같은 배열, 세 가지 전략 — 비교와 교환이 실제로 몇 번 일어나는지 세면서 O(n²)과 O(n log n)의 차이를 눈으로 확인한다."
+    subtitle="동일 배열에 대한 정렬 알고리즘별 비교·교환 횟수 측정과 시각화."
     :tags="['sorting', 'comparisons', 'divide & conquer', 'interactive']" :eq="algoMeta.eq">
     <template #viewport>
       <AlgoViewport>

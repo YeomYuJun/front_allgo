@@ -140,7 +140,7 @@ const readoutItems = computed(() => [
 <template>
   <AlgorithmLayout
     index="03" title="Fractal"
-    subtitle="이스케이프 타임 탐험기 - Mandelbrot / Julia / Burning Ship. 스크롤로 확대, 드래그로 이동, 더블클릭으로 줌인, Shift+클릭으로 줌아웃."
+    subtitle="Mandelbrot · Julia · Burning Ship 집합의 이스케이프 타임 렌더링."
     :tags="['fractal', 'escape-time', 'complex', 'interactive']" eq="z -> z^2 + c">
     <template #viewport>
       <AlgoViewport hint="드래그로 이동 · 스크롤로 딥 줌 · 더블클릭 줌인">

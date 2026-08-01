@@ -205,7 +205,7 @@ function applyPreset(p) {
 <template>
   <AlgorithmLayout
     index="09" title="Double Pendulum"
-    subtitle="결정론적이지만 예측 불가능한 카오스 — 미세한 초기차가 기하급수로 갈라진다."
+    subtitle="이중 진자의 카오스 운동과 초기 조건 민감성 시뮬레이션."
     :tags="['chaos', 'dynamics', 'sensitivity']" eq="θ̈ = ƒ(θ₁, θ₂, ω)">
     <template #viewport>
       <AlgoViewport>

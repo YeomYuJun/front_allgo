@@ -101,7 +101,7 @@ function applyPreset(p) {
 <template>
   <AlgorithmLayout
     index="C1" title="Breadth-First Search"
-    subtitle="격자 미로 최단경로 — frontier가 파동처럼 번지고, goal에 닿으면 최단경로를 역추적한다. 벽을 칠하고 S·G를 옮긴 뒤 Run."
+    subtitle="격자 미로에서 너비 우선 탐색의 확장 과정과 최단 경로 역추적 시각화."
     :tags="['graph', 'pathfinding', 'BFS', 'interactive']" eq="dist(v) = dist(u) + 1">
     <template #viewport>
       <AlgoViewport hint="드래그로 벽을 그리고, Start/Goal 툴로 끝점을 옮겨 보세요">

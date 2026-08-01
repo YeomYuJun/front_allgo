@@ -307,7 +307,7 @@ const readoutItems = computed(() => [
 <template>
   <AlgorithmLayout
     index="01" title="3D Function Plotter"
-    subtitle="수학 곡면을 3차원으로 그리고, 카메라를 돌리며, 표면을 따라 경사하강을 실시간으로 달려 보라."
+    subtitle="이변수 함수의 3D 곡면 렌더링과 경사하강 경로 시각화."
     :tags="['3D', 'real-time', 'gradient descent']" eq="xₖ₊₁ = xₖ − α∇ƒ(xₖ)">
     <template #viewport>
       <AlgoViewport hint="표면을 클릭하면 경사하강 시작점이 이동합니다 · 드래그로 회전">

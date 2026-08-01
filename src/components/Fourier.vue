@@ -162,7 +162,7 @@ function applyPreset(p) {
 <template>
   <AlgorithmLayout
     index="02" title="Fourier Transform"
-    subtitle="모든 주기 신호는 회전하는 원들의 합이다. 하모닉을 쌓아 사각·톱니·삼각파가 그려지는 것을 보라."
+    subtitle="회전 원(에피사이클)의 합으로 주기 신호를 재구성하는 푸리에 급수 시각화."
     :tags="['signal', 'harmonics', 'epicycles']" eq="ƒ(t) = Σ aₙ sin(nωt)">
     <template #viewport>
       <AlgoViewport>
