@@ -139,11 +139,14 @@ function rebuildSurface() {
       indices.push(a, c, b, b, c, d)
     }
   }
-  const g = mesh.geometry
+  // 렌더러가 geometry 단위로 wireframe 인덱스를 캐시하므로, 크기가 바뀌면 재사용 대신 교체해야 한다
+  const g = new THREE.BufferGeometry()
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3))
   g.setAttribute('color', new THREE.BufferAttribute(col, 3))
   g.setIndex(indices)
   g.computeBoundingSphere()
+  mesh.geometry.dispose()
+  mesh.geometry = g
 }
 
 function rebuildCritical() {
