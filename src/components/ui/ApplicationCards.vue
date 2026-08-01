@@ -1,6 +1,6 @@
 <script setup>
 defineProps({
-  // { angle: 'life'|'dev'|'math', title, body, preset?, presetLabel? }[]
+  // { angle: 'life'|'dev'|'math' 또는 뱃지에 그대로 표시할 문자열, title, body, preset?, presetLabel? }[]
   cards: { type: Array, required: true },
 })
 defineEmits(['apply'])
