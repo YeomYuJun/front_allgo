@@ -260,6 +260,5 @@ function applyPreset(p) {
 .rbtn.on{color:var(--acc);border-color:color-mix(in srgb,var(--acc) 40%,transparent);background:var(--acc-ghost);}
 .hint{font-family:var(--mono);font-size:11px;color:var(--fg-mute);}
 .ln b{color:var(--acc);font-weight:400;}
-.ex-head{max-width:60ch;}
 .ex-head p{color:var(--fg-dim);font-size:16px;line-height:1.7;}
 </style>

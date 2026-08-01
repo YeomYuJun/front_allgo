@@ -166,7 +166,6 @@ const readoutItems = computed(() => problem.value.readout(stat.value))
 .btnrow{display:flex;gap:10px;flex-wrap:wrap;}
 .hint{font-family:var(--mono);font-size:11px;color:var(--fg-mute);}
 .ln{color:var(--fg-dim);}
-.ex-head{max-width:60ch;}
 .ex-head p{color:var(--fg-dim);font-size:16px;line-height:1.7;}
 .backlink{font-family:var(--mono);font-size:12px;}
 .backlink a{color:var(--acc);}

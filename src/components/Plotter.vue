@@ -367,6 +367,5 @@ const readoutItems = computed(() => [
 .ln b{color:var(--acc);font-weight:400;}
 .ln.warn{color:var(--warn);}
 .ln.warn b{color:var(--warn);}
-.ex-head{max-width:60ch;}
 .ex-head p{color:var(--fg-dim);font-size:16px;line-height:1.7;}
 </style>

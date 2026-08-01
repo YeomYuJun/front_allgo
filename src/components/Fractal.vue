@@ -195,6 +195,5 @@ const readoutItems = computed(() => [
 .vp-host { position: absolute; inset: 0; width: 100%; height: 100%; }
 .btnrow { display: flex; gap: 10px; flex-wrap: wrap; }
 .ln b { color: var(--acc); font-weight: 400; }
-.ex-head { max-width: 60ch; }
 .ex-head p { color: var(--fg-dim); font-size: 16px; line-height: 1.7; }
 </style>
