@@ -27,6 +27,9 @@ let hero = null
 let current = null
 let thetaTimer = null
 let observer = null
+let hoverMq = null
+let spyMq = null
+let rowObserver = null
 
 function activate(key) {
   if (key === activeKey.value && current) return
@@ -42,6 +45,24 @@ function activate(key) {
   }
   current.start()
 }
+
+// 포인터로 hover가 가능한 기기에서만 hover 프리뷰를 쓴다 (터치는 탭 = 즉시 이동)
+function hoverActivate(key) { if (!hoverMq || hoverMq.matches) activate(key) }
+
+// 터치 레이아웃에서는 hover 대신 스크롤 위치로 활성 행을 정한다
+function stopRowSpy() {
+  if (!rowObserver) return
+  rowObserver.disconnect()
+  rowObserver = null
+}
+function startRowSpy() {
+  if (rowObserver || !rootRef.value) return
+  rowObserver = new IntersectionObserver((entries) => {
+    for (const e of entries) if (e.isIntersecting) activate(e.target.dataset.algoKey)
+  }, { rootMargin: '-56% 0px -42% 0px' })
+  rootRef.value.querySelectorAll('.algo-row').forEach((el) => rowObserver.observe(el))
+}
+function syncRowSpy() { if (spyMq && spyMq.matches) startRowSpy(); else stopRowSpy() }
 
 function scrollToId(id) {
   const el = document.getElementById(id)
@@ -127,6 +148,11 @@ onMounted(() => {
     cardRaf = requestAnimationFrame(cardLoop)
   }
 
+  hoverMq = window.matchMedia('(hover: hover)')
+  spyMq = window.matchMedia('(max-width: 900px), (hover: none)')
+  spyMq.addEventListener('change', syncRowSpy)
+  syncRowSpy()
+
   if (route.hash) nextTick(() => scrollToId(route.hash.slice(1)))
 })
 
@@ -142,6 +168,8 @@ onBeforeUnmount(() => {
   if (observer) observer.disconnect()
   if (cardRaf) cancelAnimationFrame(cardRaf)
   if (cardObserver) cardObserver.disconnect()
+  if (spyMq) spyMq.removeEventListener('change', syncRowSpy)
+  stopRowSpy()
 })
 </script>
 
@@ -206,7 +234,8 @@ onBeforeUnmount(() => {
               class="algo-row"
               :class="{ active: a.key === activeKey, sub: a.sub }"
               :data-theme="a.theme || null"
-              @mouseenter="activate(a.key)"
+              :data-algo-key="a.key"
+              @mouseenter="hoverActivate(a.key)"
               @focus="activate(a.key)"
             >
               <span class="idx">{{ a.idx }}</span>
@@ -311,7 +340,7 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.landing { position: relative; z-index: 1; --gutter: 40px; }
+.landing { position: relative; z-index: 1; --gutter: 40px; --nav-h: 78px; }
 a { color: inherit; text-decoration: none; }
 .eq { font-family: var(--serif); font-style: italic; }
 .wrap { max-width: 1280px; margin: 0 auto; padding: 0 var(--gutter); }
@@ -377,7 +406,8 @@ section { position: relative; z-index: 3; }
 .algo-list { display: flex; flex-direction: column; }
 .algo-row { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 24px; padding: 26px 8px; border-bottom: 1px solid var(--line); cursor: pointer; position: relative; transition: padding .35s cubic-bezier(.2, .7, .2, 1); }
 .algo-row::before { content: ""; position: absolute; left: calc(var(--gutter) * -1); top: 0; bottom: 0; width: 2px; background: var(--acc); transform: scaleY(0); transform-origin: top; transition: transform .35s cubic-bezier(.2, .7, .2, 1); }
-.algo-row:hover, .algo-row.active { padding-left: 24px; }
+.algo-row.active { padding-left: 24px; }
+@media (hover: hover) { .algo-row:hover { padding-left: 24px; } }
 .algo-row.active::before { transform: scaleY(1); }
 .algo-row .idx { font-family: var(--mono); font-size: 13px; color: var(--fg-mute); transition: color .3s; }
 .algo-row.active .idx { color: var(--acc); }
@@ -388,7 +418,8 @@ section { position: relative; z-index: 3; }
 .algo-row .tags { display: flex; gap: 6px; }
 .algo-row .chip { font-family: var(--mono); font-size: 10px; letter-spacing: .05em; color: var(--fg-mute); border: 1px solid var(--line); padding: 4px 8px; border-radius: 20px; white-space: nowrap; }
 .algo-row .go { width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--line-2); display: grid; place-items: center; color: var(--fg-dim); flex: none; transition: background .3s, color .3s, border-color .3s, transform .3s; }
-.algo-row:hover .go, .algo-row.active .go { background: var(--acc); color: var(--bg); border-color: var(--acc); transform: rotate(-45deg); }
+.algo-row.active .go { background: var(--acc); color: var(--bg); border-color: var(--acc); transform: rotate(-45deg); }
+@media (hover: hover) { .algo-row:hover .go { background: var(--acc); color: var(--bg); border-color: var(--acc); transform: rotate(-45deg); } }
 .algo-row.sub { margin-left: 44px; padding-top: 18px; padding-bottom: 18px; }
 .algo-row.sub::before { left: -44px; }
 .algo-row.sub .body .name { font-size: clamp(17px, 1.7vw, 21px); }
@@ -461,8 +492,21 @@ footer { border-top: 1px solid var(--line); padding: 70px 0 50px; position: rela
 .reveal.in { opacity: 1; transform: none; }
 
 @media (max-width: 900px) {
-  .algo-layout { grid-template-columns: 1fr; gap: 40px; }
-  .algo-preview { position: relative; top: 0; order: -1; }
+  .algo-layout { display: flex; flex-direction: column; align-items: stretch; gap: 0; }
+  .algo-preview {
+    position: sticky; top: var(--nav-h); order: -1; z-index: 4;
+    background: var(--bg); box-shadow: 0 12px 22px -12px rgba(0, 0, 0, .85);
+    margin: 0 calc(var(--gutter) * -1) 22px;
+    padding: 12px var(--gutter) 14px;
+  }
+  .pv-frame .pv-top { display: none; }
+  .pv-canvas-wrap { aspect-ratio: 16 / 9; max-height: 30vh; }
+  .pv-meta { padding: 14px 2px 0; display: flex; align-items: baseline; gap: 12px; overflow: hidden; }
+  .pv-meta .pv-idx, .pv-meta .pv-name, .pv-meta .pv-eq { margin-top: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pv-meta .pv-idx { flex: none; }
+  .pv-meta .pv-name { font-size: 18px; }
+  .pv-meta .pv-eq { font-size: 15px; flex-shrink: 4; margin-left: auto; text-align: right; }
+  .pv-meta .pv-desc, .pv-meta .pv-open { display: none; }
   .navlinks { gap: 18px; }
   .navlinks a:not(.cta) { display: none; }
   .hud { display: none; }
