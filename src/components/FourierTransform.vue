@@ -12,6 +12,9 @@ import { createFourierLab } from '../lib/fourierLab.js'
 import { transform } from '../services/fourierApi.js'
 import { useLabHotkeys } from '../composables/useLabHotkeys.js'
 import APP_CARDS from '../content/applications/fouriertransform.js'
+import { LABS } from '../content/labs.js'
+
+const content = LABS['/fourier-transform']
 
 const canvasRef = ref(null)
 const comps = ref([])
@@ -72,7 +75,7 @@ function applyPreset(p) {
 <template>
   <AlgorithmLayout
     index="02-1" title="Fourier Transform"
-    subtitle="신호를 원점 둘레에 감아 주파수 성분을 검출하는 푸리에 변환 시각화."
+    :subtitle="content.subtitle"
     :tags="['signal', 'spectrum', 'DFT', 'interactive']" eq="X(f) = Σ g(t)·e^(-2πift)">
     <template #viewport>
       <AlgoViewport>
@@ -120,7 +123,7 @@ function applyPreset(p) {
 
     <template #explain>
       <div class="ex-head">
-        <p>신호를 원점 주위로 감으면 중심 질량이 진짜 성분 주파수에서 급등한다. 이 시각적 직관이 푸리에 변환의 본질이다. 성분 목록을 편집하면 스펙트럼이 다시 계산되어, 와인딩에서 본 직관을 수치로 확인할 수 있다.</p>
+        <p>{{ content.explain }}</p>
       </div>
       <ApplicationCards :cards="APP_CARDS" @apply="applyPreset" />
     </template>

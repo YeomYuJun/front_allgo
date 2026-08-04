@@ -15,6 +15,9 @@ import APP_CARDS from '../content/applications/flow.js'
 import { prefersReducedMotion } from '../lib/motion.js'
 import { simulate } from '../services/flowApi.js'
 import { spawn, outOfBounds } from '../lib/flowField.js'
+import { LABS } from '../content/labs.js'
+
+const content = LABS['/flow']
 
 const FIELD = 100
 const S = 2.8
@@ -193,7 +196,7 @@ const readoutItems = computed(() => [{ k: 'particles', v: count.value, acc: true
 <template>
   <AlgorithmLayout
     index="06" title="Perlin Flow Field"
-    subtitle="노이즈 기반 벡터장을 따라 이동하는 입자 흐름 시각화."
+    :subtitle="content.subtitle"
     :tags="['noise', 'procedural', 'vector field', 'particles']" eq="θ(x,y) = noise(x,y)·2π">
     <template #viewport>
       <AlgoViewport size="tall" hint="드래그로 바람을 일으켜 입자를 밀어 보세요">
@@ -223,7 +226,7 @@ const readoutItems = computed(() => [{ k: 'particles', v: count.value, acc: true
 
     <template #explain>
       <div class="ex-head">
-        <p>펄린 노이즈는 무작위이면서도 부드럽다 — 가까운 점은 가까운 값을 가져 급격한 도약이 없다. 그 값을 각도로 읽으면 평면이 벡터장이 되고, 입자는 발밑의 방향으로 한 걸음씩 나아가며 유선을 그린다. 게임과 영화가 연기·물·바람을 값싸게 흉내 내는 방법이다. 캔버스를 드래그하면 바람을 일으켜 입자를 밀어낼 수 있다.</p>
+        <p>{{ content.explain }}</p>
       </div>
       <ApplicationCards :cards="APP_CARDS" @apply="applyPreset" />
     </template>

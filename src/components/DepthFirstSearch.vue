@@ -13,6 +13,9 @@ import { search } from '../services/dfsApi.js'
 import APP_CARDS from '../content/applications/dfs.js'
 import { useLabHotkeys } from '../composables/useLabHotkeys.js'
 import { useTraceRunner } from '../composables/useTraceRunner.js'
+import { LABS } from '../content/labs.js'
+
+const content = LABS['/depth-first-search']
 
 const TOOLS = [
   { value: 'wall', label: 'Wall' },
@@ -94,7 +97,7 @@ function applyPreset(p) {
 <template>
   <AlgorithmLayout
     index="C3" title="Depth-First Search"
-    subtitle="격자 미로에서 깊이 우선 탐색의 진행과 백트래킹 과정 시각화."
+    :subtitle="content.subtitle"
     :tags="['DFS', 'backtracking', 'graph', 'interactive']" eq="explore deep · backtrack on dead end">
     <template #viewport>
       <AlgoViewport hint="드래그로 벽을 그리고, Start/Goal 툴로 끝점을 옮겨 보세요">
@@ -137,7 +140,7 @@ function applyPreset(p) {
 
     <template #explain>
       <div class="ex-head">
-        <p>깊이 우선 탐색은 스택에서 꺼낸 셀에서 갈 수 있는 방향을 하나씩 밀어 넣으며 끝까지 파고든다. 막다른 길에 닿으면 스택을 되감아 다른 분기를 탐색한다. 이렇게 찾은 경로가 최단이라는 보장은 없다.</p>
+        <p>{{ content.explain }}</p>
       </div>
       <ApplicationCards :cards="APP_CARDS" @apply="applyPreset" />
     </template>

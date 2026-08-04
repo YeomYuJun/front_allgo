@@ -16,6 +16,9 @@ import APP_CARDS from '../content/applications/voronoi.js'
 import { accentHex } from '../lib/theme.js'
 import { compute } from '../services/voronoiApi.js'
 import { randomSites, siteColor } from '../lib/voronoi.js'
+import { LABS } from '../content/labs.js'
+
+const content = LABS['/voronoi']
 
 const GRID = 100
 const WORLD = 6
@@ -206,7 +209,7 @@ useLabHotkeys({
 <template>
   <AlgorithmLayout
     index="10" title="Voronoi Diagram"
-    subtitle="최근접 사이트 기준으로 평면을 분할하는 보로노이 다이어그램 시각화."
+    :subtitle="content.subtitle"
     :tags="['geometry', 'spatial', 'Delaunay', 'interactive']" eq="V(pᵢ) = { x : |x−pᵢ| ≤ |x−pⱼ| }">
     <template #viewport>
       <AlgoViewport size="tall" hint="빈 곳을 클릭해 사이트를 추가하고, 드래그로 옮겨 보세요">
@@ -240,7 +243,7 @@ useLabHotkeys({
 
     <template #explain>
       <div class="ex-head">
-        <p>사이트를 흩뿌리면 평면의 모든 위치가 가장 가까운 사이트로 칠해져 볼록한 셀로 분할된다. 경계는 두 사이트로부터 등거리인 점들이다. 인접한 셀의 사이트를 이으면 Delaunay 삼각분할 — 메시 생성·최근접 탐색·자연스러운 지도를 떠받치는 기하학적 듀얼 — 이 드러난다.</p>
+        <p>{{ content.explain }}</p>
       </div>
       <ApplicationCards :cards="APP_CARDS" @apply="applyPreset" />
     </template>

@@ -16,6 +16,9 @@ import APP_CARDS from '../content/applications/lissajous.js'
 import { prefersReducedMotion } from '../lib/motion.js'
 import { simulate } from '../services/lissajousApi.js'
 import { reduceRatio } from '../lib/lissajous.js'
+import { LABS } from '../content/labs.js'
+
+const content = LABS['/lissajous']
 
 const SCALE = 2.5
 const BATCH = 150
@@ -197,7 +200,7 @@ const readoutItems = computed(() => [
 <template>
   <AlgorithmLayout
     index="08" title="Lissajous Figures"
-    subtitle="주파수비와 위상차에 따른 리사주 곡선의 형태 변화 시각화."
+    :subtitle="content.subtitle"
     :tags="['parametric', 'harmonic', 'oscilloscope']" eq="x = sin(at+δ), y = sin(bt)">
     <template #viewport>
       <AlgoViewport size="tall">
@@ -232,7 +235,7 @@ const readoutItems = computed(() => [
 
     <template #explain>
       <div class="ex-head">
-        <p>수평 위치를 하나의 사인파로, 수직 위치를 또 다른 사인파로 구동한다. 두 주파수가 간단한 정수비일 때 움직이는 점은 닫힌 곡선을 그리며, 비율이 잎(lobe) 개수를, 위상 δ가 기울기와 회전을 정한다. 무리수 비율은 닫히지 않고 사각형을 빽빽이 채운다.</p>
+        <p>{{ content.explain }}</p>
       </div>
       <ApplicationCards :cards="APP_CARDS" @apply="applyPreset" />
     </template>

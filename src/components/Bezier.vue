@@ -15,6 +15,9 @@ import ApplicationCards from './ui/ApplicationCards.vue'
 import { compute } from '../services/bezierApi.js'
 import { PRESETS, deCasteljau } from '../lib/bezier.js'
 import APP_CARDS from '../content/applications/bezier.js'
+import { LABS } from '../content/labs.js'
+
+const content = LABS['/bezier']
 
 const SC = 3
 const SAMPLES = 80
@@ -224,7 +227,7 @@ function applyPreset(p) {
 <template>
   <AlgorithmLayout
     index="05" title="Bézier Curves"
-    subtitle="제어점과 de Casteljau 작도로 정의되는 베지어 곡선 시각화."
+    :subtitle="content.subtitle"
     :tags="['parametric', 'spline', 'de Casteljau', 'interactive']" eq="B(t) = Σ bᵢ,ₙ(t) Pᵢ">
     <template #viewport>
       <AlgoViewport hint="제어점을 드래그해 곡선을 바꿔 보세요">
@@ -257,7 +260,7 @@ function applyPreset(p) {
 
     <template #explain>
       <div class="ex-head">
-        <p>베지어 곡선은 제어점들의 가중 블렌드다. 가중치는 t가 0에서 1로 흐르며 매끄럽게 옮겨가는 베른슈타인 다항식이며, 그 합은 항상 1이다. de Casteljau 알고리즘은 이웃끼리 선형보간하고 다시 그 결과끼리 보간하기를 한 점이 남을 때까지 반복해 곡선 위의 점을 찾는다 — 수치적으로 안정적이며 모든 벡터 그래픽 도구의 기반이다. 곡선은 제어점이 이루는 볼록 껍질을 결코 벗어나지 않는다.</p>
+        <p>{{ content.explain }}</p>
       </div>
       <ApplicationCards :cards="APP_CARDS" @apply="applyPreset" />
     </template>

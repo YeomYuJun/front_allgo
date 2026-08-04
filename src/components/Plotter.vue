@@ -16,6 +16,9 @@ import { useLabHotkeys } from '../composables/useLabHotkeys.js'
 import { surface as fetchSurface, descend as fetchDescent } from '../services/plotterApi.js'
 import { FUNCTIONS, normalize, heightColor } from '../lib/plotter.js'
 import APP_CARDS from '../content/applications/plotter.js'
+import { LABS } from '../content/labs.js'
+
+const content = LABS['/plotter']
 
 const S = 3
 const HY = 1.4
@@ -307,7 +310,7 @@ const readoutItems = computed(() => [
 <template>
   <AlgorithmLayout
     index="01" title="3D Function Plotter"
-    subtitle="이변수 함수의 3D 곡면 렌더링과 경사하강 경로 시각화."
+    :subtitle="content.subtitle"
     :tags="['3D', 'real-time', 'gradient descent']" eq="xₖ₊₁ = xₖ − α∇ƒ(xₖ)">
     <template #viewport>
       <AlgoViewport hint="표면을 클릭하면 경사하강 시작점이 이동합니다 · 드래그로 회전">
@@ -352,7 +355,7 @@ const readoutItems = computed(() => [
 
     <template #explain>
       <div class="ex-head">
-        <p>경사하강법은 함수 표면을 내리막으로 걷는다. 매 스텝마다 가장 가파른 증가 방향인 그래디언트를 재고, 그 반대로 학습률만큼 이동한다. 반복하면 점은 골짜기에 정착한다 — 현대 머신러닝 대부분의 엔진이다. 학습률이 너무 크면 발산하고 너무 작으면 기어간다. 그래디언트가 0으로 줄면 임계점에 도달한 것이며, 시작 위치에 따라 전역이 아닌 지역 최소에 갇힐 수 있다.</p>
+        <p>{{ content.explain }}</p>
       </div>
       <ApplicationCards :cards="APP_CARDS" @apply="applyPreset" />
     </template>

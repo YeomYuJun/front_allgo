@@ -13,6 +13,9 @@ import ApplicationCards from './ui/ApplicationCards.vue'
 import { createFractalLab } from '../lib/fractalEscape.js'
 import { useLabHotkeys } from '../composables/useLabHotkeys.js'
 import APP_CARDS from '../content/applications/fractal.js'
+import { LABS } from '../content/labs.js'
+
+const content = LABS['/fractal']
 
 const TYPES = [
   { value: 'mandelbrot', label: 'Mandelbrot' },
@@ -140,7 +143,7 @@ const readoutItems = computed(() => [
 <template>
   <AlgorithmLayout
     index="03" title="Fractal"
-    subtitle="Mandelbrot · Julia · Burning Ship 집합의 이스케이프 타임 렌더링."
+    :subtitle="content.subtitle"
     :tags="['fractal', 'escape-time', 'complex', 'interactive']" eq="z -> z^2 + c">
     <template #viewport>
       <AlgoViewport hint="드래그로 이동 · 스크롤로 딥 줌 · 더블클릭 줌인">
@@ -184,7 +187,7 @@ const readoutItems = computed(() => [
 
     <template #explain>
       <div class="ex-head">
-        <p>이스케이프 타임 프랙탈은 복소평면의 각 점 c에서 z -> z^2 + c 를 반복해 발산 여부와 속도를 측정하고, 그 속도로 색을 칠한다. 집합의 경계는 한없이 들쭉날쭉해 아무리 확대해도 새로운 세부가 나타난다. 만델브로는 c를 평면 위에서 훑으며 z0=0에서 시작하고, 줄리아는 c를 고정한 채 시작점 z0를 평면으로 삼는다. Burning Ship은 각 반복에서 실수부와 허수부의 절댓값을 취해 독특한 배 모양의 프랙탈을 만든다.</p>
+        <p>{{ content.explain }}</p>
       </div>
       <ApplicationCards :cards="APP_CARDS" @apply="applyPreset" />
     </template>

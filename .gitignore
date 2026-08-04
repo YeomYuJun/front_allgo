@@ -11,6 +11,8 @@ node_modules
 dist
 dist-ssr
 *.local
+.prerender-manifest.json
+scripts/out/
 
 # Editor directories and files
 .vscode/*
@@ -22,3 +24,5 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+# 빌드 시 scripts/og-images.mjs 가 재생성
+public/og/

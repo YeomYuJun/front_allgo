@@ -14,6 +14,9 @@ import { useThreeViewport } from '../composables/useThreeViewport.js'
 import { series } from '../services/fourierApi.js'
 import { idealWave } from '../lib/fourier.js'
 import APP_CARDS from '../content/applications/fourier.js'
+import { LABS } from '../content/labs.js'
+
+const content = LABS['/fourier']
 
 const EPI_X = -1.9
 const SCALE = 0.95
@@ -162,7 +165,7 @@ function applyPreset(p) {
 <template>
   <AlgorithmLayout
     index="02" title="Fourier Transform"
-    subtitle="회전 원(에피사이클)의 합으로 주기 신호를 재구성하는 푸리에 급수 시각화."
+    :subtitle="content.subtitle"
     :tags="['signal', 'harmonics', 'epicycles']" eq="ƒ(t) = Σ aₙ sin(nωt)">
     <template #viewport>
       <AlgoViewport>
@@ -193,7 +196,7 @@ function applyPreset(p) {
 
     <template #explain>
       <div class="ex-head">
-        <p>푸리에는 아무리 들쭉날쭉한 주기 신호도 기본 주파수의 정수배 사인파들의 합으로 쓸 수 있음을 보였다. 각 항은 자기 속도로 도는 원이며, 꼬리에 꼬리를 물고 이어진 끝점이 신호를 그린다. 항을 더할수록 근사가 날카로워지지만, 급격한 도약은 영원히 살짝 넘어선다 — 깁스 현상이다.</p>
+        <p>{{ content.explain }}</p>
       </div>
       <ApplicationCards :cards="APP_CARDS" @apply="applyPreset" />
     </template>

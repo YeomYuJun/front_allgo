@@ -1,4 +1,5 @@
 import { accent, accentA } from '../../lib/theme.js'
+import { LABS } from '../../content/labs.js'
 
 let ACC = accent()
 
@@ -126,12 +127,12 @@ export default {
   id: 'knapsack',
   index: 'P1',
   title: 'Knapsack',
-  subtitle: '0/1 배낭 (백준 12865) — 무게 축 DP 테이블로 최적 가치를 계산하는 과정 시각화.',
+  subtitle: LABS['/problems/knapsack'].subtitle,
   tags: ['DP', 'knapsack', 'BOJ 12865', 'interactive'],
   eq: 'dp[i][w] = max(dp[i-1][w], dp[i-1][w-wᵢ]+vᵢ)',
   parent: { route: '/dynamic-programming', label: 'Dynamic Programming' },
   viewportHint: '아이템 행을 클릭하면 무게(왼쪽)/가치(오른쪽)가 바뀝니다',
-  explain: '각 아이템은 "안 넣은 경우의 최적(위 칸)"과 "넣은 경우의 최적(왼쪽 위 칸+가치)" 중 큰 쪽을 취한다. 테이블이 다 차면 오른쪽 아래에서 역추적해 어떤 아이템을 넣었는지 복원한다.',
+  explain: LABS['/problems/knapsack'].explain,
   params: [
     { key: 'capacity', label: 'Capacity', min: 5, max: 20, step: 1, default: 12 },
     { key: 'count', label: 'Items', min: 3, max: 8, step: 1, default: 5 },

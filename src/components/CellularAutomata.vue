@@ -15,6 +15,9 @@ import ApplicationCards from './ui/ApplicationCards.vue'
 import { simulate } from '../services/automataApi.js'
 import { createEmpty, randomGrid, countPopulation, placeGlider } from '../lib/lifeGrid.js'
 import APP_CARDS from '../content/applications/automata.js'
+import { LABS } from '../content/labs.js'
+
+const content = LABS['/cellular-automata']
 
 const GRID = 50
 const WORLD = 6
@@ -192,7 +195,7 @@ function applyPreset(p) {
 <template>
   <AlgorithmLayout
     index="07" title="Cellular Automata"
-    subtitle="B/S 규칙 세포 자동자의 세대별 패턴 변화 시뮬레이션."
+    :subtitle="content.subtitle"
     :tags="['automata', 'emergence', 'rule editor']" :eq="ruleString">
     <template #viewport>
       <AlgoViewport hint="클릭/드래그로 셀을 그려 보세요">
@@ -243,7 +246,7 @@ function applyPreset(p) {
 
     <template #explain>
       <div class="ex-head">
-        <p>각 셀은 무어 이웃(8개) 중 살아있는 수에 따라 갱신된다. Conway의 B3/S23에서는 글라이더가 기어다니고, HighLife(B36/S23)는 자기복제자를 낳고, Seeds(B2/S–)는 모든 세포가 매 세대 죽으면서도 폭발적으로 번지고, Day&Night(B3678/S34678)는 흑백이 대칭인 기묘한 우주다. 규칙 두 줄이 우주의 물리 법칙이다.</p>
+        <p>{{ content.explain }}</p>
       </div>
       <ApplicationCards :cards="APP_CARDS" @apply="applyPreset" />
     </template>

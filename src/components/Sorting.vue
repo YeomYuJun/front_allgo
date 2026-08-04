@@ -13,6 +13,9 @@ import { createSortLab } from '../lib/sortLab.js'
 import { run as runSort } from '../services/sortApi.js'
 import { useLabHotkeys } from '../composables/useLabHotkeys.js'
 import { useTraceRunner } from '../composables/useTraceRunner.js'
+import { LABS } from '../content/labs.js'
+
+const content = LABS['/sorting']
 
 const ALGOS = [
   { value: 'bubble', label: 'Bubble', eq: 'O(n²)' },
@@ -125,7 +128,7 @@ const readoutItems = computed(() => [
 <template>
   <AlgorithmLayout
     index="S-01" title="Sorting"
-    subtitle="동일 배열에 대한 정렬 알고리즘별 비교·교환 횟수 측정과 시각화."
+    :subtitle="content.subtitle"
     :tags="['sorting', 'comparisons', 'divide & conquer', 'interactive']" :eq="algoMeta.eq">
     <template #viewport>
       <AlgoViewport>
@@ -170,7 +173,7 @@ const readoutItems = computed(() => [
 
     <template #explain>
       <div class="ex-head">
-        <p>버블 정렬은 이웃한 두 값을 끝없이 비교하며 큰 값을 뒤로 밀어낸다 — 단순하지만 비교 횟수가 n²으로 폭발한다. 병합 정렬은 배열을 반으로 쪼개 정렬된 두 조각을 합치는 일을 재귀적으로 반복해 어떤 입력에서도 n log n을 보장한다. 퀵 정렬은 피벗을 기준으로 작은 값과 큰 값을 가르는 분할을 반복하며, 평균적으로 가장 빠르지만 피벗 운이 나쁘면 n²로 무너진다.</p>
+        <p>{{ content.explain }}</p>
       </div>
       <ApplicationCards :cards="APP_CARDS" @apply="applyPreset" />
     </template>

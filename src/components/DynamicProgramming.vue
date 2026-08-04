@@ -13,6 +13,9 @@ import { solve } from '../services/dpApi.js'
 import APP_CARDS from '../content/applications/dp.js'
 import { useLabHotkeys } from '../composables/useLabHotkeys.js'
 import { useTraceRunner } from '../composables/useTraceRunner.js'
+import { LABS } from '../content/labs.js'
+
+const content = LABS['/dynamic-programming']
 
 const MODE_OPTIONS = [
   { value: 'max', label: 'Max' },
@@ -70,7 +73,7 @@ function applyPreset(p) {
 <template>
   <AlgorithmLayout
     index="C2" title="Dynamic Programming"
-    subtitle="격자 경로 문제의 DP 테이블 채우기와 역추적 과정 시각화."
+    :subtitle="content.subtitle"
     :tags="['DP', 'optimization', 'grid', 'interactive']" eq="dp[r][c] = a[r][c] + best(↑,←)">
     <template #viewport>
       <AlgoViewport hint="셀을 클릭해 값을 바꿔 보세요">
@@ -111,7 +114,7 @@ function applyPreset(p) {
 
     <template #explain>
       <div class="ex-head">
-        <p>큰 문제를 겹치는 부분 문제로 쪼개고, 한 번 구한 답은 저장해 다시 쓴다. 이 격자에서는 왼쪽 위에서 오른쪽·아래로만 이동하며, 각 셀의 최적값은 위/왼쪽 중 더 좋은 값에 자신의 값을 더해 확정된다. 표가 모두 채워지면 역추적이 최적 경로를 복원한다.</p>
+        <p>{{ content.explain }}</p>
         <p class="morelink"><RouterLink to="/problems/knapsack">실전 문제로: 평범한 배낭 (백준 12865) →</RouterLink></p>
       </div>
       <ApplicationCards :cards="APP_CARDS" @apply="applyPreset" />

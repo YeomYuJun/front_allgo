@@ -14,6 +14,9 @@ import Readout from './ui/Readout.vue'
 import { useThreeViewport } from '../composables/useThreeViewport.js'
 import { useLabHotkeys } from '../composables/useLabHotkeys.js'
 import { integrate } from '../services/monteCarloApi.js'
+import { LABS } from '../content/labs.js'
+
+const content = LABS['/monte-carlo']
 
 const ACC = accentHex()
 const SPHERE_RADIUS = 0.02
@@ -175,7 +178,7 @@ const readoutItems = computed(() => {
 <template>
   <AlgorithmLayout
     index="04" title="Monte Carlo"
-    subtitle="무작위 샘플링으로 적분값을 근사하는 몬테카를로 방법 시각화."
+    :subtitle="content.subtitle"
     :tags="['probability', 'sampling']" eq="π ≈ 4·(inside/total)">
     <template #viewport>
       <AlgoViewport>
@@ -205,7 +208,7 @@ const readoutItems = computed(() => {
 
     <template #explain>
       <div class="ex-head">
-        <p>곡선/영역 아래에 균등분포 난수를 뿌려, 영역 내부에 떨어진 비율로 적분값을 추정한다. 표본 수 N이 커질수록 O(1/√N)로 참값에 수렴한다.</p>
+        <p>{{ content.explain }}</p>
       </div>
       <ApplicationCards :cards="APP_CARDS" @apply="applyPreset" />
     </template>

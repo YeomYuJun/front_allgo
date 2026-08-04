@@ -18,6 +18,9 @@ import ApplicationCards from './ui/ApplicationCards.vue'
 import { simulate } from '../services/pendulumApi.js'
 import { degToRad, tip, divergence } from '../lib/pendulum.js'
 import APP_CARDS from '../content/applications/pendulum.js'
+import { LABS } from '../content/labs.js'
+
+const content = LABS['/double-pendulum']
 
 const SCALE = 1.5
 const PIVOT_Y = 2.2
@@ -205,7 +208,7 @@ function applyPreset(p) {
 <template>
   <AlgorithmLayout
     index="09" title="Double Pendulum"
-    subtitle="이중 진자의 카오스 운동과 초기 조건 민감성 시뮬레이션."
+    :subtitle="content.subtitle"
     :tags="['chaos', 'dynamics', 'sensitivity']" eq="θ̈ = ƒ(θ₁, θ₂, ω)">
     <template #viewport>
       <AlgoViewport>
@@ -245,7 +248,7 @@ function applyPreset(p) {
 
     <template #explain>
       <div class="ex-head">
-        <p>이중진자는 정확한 운동방정식을 따르지만, 1000분의 1도 차이의 두 출발이 몇 초 만에 완전히 다른 궤적으로 갈라진다. 무작위가 아니라 초기조건에 대한 극단적 민감성이 만드는 결정론적 카오스다. 댐핑이 없으면 총 에너지는 보존된다.</p>
+        <p>{{ content.explain }}</p>
       </div>
       <ApplicationCards :cards="APP_CARDS" @apply="applyPreset" />
     </template>

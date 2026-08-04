@@ -14,6 +14,9 @@ import { search } from '../services/bfsApi.js'
 import APP_CARDS from '../content/applications/bfs.js'
 import { useLabHotkeys } from '../composables/useLabHotkeys.js'
 import { useTraceRunner } from '../composables/useTraceRunner.js'
+import { LABS } from '../content/labs.js'
+
+const content = LABS['/breadth-first-search']
 
 const TOOLS = [
   { value: 'wall', label: 'Wall' },
@@ -101,7 +104,7 @@ function applyPreset(p) {
 <template>
   <AlgorithmLayout
     index="C1" title="Breadth-First Search"
-    subtitle="격자 미로에서 너비 우선 탐색의 확장 과정과 최단 경로 역추적 시각화."
+    :subtitle="content.subtitle"
     :tags="['graph', 'pathfinding', 'BFS', 'interactive']" eq="dist(v) = dist(u) + 1">
     <template #viewport>
       <AlgoViewport hint="드래그로 벽을 그리고, Start/Goal 툴로 끝점을 옮겨 보세요">
@@ -148,7 +151,7 @@ function applyPreset(p) {
 
     <template #explain>
       <div class="ex-head">
-        <p>너비 우선 탐색은 시작점에서 같은 거리의 셀을 한 겹씩 동심원처럼 확장한다. 가중치 없는 격자에서 goal에 처음 닿는 순간이 곧 최단경로이며, 부모 링크를 거꾸로 따라가면 그 경로가 복원된다.</p>
+        <p>{{ content.explain }}</p>
       </div>
       <ApplicationCards :cards="APP_CARDS" @apply="applyPreset" />
     </template>

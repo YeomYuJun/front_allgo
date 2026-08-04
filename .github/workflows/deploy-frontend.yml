@@ -7,6 +7,7 @@ on:
     paths:
       - 'src/**'
       - 'public/**'
+      - 'scripts/**'
       - 'index.html'
       - 'vite.config.js'
       - 'package.json'
@@ -60,22 +61,42 @@ jobs:
 
       # 6. S3에 빌드 파일 업로드
       - name: Sync files to S3
+        shell: bash
         run: |
-          echo "🚀 Uploading to S3..."
+          set -euo pipefail
 
-          # S3 동기화 (--delete로 이전 파일 삭제)
+          # 1) 해시된 asset만 immutable
+          aws s3 sync dist/assets/ s3://${{ env.S3_BUCKET }}/assets/ \
+            --delete \
+            --cache-control "public, max-age=31536000, immutable"
+
+          # 2) 나머지(프리렌더 HTML 포함)는 짧은 캐시. --delete로 사라진 라우트를 정리한다
           aws s3 sync dist/ s3://${{ env.S3_BUCKET }}/ \
             --delete \
-            --cache-control "public, max-age=31536000, immutable" \
-            --exclude "index.html" \
-            --exclude "*.map"
+            --exclude "assets/*" --exclude "*.map" \
+            --cache-control "public, max-age=0, must-revalidate"
 
-          # index.html은 캐시 비활성화 (SPA 라우팅용)
-          aws s3 cp dist/index.html s3://${{ env.S3_BUCKET }}/index.html \
-            --cache-control "no-cache, no-store, must-revalidate" \
-            --metadata-directive REPLACE
+          # 3) 프리렌더 라우트는 확장자가 없어 sync가 octet-stream으로 올린다. Content-Type을 명시해 덮어쓴다.
+          # 키 목록은 앞 단계에서 설치된 node로 읽고, 파이프 서브셸 대신 배열로 돌려 cp 실패가 set -e에 잡히게 한다
+          mapfile -t KEYS < <(node -e "const m=JSON.parse(require('fs').readFileSync('.prerender-manifest.json','utf8'));m.routes.forEach(r=>console.log(r.key))")
 
-          echo "✅ S3 sync completed"
+          if [ "${#KEYS[@]}" -eq 0 ]; then
+            echo "FAIL: .prerender-manifest.json에 프리렌더 라우트가 없습니다"
+            exit 1
+          fi
+
+          # 프리렌더가 불완전하면 AWS CLI 에러 대신 원인을 바로 알 수 있게 먼저 막는다
+          for key in "${KEYS[@]}"; do
+            [ -f "dist/$key" ] || { echo "FAIL: dist/$key 없음 - prerender가 불완전합니다"; exit 1; }
+          done
+
+          for key in "${KEYS[@]}"; do
+            aws s3 cp "dist/$key" "s3://${{ env.S3_BUCKET }}/$key" \
+              --content-type "text/html; charset=utf-8" \
+              --cache-control "no-cache, no-store, must-revalidate"
+          done
+
+          echo "S3 sync completed (${#KEYS[@]} prerendered routes)"
 
       # 7. CloudFront 캐시 무효화
       - name: Invalidate CloudFront cache
@@ -113,6 +134,14 @@ jobs:
             echo "❌ index.html not found in S3"
             exit 1
           fi
+
+          # 프리렌더 키가 octet-stream으로 올라가면 Googlebot이 색인하지 않는다
+          CT=$(aws s3api head-object --bucket "${{ env.S3_BUCKET }}" --key fractal --query ContentType --output text)
+          echo "fractal Content-Type: $CT"
+          case "$CT" in
+            text/html*) echo "OK" ;;
+            *) echo "FAIL: 프리렌더 키가 text/html이 아닙니다"; exit 1 ;;
+          esac
 
       # 9. 배포 성공 알림
       - name: Deployment Summary

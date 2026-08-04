@@ -13,6 +13,9 @@ import { schedule } from '../services/greedyApi.js'
 import APP_CARDS from '../content/applications/greedy.js'
 import { useLabHotkeys } from '../composables/useLabHotkeys.js'
 import { useTraceRunner } from '../composables/useTraceRunner.js'
+import { LABS } from '../content/labs.js'
+
+const content = LABS['/greedy']
 
 const STRATEGIES = [
   { value: 'finish', label: 'Finish' },
@@ -72,7 +75,7 @@ function applyPreset(p) {
 <template>
   <AlgorithmLayout
     index="C4" title="Greedy Scheduling"
-    subtitle="구간 스케줄링에서 탐욕 전략별 선택 과정과 결과 비교."
+    :subtitle="content.subtitle"
     :tags="['greedy', 'scheduling', 'optimization', 'interactive']" eq="keep if start ≥ last end">
     <template #viewport>
       <AlgoViewport hint="일시정지 상태에서 캔버스를 클릭하면 한 스텝씩 진행합니다">
@@ -112,7 +115,7 @@ function applyPreset(p) {
 
     <template #explain>
       <div class="ex-head">
-        <p>탐욕 구간 스케줄링은 task를 어떤 순서로 정렬하느냐에 따라 결과가 달라진다. Earliest-Finish 전략만이 항상 최대 개수를 선택한다는 것이 수학적으로 증명되어 있다. Start나 Shortest 전략으로 바꾸면 탐욕이 실패하는 반례를 직접 볼 수 있다.</p>
+        <p>{{ content.explain }}</p>
         <p class="morelink"><RouterLink to="/problems/classroom">실전 문제로: 강의실 배정 (백준 11000) →</RouterLink></p>
       </div>
       <ApplicationCards :cards="APP_CARDS" @apply="applyPreset" />
