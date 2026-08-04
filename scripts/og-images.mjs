@@ -4,6 +4,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Resvg } from '@resvg/resvg-js'
 import { LABS } from '../src/content/labs.js'
+import { LEGAL } from '../src/content/legal.js'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const FONT = path.join(ROOT, 'scripts/assets/Archivo-SemiBold.ttf')
@@ -50,7 +51,7 @@ const TITLE_OVERRIDE = { landing: 'Interactive Math Labs' }
 
 fs.mkdirSync(OUT, { recursive: true })
 let n = 0
-for (const c of Object.values(LABS)) {
+for (const c of Object.values({ ...LABS, ...LEGAL })) {
   const title = TITLE_OVERRIDE[c.key] ?? c.nameEn
   fs.writeFileSync(path.join(OUT, `${c.key}.png`), render(title, c.accent).asPng())
   n++

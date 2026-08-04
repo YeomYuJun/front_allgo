@@ -5,6 +5,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { LABS } from '../src/content/labs.js'
+import { LEGAL } from '../src/content/legal.js'
 import { SITE, routeToKey, buildHead, buildBody, FALLBACK_CSS } from './lib/seoHtml.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -17,7 +18,9 @@ const template = fs.readFileSync(path.join(DIST, 'index.html'), 'utf8')
 if (template.includes('prerender-seo')) {
   throw new Error('dist/index.html 이 이미 프리렌더되었다. npx vite build 를 먼저 실행해라.')
 }
-const routes = Object.keys(LABS)
+// 실험실과 고지 페이지를 함께 프리렌더한다. 랩 목록 링크는 LABS 만 쓴다.
+const PAGES = { ...LABS, ...LEGAL }
+const routes = Object.keys(PAGES)
 
 async function cardsFor(key) {
   const file = path.join(ROOT, 'src/content/applications', `${CARD_FILE_ALIAS[key] ?? key}.js`)
@@ -41,7 +44,7 @@ const APP_CONTAINER = /<div id="app"[^>]*>\s*<\/div>/
 
 const manifest = { routes: [] }
 for (const route of routes) {
-  const c = LABS[route]
+  const c = PAGES[route]
   const cards = await cardsFor(c.key)
   const head = buildHead(route, c)
   const body = buildBody(route, c, LABS, cards)
@@ -64,7 +67,11 @@ const now = new Date().toISOString().slice(0, 10)
 fs.writeFileSync(path.join(DIST, 'sitemap.xml'),
   `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-${routes.map((r) => `  <url><loc>${SITE}${r}</loc><lastmod>${now}</lastmod><changefreq>weekly</changefreq><priority>${r === '/' ? '1.0' : '0.8'}</priority></url>`).join('\n')}
+${routes.map((r) => {
+  const legal = r in LEGAL
+  const priority = r === '/' ? '1.0' : legal ? '0.3' : '0.8'
+  return `  <url><loc>${SITE}${r}</loc><lastmod>${now}</lastmod><changefreq>${legal ? 'yearly' : 'weekly'}</changefreq><priority>${priority}</priority></url>`
+}).join('\n')}
 </urlset>
 `, 'utf8')
 

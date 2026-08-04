@@ -76,6 +76,21 @@ function landingBody(c, LABS) {
 export function buildBody(route, c, LABS, cards = []) {
   if (route === '/') return landingBody(c, LABS)
 
+  // 고지 페이지는 완성된 HTML 을 그대로 싣는다. 링크 고립을 막기 위해 랩 목록을 덧붙인다.
+  if (c.bodyHtml) {
+    const labNav = Object.entries(LABS)
+      .filter(([r]) => r !== '/')
+      .map(([r, o]) => `<a href="${r}">${esc(o.nameKo)}</a>`)
+      .join(' ')
+    return `<div id="prerender-seo">
+<header><a href="/">AllGoMath</a></header>
+<h1>${esc(c.nameKo)}<span> ${esc(c.nameEn)}</span></h1>
+<p>${esc(c.subtitle)}</p>
+${c.bodyHtml}
+<nav><h2>실험실 목록</h2>${labNav}</nav>
+</div>`
+  }
+
   const nav = Object.entries(LABS)
     .filter(([r]) => r !== route && r !== '/')
     .map(([r, o]) => `<a href="${r}">${esc(o.nameKo)}</a>`)

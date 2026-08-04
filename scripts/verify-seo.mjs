@@ -3,6 +3,10 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { LABS } from '../src/content/labs.js'
+import { LEGAL } from '../src/content/legal.js'
+
+// 고지 페이지도 같은 기준으로 검사한다.
+const PAGES = { ...LABS, ...LEGAL }
 import { SITE, routeToKey } from './lib/seoHtml.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -59,13 +63,13 @@ async function loadRoute(route) {
 const sitemapPath = path.join(DIST, 'sitemap.xml')
 const sitemap = fs.existsSync(sitemapPath) ? fs.readFileSync(sitemapPath, 'utf8') : null
 
-const routes = Object.keys(LABS)
+const routes = Object.keys(PAGES)
 const titles = new Map()
 const descs = new Map()
 const results = []
 
 for (const route of routes) {
-  const lab = LABS[route]
+  const lab = PAGES[route]
   const checks = []
   const add = (name, ok, actual) => checks.push({ name, ok, actual: String(actual) })
 

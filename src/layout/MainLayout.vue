@@ -95,7 +95,7 @@ onBeforeUnmount(() => {
         <span>yyj2046@gmail.com</span>
       </div>
       <div class="foot-note wrap">
-        방문자 수 집계를 위해 브라우저에 무작위 식별자 하나를 저장합니다. 개인을 식별하는 정보는 수집하지 않습니다.
+        <RouterLink to="/privacy">개인정보처리방침</RouterLink>
       </div>
     </footer>
   </div>
@@ -126,7 +126,9 @@ nav{position:fixed;top:0;left:0;right:0;z-index:50;display:flex;align-items:cent
 footer{border-top:1px solid var(--line);padding:60px 0 50px;margin-top:80px;position:relative;z-index:3;}
 .foot-bottom{display:flex;justify-content:space-between;flex-wrap:wrap;gap:14px;font-family:var(--mono);font-size:11px;color:var(--fg-mute);letter-spacing:.04em;max-width:1280px;margin:0 auto;padding:0 40px;}
 /* .wrap은 Landing/AlgorithmLayout에서 scoped라 여기엔 안 먹는다. foot-bottom과 같은 폭을 직접 준다 */
-.foot-note{max-width:1280px;margin:14px auto 0;padding:0 40px;font-size:11px;color:var(--fg-mute);letter-spacing:.02em;}
+.foot-note{max-width:1280px;margin:14px auto 0;padding:0 40px;font-family:var(--mono);font-size:11px;color:var(--fg-mute);letter-spacing:.04em;}
+.foot-note a{color:inherit;text-decoration:none;}
+.foot-note a:hover{color:var(--fg-dim);}
 .api-toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);z-index:80;font-family:var(--mono);font-size:12px;letter-spacing:.03em;color:var(--fg);background:rgba(10,11,12,.92);border:1px solid var(--danger);border-radius:8px;padding:11px 18px;box-shadow:0 8px 30px rgba(0,0,0,.5);}
 .toastfade-enter-active,.toastfade-leave-active{transition:opacity .25s,transform .25s;}
 .toastfade-enter-from,.toastfade-leave-to{opacity:0;transform:translateX(-50%) translateY(8px);}

@@ -99,6 +99,11 @@ const routes = [
     component: () => import('../components/ProblemLab.vue'),
     props: true,
   },
+  {
+    path: '/privacy',
+    name: 'Privacy',
+    component: () => import('../components/LegalPage.vue'),
+  },
   // Catch-all route for undefined paths - must be at the end
   {
     path: '/:pathMatch(.*)*',
