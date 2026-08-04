@@ -3,6 +3,8 @@ import { createRouter, createWebHistory } from 'vue-router';
 import Landing from '../components/Landing.vue';
 import { ALL_LABS } from '../lib/landingAlgorithms.js';
 import { resetTokenCache } from '../lib/theme.js';
+import { sendPageview } from '../services/telemetry.js';
+import { applyPageMeta } from '../composables/usePageMeta.js';
 
 // 랜딩만 즉시 로드, 나머지는 라우트별 지연 로드(초기 번들 축소)
 const routes = [
@@ -113,12 +115,20 @@ const router = createRouter({
 // 도메인 테마: 라우트별 data-theme을 :root에 주입 (lime은 기본값 = 속성 제거)
 const PROBLEM_THEMES = { '/problems/knapsack': 'cyan', '/problems/classroom': 'cyan' };
 
-router.afterEach((to) => {
+router.afterEach((to, from) => {
   const lab = ALL_LABS.find((a) => a.route === to.path);
   const theme = lab?.theme || PROBLEM_THEMES[to.path];
   if (theme) document.documentElement.dataset.theme = theme;
   else delete document.documentElement.dataset.theme;
   resetTokenCache();
+
+  // 프리렌더는 첫 요청만 해결한다. SPA 내부 이동 시 title/canonical을 갱신한다.
+  applyPageMeta(to.path);
+
+  // from.name이 null이면 최초 진입. 이 조건이 없으면 랜딩 PV가 통째로 누락된다.
+  if (from.name == null || to.path !== from.path) {
+    sendPageview(to.matched[0]?.path ?? to.path);
+  }
 });
 
 export default router;
