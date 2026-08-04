@@ -177,11 +177,13 @@ onBeforeUnmount(() => {
   <div class="landing" ref="rootRef">
     <nav :class="{ scrolled: navScrolled }">
       <a class="brand" href="#top" @click.prevent="scrollToId('top')">
-        <span class="mark"></span>
-        <span>
-          <span class="name">AllGoMath</span>
-          <span class="sub">Algorithm · I · Math</span>
-        </span>
+        <svg class="lockup" viewBox="0 26 342 48" role="img" aria-label="AllGoMath">
+          <g class="sym" transform="translate(50,50) scale(.9) translate(-50,-50)">
+            <path d="M54.07,43.10 A26,26 0 1 0 54.07,56.90 A3,3 0 0 1 59.60,56.25 A13,13 0 0 0 82.42,56.21 L85.80,50.00 L82.42,43.79 A13,13 0 0 0 59.60,43.75 A3,3 0 0 1 54.07,43.10 Z"/>
+            <path d="M89.80,47.60 A4,4 0 1 1 89.80,52.40 L88.00,50.00 Z"/>
+          </g>
+          <text x="102" y="64" font-size="42" font-weight="700">AllGoMath</text>
+        </svg>
       </a>
       <div class="navlinks">
         <a href="#algorithms" @click.prevent="scrollToId('algorithms')">Algorithms</a>
@@ -334,6 +336,9 @@ onBeforeUnmount(() => {
           <span>© 2026 AllGoMath — yyj2046</span>
           <span>Built with Three.js · canvas · real-time rendering</span>
         </div>
+        <div class="foot-note">
+          <RouterLink to="/privacy">개인정보처리방침</RouterLink>
+        </div>
       </div>
     </footer>
   </div>
@@ -353,11 +358,11 @@ nav {
   transition: background .4s ease, border-color .4s ease, backdrop-filter .4s;
 }
 nav.scrolled { background: rgba(10, 11, 12, .72); backdrop-filter: blur(14px); border-color: var(--line); }
-.brand { display: flex; align-items: center; gap: 12px; }
-.brand .mark { width: 24px; height: 24px; border: 1.5px solid var(--acc); border-radius: 5px; display: grid; place-items: center; position: relative; flex: none; }
-.brand .mark::after { content: ""; width: 7px; height: 7px; background: var(--acc); border-radius: 50%; }
-.brand .name { display: block; font-weight: 700; font-size: 16px; letter-spacing: -.01em; }
-.brand .sub { display: block; font-family: var(--mono); font-size: 10px; color: var(--fg-mute); letter-spacing: .08em; margin-top: 1px; white-space: nowrap; }
+.brand { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
+.brand .lockup { display: block; height: 20px; width: auto; }
+.brand .lockup .sym { fill: var(--acc); }
+.brand .lockup text { fill: var(--fg); }
+.brand .sub { display: block; font-family: var(--mono); font-size: 10px; color: var(--fg-mute); letter-spacing: .08em; white-space: nowrap; }
 .navlinks { display: flex; align-items: center; gap: 34px; }
 .navlinks a { font-family: var(--mono); font-size: 12px; letter-spacing: .06em; color: var(--fg-dim); transition: color .2s; }
 .navlinks a:hover { color: var(--fg); }
@@ -487,6 +492,8 @@ footer { border-top: 1px solid var(--line); padding: 70px 0 50px; position: rela
 .foot-right { text-align: right; display: flex; flex-direction: column; gap: 10px; font-family: var(--mono); font-size: 12px; color: var(--fg-dim); }
 .foot-right a:hover { color: var(--acc); }
 .foot-bottom { margin-top: 50px; padding-top: 24px; border-top: 1px solid var(--line); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 14px; font-family: var(--mono); font-size: 11px; color: var(--fg-mute); letter-spacing: .04em; }
+.foot-note { margin-top: 14px; font-family: var(--mono); font-size: 11px; color: var(--fg-mute); letter-spacing: .04em; }
+.foot-note a:hover { color: var(--fg-dim); }
 
 .reveal { opacity: 0; transform: translateY(24px); transition: opacity .8s cubic-bezier(.2, .7, .2, 1), transform .8s cubic-bezier(.2, .7, .2, 1); }
 .reveal.in { opacity: 1; transform: none; }
