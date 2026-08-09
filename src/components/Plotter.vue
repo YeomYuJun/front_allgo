@@ -50,7 +50,7 @@ let mesh = null, axesGroup = null, critMarker = null
 let pathLine = null, previewLine = null, startMarker = null, headMarker = null
 let descentPath = null, shown = 0, animating = false
 let computing = false, dirty = false
-let previewTimer = null
+let previewTimer = null, surfaceTimer = null
 const previewSlot = createRequestSlot()
 let downX = 0, downY = 0
 const raycaster = new THREE.Raycaster()
@@ -103,6 +103,12 @@ useThreeViewport(hostRef, {
     recompute()
   },
 })
+
+// 표면도 descent preview와 같은 간격으로 묶는다: 슬라이더 드래그 한 번에 요청 한 번
+function scheduleRecompute() {
+  clearTimeout(surfaceTimer)
+  surfaceTimer = setTimeout(recompute, 160)
+}
 
 async function recompute() {
   if (!mesh) return
@@ -266,13 +272,13 @@ function resetDescent() {
   iterText.value = '— / —'; valText.value = '—'; posText.value = '—'; gradText.value = '—'
 }
 
-watch([fn, resolution], () => { resetDescent(); recompute() })
+watch([fn, resolution], () => { resetDescent(); scheduleRecompute() })
 watch(range, () => {
   // keep the start point inside the (possibly smaller) domain
   startX.value = Number(clampToRange(startX.value).toFixed(2))
   startY.value = Number(clampToRange(startY.value).toFixed(2))
   resetDescent()
-  recompute()
+  scheduleRecompute()
 })
 watch([startX, startY, learningRate, maxIterations], schedulePreview)
 watch(wireframe, (v) => { if (mesh) mesh.material.wireframe = v })
@@ -280,7 +286,7 @@ watch(axesOn, (v) => { if (axesGroup) axesGroup.visible = v })
 watch(criticalOn, (v) => { if (critMarker) critMarker.visible = v })
 watch(heightColorOn, () => { if (surfaceData) rebuildSurface() })
 
-onBeforeUnmount(() => { clearTimeout(previewTimer); previewSlot.cancel() })
+onBeforeUnmount(() => { clearTimeout(previewTimer); clearTimeout(surfaceTimer); previewSlot.cancel() })
 
 useLabHotkeys({
   onPlayPause: animateDescent,

@@ -81,6 +81,35 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
+describe('Plotter surface requests', () => {
+  it('fetches the surface once on mount', async () => {
+    await mountLab()
+    expect(surface).toHaveBeenCalledTimes(1)
+  })
+
+  it('collapses a resolution drag into a single extra surface request', async () => {
+    await mountLab()
+    surface.mockClear()
+
+    await dragSlider(1, [18, 20, 22, 24, 26, 28, 30, 32])
+    await vi.advanceTimersByTimeAsync(400)
+
+    expect(surface).toHaveBeenCalledTimes(1)
+    expect(surface.mock.calls[0][0].resolution).toBe(32)
+  })
+
+  it('collapses a domain range drag into a single extra surface request', async () => {
+    await mountLab()
+    surface.mockClear()
+
+    await dragSlider(0, [2.2, 2.4, 2.6, 2.8, 3])
+    await vi.advanceTimersByTimeAsync(400)
+
+    expect(surface).toHaveBeenCalledTimes(1)
+    expect(surface.mock.calls[0][0].range).toBe(3)
+  })
+})
+
 describe('Plotter descent preview cancellation', () => {
   it('aborts the in-flight preview when a newer one supersedes it', async () => {
     await mountLab()
