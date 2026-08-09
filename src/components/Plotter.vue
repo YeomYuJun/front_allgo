@@ -1,6 +1,6 @@
 <script setup>
 import { accentHex } from '../lib/theme.js'
-import { ref, computed, watch } from 'vue'
+import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import * as THREE from 'three'
 import AlgorithmLayout from './ui/AlgorithmLayout.vue'
 import AlgoViewport from './ui/AlgoViewport.vue'
@@ -14,6 +14,7 @@ import ApplicationCards from './ui/ApplicationCards.vue'
 import { useThreeViewport } from '../composables/useThreeViewport.js'
 import { useLabHotkeys } from '../composables/useLabHotkeys.js'
 import { surface as fetchSurface, descend as fetchDescent } from '../services/plotterApi.js'
+import { createRequestSlot, isCanceled } from '../services/api.js'
 import { FUNCTIONS, normalize, heightColor } from '../lib/plotter.js'
 import APP_CARDS from '../content/applications/plotter.js'
 import { LABS } from '../content/labs.js'
@@ -49,7 +50,8 @@ let mesh = null, axesGroup = null, critMarker = null
 let pathLine = null, previewLine = null, startMarker = null, headMarker = null
 let descentPath = null, shown = 0, animating = false
 let computing = false, dirty = false
-let previewTimer = null, previewToken = 0
+let previewTimer = null
+const previewSlot = createRequestSlot()
 let downX = 0, downY = 0
 const raycaster = new THREE.Raycaster()
 
@@ -169,14 +171,13 @@ function schedulePreview() {
 
 async function previewNow() {
   if (!surfaceData) return
-  const token = ++previewToken
   try {
     const res = await fetchDescent({
       fn: fn.value, startX: startX.value, startY: startY.value,
       learningRate: learningRate.value, maxIterations: maxIterations.value,
       classic: true, range: range.value,
-    })
-    if (token !== previewToken || !previewLine || !res.path.length) return
+    }, { signal: previewSlot.signal() })
+    if (!previewLine || !res.path.length) return
     descentPath = res.path
     animating = false
     shown = descentPath.length
@@ -199,7 +200,7 @@ async function previewNow() {
     posText.value = `${last.x.toFixed(2)}, ${last.y.toFixed(2)}`
     gradText.value = Math.hypot(last.gradientX, last.gradientY).toFixed(4)
   } catch (e) {
-    console.error('Plotter descent preview failed:', e)
+    if (!isCanceled(e)) console.error('Plotter descent preview failed:', e)
   }
 }
 
@@ -252,7 +253,7 @@ async function animateDescent() {
 }
 
 function resetDescent() {
-  previewToken++
+  previewSlot.cancel()
   clearTimeout(previewTimer)
   descentPath = null
   animating = false
@@ -278,6 +279,8 @@ watch(wireframe, (v) => { if (mesh) mesh.material.wireframe = v })
 watch(axesOn, (v) => { if (axesGroup) axesGroup.visible = v })
 watch(criticalOn, (v) => { if (critMarker) critMarker.visible = v })
 watch(heightColorOn, () => { if (surfaceData) rebuildSurface() })
+
+onBeforeUnmount(() => { clearTimeout(previewTimer); previewSlot.cancel() })
 
 useLabHotkeys({
   onPlayPause: animateDescent,

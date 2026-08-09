@@ -1,3 +1,3 @@
 import apiClient from './api'
 
-export const run = (payload) => apiClient.post('/algorithms/sort/run', payload).then((r) => r.data)
+export const run = (payload, config) => apiClient.post('/algorithms/sort/run', payload, config).then((r) => r.data)

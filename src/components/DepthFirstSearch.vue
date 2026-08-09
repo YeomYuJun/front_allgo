@@ -10,6 +10,7 @@ import Readout from './ui/Readout.vue'
 import ApplicationCards from './ui/ApplicationCards.vue'
 import { createDfsLab } from '../lib/dfsLab.js'
 import { search } from '../services/dfsApi.js'
+import { createRequestSlot, isCanceled } from '../services/api.js'
 import APP_CARDS from '../content/applications/dfs.js'
 import { useLabHotkeys } from '../composables/useLabHotkeys.js'
 import { useTraceRunner } from '../composables/useTraceRunner.js'
@@ -32,12 +33,13 @@ const ranOnce = ref(false)
 const stat = ref({ depth: 0, visited: 0, back: 0, pathLen: '—', phase: 'idle', found: false })
 
 let lab = null
-let liveTimer = null, liveToken = 0
+let liveTimer = null
+const searchSlot = createRequestSlot()
 
 const runner = useTraceRunner({
   getLab: () => lab,
   solve: async (l) => {
-    const trace = await search(l.getState())
+    const trace = await search(l.getState(), { signal: searchSlot.signal() })
     ranOnce.value = true
     return trace
   },
@@ -48,14 +50,13 @@ const { dirty, running, run, play, pause, step, reset } = runner
 function scheduleLiveSearch() {
   clearTimeout(liveTimer)
   liveTimer = setTimeout(async () => {
-    const token = ++liveToken
     try {
-      const trace = await search(lab.getState())
-      if (token !== liveToken || !lab) return
+      const trace = await search(lab.getState(), { signal: searchSlot.signal() })
+      if (!lab) return
       lab.setTrace(trace, true)
       runner.markClean()
     } catch (e) {
-      console.error('DFS live re-search failed:', e)
+      if (!isCanceled(e)) console.error('DFS live re-search failed:', e)
     }
   }, 130)
 }
@@ -67,7 +68,7 @@ onMounted(() => {
   })
 })
 
-onBeforeUnmount(() => { liveToken++; clearTimeout(liveTimer); if (lab) lab.dispose(); lab = null })
+onBeforeUnmount(() => { clearTimeout(liveTimer); searchSlot.cancel(); if (lab) lab.dispose(); lab = null })
 
 useLabHotkeys({
   onPlayPause: () => { if (!lab) return; lab.isPlaying() ? pause() : play() },

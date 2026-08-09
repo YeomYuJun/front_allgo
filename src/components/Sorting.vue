@@ -11,6 +11,7 @@ import AppButton from './ui/AppButton.vue'
 import Readout from './ui/Readout.vue'
 import { createSortLab } from '../lib/sortLab.js'
 import { run as runSort } from '../services/sortApi.js'
+import { createRequestSlot } from '../services/api.js'
 import { useLabHotkeys } from '../composables/useLabHotkeys.js'
 import { useTraceRunner } from '../composables/useTraceRunner.js'
 import { LABS } from '../content/labs.js'
@@ -40,6 +41,7 @@ const totals = ref(null)
 
 let lab = null
 let rerunTimer = null, rerunToken = 0
+const runSlot = createRequestSlot()
 
 function generate() {
   const n = size.value
@@ -62,7 +64,7 @@ function generate() {
 const runner = useTraceRunner({
   getLab: () => lab,
   solve: async (l) => {
-    const res = await runSort({ algorithm: algorithm.value, values: l.getValues() })
+    const res = await runSort({ algorithm: algorithm.value, values: l.getValues() }, { signal: runSlot.signal() })
     totals.value = { comparisons: res.comparisons, swaps: res.swaps, writes: res.writes }
     ranOnce.value = true
     return res
@@ -94,7 +96,7 @@ onMounted(() => {
   lab.setSpeed(speed.value)
 })
 
-onBeforeUnmount(() => { rerunToken++; clearTimeout(rerunTimer); if (lab) lab.dispose(); lab = null })
+onBeforeUnmount(() => { rerunToken++; clearTimeout(rerunTimer); runSlot.cancel(); if (lab) lab.dispose(); lab = null })
 
 useLabHotkeys({
   onPlayPause: () => { if (!lab) return; lab.isPlaying() ? pause() : play() },

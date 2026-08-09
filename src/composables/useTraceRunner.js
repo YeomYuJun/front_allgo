@@ -1,4 +1,5 @@
 import { ref } from 'vue'
+import { isCanceled } from '../services/api.js'
 
 // trace-replay 랩 공통 실행기. Step/Play가 trace 미주입(dirty) 상태에서도
 // 자동으로 solve -> setTrace 후 이어지도록 Run/Play/Pause/Step/Reset을 한 곳에서 배선한다.
@@ -21,7 +22,7 @@ export function useTraceRunner({ getLab, solve }) {
       dirty.value = false
       return true
     } catch (e) {
-      console.error('trace solve failed:', e)
+      if (!isCanceled(e)) console.error('trace solve failed:', e)
       return false
     } finally {
       running.value = false
