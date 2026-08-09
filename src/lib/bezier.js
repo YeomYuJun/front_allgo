@@ -21,3 +21,12 @@ export function deCasteljau(points, t) {
   }
   return layers
 }
+
+/** 곡선을 samples+1개 점으로 균등 샘플링한다. 드래그 중 백엔드 왕복 없이 미리보기를 그릴 때 쓴다. */
+export function sampleCurve(points, samples) {
+  const out = []
+  for (let i = 0; i <= samples; i++) {
+    out.push(deCasteljau(points, i / samples).pop()[0])
+  }
+  return out
+}

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { PRESETS, deCasteljau } from '../bezier.js'
+import { PRESETS, deCasteljau, sampleCurve } from '../bezier.js'
 
 describe('bezier lib', () => {
   it('PRESETS have degree+1 points', () => {
@@ -35,5 +35,26 @@ describe('bezier lib', () => {
     expect(at0[1]).toBeCloseTo(0.8, 10)
     expect(at1[0]).toBeCloseTo(0.9, 10)
     expect(at1[1]).toBeCloseTo(0.3, 10)
+  })
+})
+
+describe('sampleCurve', () => {
+  const cp = [[0.1, 0.8], [0.3, 0.2], [0.9, 0.3]]
+
+  it('returns samples+1 points spanning the control endpoints', () => {
+    const curve = sampleCurve(cp, 8)
+    expect(curve.length).toBe(9)
+    expect(curve[0]).toEqual([0.1, 0.8])
+    expect(curve[8][0]).toBeCloseTo(0.9, 10)
+    expect(curve[8][1]).toBeCloseTo(0.3, 10)
+  })
+
+  it('matches deCasteljau at every sampled t', () => {
+    const curve = sampleCurve(cp, 5)
+    curve.forEach((p, i) => {
+      const tip = deCasteljau(cp, i / 5).pop()[0]
+      expect(p[0]).toBeCloseTo(tip[0], 10)
+      expect(p[1]).toBeCloseTo(tip[1], 10)
+    })
   })
 })

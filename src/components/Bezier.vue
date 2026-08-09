@@ -13,7 +13,7 @@ import { useThreeViewport } from '../composables/useThreeViewport.js'
 import { useLabHotkeys } from '../composables/useLabHotkeys.js'
 import ApplicationCards from './ui/ApplicationCards.vue'
 import { compute } from '../services/bezierApi.js'
-import { PRESETS, deCasteljau } from '../lib/bezier.js'
+import { PRESETS, deCasteljau, sampleCurve } from '../lib/bezier.js'
 import APP_CARDS from '../content/applications/bezier.js'
 import { LABS } from '../content/labs.js'
 
@@ -97,15 +97,19 @@ async function recompute() {
   computing = true
   try {
     const res = await compute({ controlPoints: cp, samples: SAMPLES })
-    curveLine.geometry.setFromPoints(res.curve.map((p) => vec(p)))
+    drawCurve(res.curve)
     degreeText.value = String(res.degree)
-    lengthText.value = curveLength(res.curve).toFixed(2)
   } catch (e) {
     console.error('Bezier compute failed:', e)
   } finally {
     computing = false
     if (dirty) { dirty = false; recompute() }
   }
+}
+
+function drawCurve(curve) {
+  curveLine.geometry.setFromPoints(curve.map((p) => vec(p)))
+  lengthText.value = curveLength(curve).toFixed(2)
 }
 
 function curveLength(curve) {
@@ -183,14 +187,19 @@ function onDown(ev) {
   if (!n) return
   dragIdx = nearestCtrl(n)
 }
+// 드래그 중에는 로컬 de Casteljau로 곡선을 그리고, 손을 뗄 때 한 번만 백엔드로 확정한다
 function onMove(ev) {
   if (dragIdx < 0) return
   const n = pointerToNorm(ev)
   if (!n) return
   cp[dragIdx] = n
+  drawCurve(sampleCurve(cp, SAMPLES))
+}
+function onUp() {
+  if (dragIdx < 0) return
+  dragIdx = -1
   recompute()
 }
-function onUp() { dragIdx = -1 }
 
 function onTInput(v) { t.value = v; animate.value = false }
 

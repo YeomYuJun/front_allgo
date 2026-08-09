@@ -16,6 +16,7 @@ import APP_CARDS from '../content/applications/voronoi.js'
 import { accentHex } from '../lib/theme.js'
 import { compute } from '../services/voronoiApi.js'
 import { randomSites, siteColor } from '../lib/voronoi.js'
+import { createThrottle } from '../lib/throttle.js'
 import { LABS } from '../content/labs.js'
 
 const content = LABS['/voronoi']
@@ -157,15 +158,23 @@ function onDown(ev) {
   else { sites.push([f[0], f[1]]); count.value = sites.length; recompute() }
 }
 
+// 드래그 중에는 사이트 마커만 즉시 따라오게 하고, 셀 재계산은 묶어서 보낸다
+const dragCompute = createThrottle(() => recompute(), 100)
+
 function onMove(ev) {
   if (dragIdx < 0) return
   const f = pointerToField(ev)
   if (!f) return
   sites[dragIdx] = [Math.min(1, Math.max(0, f[0])), Math.min(1, Math.max(0, f[1]))]
-  recompute()
+  renderSites()
+  dragCompute.call()
 }
 
-function onUp() { dragIdx = -1 }
+function onUp() {
+  if (dragIdx < 0) return
+  dragIdx = -1
+  dragCompute.flush()
+}
 
 function randomize() { sites = randomSites(count.value); recompute() }
 function clearSites() { sites = []; recompute() }
@@ -188,6 +197,7 @@ watch(metric, () => recompute())
 watch(delaunay, () => { if (edgeLines) edgeLines.visible = delaunay.value })
 
 onBeforeUnmount(() => {
+  dragCompute.cancel()
   const el = hostRef.value
   if (el) {
     el.removeEventListener('pointerdown', onDown)
@@ -223,7 +233,7 @@ useLabHotkeys({
 
     <template #controls>
       <ControlPanel number="01" title="Sites">
-        <RangeField v-model="count" :min="2" :max="40" :step="1" label="Count" />
+        <RangeField v-model="count" :min="2" :max="40" :step="1" label="Count" commit="debounce" />
         <div class="btnrow">
           <AppButton variant="ghost" @click="randomize">Randomize</AppButton>
           <AppButton variant="ghost" @click="clearSites">Clear</AppButton>
