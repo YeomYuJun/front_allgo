@@ -228,13 +228,13 @@ function applyPreset(p) {
           <AppButton variant="ghost" @click="resetSim">Reset</AppButton>
           <AppButton variant="ghost" :disabled="playing" @click="sim.step">Step</AppButton>
         </div>
-        <RangeField v-model="gravity" :min="0.3" :max="2.6" :step="0.1" label="Gravity · g" />
-        <RangeField v-model="armRatio" :min="0.5" :max="1.5" :step="0.05" label="Arm ratio · L₂/L₁" />
-        <RangeField v-model="damping" :min="0" :max="0.012" :step="0.001" label="Damping" />
+        <RangeField v-model="gravity" :min="0.3" :max="2.6" :step="0.1" label="Gravity · g" commit="debounce" />
+        <RangeField v-model="armRatio" :min="0.5" :max="1.5" :step="0.05" label="Arm ratio · L₂/L₁" commit="debounce" />
+        <RangeField v-model="damping" :min="0" :max="0.012" :step="0.001" label="Damping" commit="debounce" />
       </ControlPanel>
       <ControlPanel number="02" title="Release & display">
-        <RangeField v-model="theta1Deg" :min="-180" :max="180" :step="1" label="Start θ₁" :format="degFmt" />
-        <RangeField v-model="theta2Deg" :min="-180" :max="180" :step="1" label="Start θ₂" :format="degFmt" />
+        <RangeField v-model="theta1Deg" :min="-180" :max="180" :step="1" label="Start θ₁" :format="degFmt" commit="debounce" />
+        <RangeField v-model="theta2Deg" :min="-180" :max="180" :step="1" label="Start θ₂" :format="degFmt" commit="debounce" />
         <RangeField v-model="speed" :min="5" :max="60" :step="1" label="Speed (step/s)" />
         <div class="toggles">
           <ToggleControl v-model="twin" label="Chaos twin" />

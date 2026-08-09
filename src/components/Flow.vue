@@ -210,8 +210,8 @@ const readoutItems = computed(() => [{ k: 'particles', v: count.value, acc: true
 
     <template #controls>
       <ControlPanel number="01" title="Field">
-        <RangeField v-model="scale" :min="0.4" :max="4" :step="0.1" label="Noise scale" />
-        <RangeField v-model="count" :min="100" :max="1200" :step="50" label="Particles" />
+        <RangeField v-model="scale" :min="0.4" :max="4" :step="0.1" label="Noise scale" commit="debounce" />
+        <RangeField v-model="count" :min="100" :max="1200" :step="50" label="Particles" commit="debounce" />
         <RangeField v-model="speed" :min="1" :max="120" :step="1" label="Speed (step/s)" />
       </ControlPanel>
       <ControlPanel number="02" title="Display">
