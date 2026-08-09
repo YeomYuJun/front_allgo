@@ -1,12 +1,14 @@
 import apiClient from './api'
+import { memoizeAsync } from '../lib/lruMemo.js'
 
 /**
  * @param {{wave:string, N:number}} payload
  * @returns {Promise<{harmonics:Array<{n:number,a:number}>}>}
  */
-export function series(payload) {
-  return apiClient.post('/algorithms/fourier/series', payload).then((r) => r.data)
-}
+export const series = memoizeAsync(
+  (payload, config) => apiClient.post('/algorithms/fourier/series', payload, config).then((r) => r.data),
+  { limit: 24 },
+)
 
 /**
  * @param {{signal:number[], sampleRate:number}} payload

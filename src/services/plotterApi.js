@@ -1,12 +1,14 @@
 import apiClient from './api'
+import { memoizeAsync } from '../lib/lruMemo.js'
 
 /**
  * @param {{fn:string,range:number,resolution:number}} payload
  * @returns {Promise<{z:number[][],zMin:number,zMax:number,critical:{x:number,y:number,z:number}}>}
  */
-export function surface(payload) {
-  return apiClient.post('/algorithms/plotter/surface', payload).then((r) => r.data)
-}
+export const surface = memoizeAsync(
+  (payload, config) => apiClient.post('/algorithms/plotter/surface', payload, config).then((r) => r.data),
+  { limit: 8 },
+)
 
 /**
  * @param {{fn:string,startX:number,startY:number,learningRate:number,maxIterations:number}} payload
