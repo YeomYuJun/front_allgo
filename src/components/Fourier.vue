@@ -51,6 +51,7 @@ let rings = []
 let chainLine = null
 let pen = null, penGlow = null
 let reconLine = null, connectorLine = null, targetLine = null
+let rebuildToken = 0
 
 function line(color, opacity) {
   return new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color, transparent: true, opacity }))
@@ -81,12 +82,16 @@ useThreeViewport(hostRef, {
 })
 
 async function rebuild() {
+  const token = ++rebuildToken
+  let res
   try {
-    harmonics = (await series({ wave: wave.value, N: N.value })).harmonics || []
+    res = await series({ wave: wave.value, N: N.value })
   } catch (e) {
     console.error('Fourier series failed:', e)
     return
   }
+  if (token !== rebuildToken) return
+  harmonics = res.harmonics || []
   t = 0
   waveBuf = []
   buildRings()
@@ -180,7 +185,7 @@ function applyPreset(p) {
     <template #controls>
       <ControlPanel number="01" title="Series">
         <SegControl v-model="wave" :options="WAVES" />
-        <RangeField v-model="N" :min="1" :max="40" :step="1" label="Harmonics · N" />
+        <RangeField v-model="N" :min="1" :max="40" :step="1" label="Harmonics · N" commit="debounce" />
         <RangeField v-model="speed" :min="0" :max="3" :step="0.1" label="Speed" :format="speedFmt" />
       </ControlPanel>
       <ControlPanel number="02" title="Display">
