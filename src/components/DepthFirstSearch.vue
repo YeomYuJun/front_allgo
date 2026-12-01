@@ -8,6 +8,9 @@ import SegControl from './ui/SegControl.vue'
 import AppButton from './ui/AppButton.vue'
 import Readout from './ui/Readout.vue'
 import ApplicationCards from './ui/ApplicationCards.vue'
+import Hint from './ui/Hint.vue'
+import LabExplain from './ui/LabExplain.vue'
+import Transport from './ui/Transport.vue'
 import { createDfsLab } from '../lib/dfsLab.js'
 import { search } from '../services/dfsApi.js'
 import APP_CARDS from '../content/applications/dfs.js'
@@ -111,16 +114,11 @@ function applyPreset(p) {
 
     <template #controls>
       <ControlPanel number="01" title="Run">
-        <div class="btnrow">
-          <AppButton :variant="dirty ? 'solid' : 'ghost'" :disabled="running" @click="run">Run</AppButton>
-          <AppButton variant="ghost" @click="play">Play</AppButton>
-          <AppButton variant="ghost" @click="pause">Pause</AppButton>
-          <AppButton variant="ghost" @click="step">Step</AppButton>
-          <AppButton variant="ghost" @click="reset">Reset</AppButton>
-        </div>
-        <RangeField :model-value="speed" :min="1" :max="30" :step="1" label="Speed (step/s)" @update:model-value="onSpeed" />
-        <p v-if="dirty" class="hint">미로를 편집했습니다 — Run을 눌러 다시 탐색하세요.</p>
-        <p v-else-if="ranOnce" class="hint">이제 벽을 그리거나 지우면 즉시 재탐색되어 경로가 우회합니다.</p>
+        <Transport with-run :run-primary="dirty" :run-disabled="running"
+          :speed="speed" :speed-min="1" :speed-max="30" :speed-step="1" @update:speed="onSpeed"
+          @run="run" @play="play" @pause="pause" @step="step" @reset="reset" />
+        <Hint v-if="dirty">미로를 편집했습니다 — Run을 눌러 다시 탐색하세요.</Hint>
+        <Hint v-else-if="ranOnce">이제 벽을 그리거나 지우면 즉시 재탐색되어 경로가 우회합니다.</Hint>
       </ControlPanel>
 
       <ControlPanel number="02" title="Maze">
@@ -130,7 +128,7 @@ function applyPreset(p) {
           <AppButton variant="ghost" @click="lab && lab.randomMaze()">Random</AppButton>
           <AppButton variant="ghost" @click="lab && lab.clearWalls()">Clear</AppButton>
         </div>
-        <p class="hint">캔버스를 칠해 벽을 만들고, Start/Goal 툴로 끝점을 옮기세요.</p>
+        <Hint>캔버스를 칠해 벽을 만들고, Start/Goal 툴로 끝점을 옮기세요.</Hint>
       </ControlPanel>
 
       <ControlPanel number="03" title="Readout">
@@ -139,9 +137,7 @@ function applyPreset(p) {
     </template>
 
     <template #explain>
-      <div class="ex-head">
-        <p>{{ content.explain }}</p>
-      </div>
+      <LabExplain :text="content.explain" />
       <ApplicationCards :cards="APP_CARDS" @apply="applyPreset" />
     </template>
   </AlgorithmLayout>
@@ -150,7 +146,5 @@ function applyPreset(p) {
 <style scoped>
 .vp-host{position:absolute;inset:0;width:100%;height:100%;}
 .btnrow{display:flex;gap:10px;flex-wrap:wrap;}
-.hint{font-family:var(--mono);font-size:11px;color:var(--fg-mute);}
 .ln b{color:var(--acc);font-weight:400;}
-.ex-head p{color:var(--fg-dim);font-size:15px;line-height:1.7;}
 </style>

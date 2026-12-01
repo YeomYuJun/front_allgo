@@ -11,6 +11,8 @@ import ToggleControl from './ui/ToggleControl.vue'
 import AppButton from './ui/AppButton.vue'
 import Readout from './ui/Readout.vue'
 import ApplicationCards from './ui/ApplicationCards.vue'
+import Hint from './ui/Hint.vue'
+import LabExplain from './ui/LabExplain.vue'
 import { useThreeViewport } from '../composables/useThreeViewport.js'
 import { useLabHotkeys } from '../composables/useLabHotkeys.js'
 import { surface as fetchSurface, descend as fetchDescent } from '../services/plotterApi.js'
@@ -315,7 +317,7 @@ const readoutItems = computed(() => [
     <template #viewport>
       <AlgoViewport hint="표면을 클릭하면 경사하강 시작점이 이동합니다 · 드래그로 회전">
         <template #expr>{{ fnMeta(fn).expr }}</template>
-        <template #bar-right><span class="hint">click surface to set start · drag to orbit</span></template>
+        <template #bar-right><Hint tag="span">click surface to set start · drag to orbit</Hint></template>
         <template #status>
           <div class="ln">surface · <b>{{ fnMeta(fn).label }}</b></div>
           <div v-if="previewStatus" class="ln" :class="{ warn: previewStatus.kind === 'diverging' }">
@@ -354,9 +356,7 @@ const readoutItems = computed(() => [
     </template>
 
     <template #explain>
-      <div class="ex-head">
-        <p>{{ content.explain }}</p>
-      </div>
+      <LabExplain :text="content.explain" />
       <ApplicationCards :cards="APP_CARDS" @apply="applyPreset" />
     </template>
   </AlgorithmLayout>
@@ -366,9 +366,7 @@ const readoutItems = computed(() => [
 .vp-host{position:absolute;inset:0;}
 .toggles{display:grid;grid-template-columns:1fr 1fr;gap:8px;}
 .btnrow{display:flex;gap:10px;}
-.hint{font-family:var(--mono);font-size:11px;color:var(--fg-mute);letter-spacing:.04em;}
 .ln b{color:var(--acc);font-weight:400;}
 .ln.warn{color:var(--warn);}
 .ln.warn b{color:var(--warn);}
-.ex-head p{color:var(--fg-dim);font-size:15px;line-height:1.7;}
 </style>

@@ -10,6 +10,7 @@ import ToggleControl from './ui/ToggleControl.vue'
 import AppButton from './ui/AppButton.vue'
 import Readout from './ui/Readout.vue'
 import ApplicationCards from './ui/ApplicationCards.vue'
+import LabExplain from './ui/LabExplain.vue'
 import { createFractalLab } from '../lib/fractalEscape.js'
 import { useLabHotkeys } from '../composables/useLabHotkeys.js'
 import APP_CARDS from '../content/applications/fractal.js'
@@ -186,9 +187,7 @@ const readoutItems = computed(() => [
     </template>
 
     <template #explain>
-      <div class="ex-head">
-        <p>{{ content.explain }}</p>
-      </div>
+      <LabExplain :text="content.explain" />
       <ApplicationCards :cards="APP_CARDS" @apply="applyPreset" />
     </template>
   </AlgorithmLayout>
@@ -198,5 +197,4 @@ const readoutItems = computed(() => [
 .vp-host { position: absolute; inset: 0; width: 100%; height: 100%; }
 .btnrow { display: flex; gap: 10px; flex-wrap: wrap; }
 .ln b { color: var(--acc); font-weight: 400; }
-.ex-head p { color: var(--fg-dim); font-size: 15px; line-height: 1.7; }
 </style>

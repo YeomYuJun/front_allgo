@@ -10,6 +10,8 @@ import ToggleControl from './ui/ToggleControl.vue'
 import AppButton from './ui/AppButton.vue'
 import Readout from './ui/Readout.vue'
 import ApplicationCards from './ui/ApplicationCards.vue'
+import Hint from './ui/Hint.vue'
+import LabExplain from './ui/LabExplain.vue'
 import { useThreeViewport } from '../composables/useThreeViewport.js'
 import { useLabHotkeys } from '../composables/useLabHotkeys.js'
 import APP_CARDS from '../content/applications/voronoi.js'
@@ -229,7 +231,7 @@ useLabHotkeys({
           <AppButton variant="ghost" @click="clearSites">Clear</AppButton>
         </div>
         <SegControl v-model="metric" :options="METRICS" />
-        <p class="hint">뷰포트를 클릭해 사이트를 추가하고, 드래그해 옮길 수 있습니다.</p>
+        <Hint>뷰포트를 클릭해 사이트를 추가하고, 드래그해 옮길 수 있습니다.</Hint>
       </ControlPanel>
       <ControlPanel number="02" title="Display">
         <div class="toggles">
@@ -242,9 +244,7 @@ useLabHotkeys({
     </template>
 
     <template #explain>
-      <div class="ex-head">
-        <p>{{ content.explain }}</p>
-      </div>
+      <LabExplain :text="content.explain" />
       <ApplicationCards :cards="APP_CARDS" @apply="applyPreset" />
     </template>
   </AlgorithmLayout>
@@ -254,7 +254,5 @@ useLabHotkeys({
 .vp-host{position:absolute;inset:0;}
 .btnrow{display:flex;gap:10px;flex-wrap:wrap;}
 .toggles{display:flex;gap:10px;flex-wrap:wrap;}
-.hint{font-family:var(--mono);font-size:11px;color:var(--fg-mute);}
 .ln b{color:var(--acc);font-weight:400;}
-.ex-head p{color:var(--fg-dim);font-size:15px;line-height:1.7;}
 </style>

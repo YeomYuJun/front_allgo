@@ -10,6 +10,7 @@ import SegControl from './ui/SegControl.vue'
 import ToggleControl from './ui/ToggleControl.vue'
 import Readout from './ui/Readout.vue'
 import ApplicationCards from './ui/ApplicationCards.vue'
+import LabExplain from './ui/LabExplain.vue'
 import { useThreeViewport } from '../composables/useThreeViewport.js'
 import { useLabHotkeys } from '../composables/useLabHotkeys.js'
 import { series } from '../services/fourierApi.js'
@@ -201,9 +202,7 @@ function applyPreset(p) {
     </template>
 
     <template #explain>
-      <div class="ex-head">
-        <p>{{ content.explain }}</p>
-      </div>
+      <LabExplain :text="content.explain" />
       <ApplicationCards :cards="APP_CARDS" @apply="applyPreset" />
     </template>
   </AlgorithmLayout>
@@ -213,5 +212,4 @@ function applyPreset(p) {
 .vp-host{position:absolute;inset:0;}
 .toggles{display:flex;gap:10px;flex-wrap:wrap;}
 .ln b{color:var(--acc);font-weight:400;}
-.ex-head p{color:var(--fg-dim);font-size:15px;line-height:1.7;}
 </style>

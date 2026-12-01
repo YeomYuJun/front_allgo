@@ -11,6 +11,7 @@ import FnList from './ui/FnList.vue'
 import RangeField from './ui/RangeField.vue'
 import AppButton from './ui/AppButton.vue'
 import Readout from './ui/Readout.vue'
+import LabExplain from './ui/LabExplain.vue'
 import { useThreeViewport } from '../composables/useThreeViewport.js'
 import { useLabHotkeys } from '../composables/useLabHotkeys.js'
 import { integrate } from '../services/monteCarloApi.js'
@@ -207,9 +208,7 @@ const readoutItems = computed(() => {
     </template>
 
     <template #explain>
-      <div class="ex-head">
-        <p>{{ content.explain }}</p>
-      </div>
+      <LabExplain :text="content.explain" />
       <ApplicationCards :cards="APP_CARDS" @apply="applyPreset" />
     </template>
   </AlgorithmLayout>
@@ -219,5 +218,4 @@ const readoutItems = computed(() => {
 .vp-host{position:absolute;inset:0;}
 .btnrow{display:flex;gap:10px;}
 .ln b{color:var(--acc);font-weight:400;}
-.ex-head p{color:var(--fg-dim);font-size:15px;line-height:1.7;}
 </style>

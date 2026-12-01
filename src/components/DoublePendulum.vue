@@ -8,13 +8,14 @@ import AlgoViewport from './ui/AlgoViewport.vue'
 import ControlPanel from './ui/ControlPanel.vue'
 import RangeField from './ui/RangeField.vue'
 import ToggleControl from './ui/ToggleControl.vue'
-import AppButton from './ui/AppButton.vue'
 import Readout from './ui/Readout.vue'
 import { useThreeViewport } from '../composables/useThreeViewport.js'
 import { useSimulation } from '../composables/useSimulation.js'
 import { useLabHotkeys } from '../composables/useLabHotkeys.js'
 import { prefersReducedMotion } from '../lib/motion.js'
 import ApplicationCards from './ui/ApplicationCards.vue'
+import LabExplain from './ui/LabExplain.vue'
+import Transport from './ui/Transport.vue'
 import { simulate } from '../services/pendulumApi.js'
 import { degToRad, tip, divergence } from '../lib/pendulum.js'
 import APP_CARDS from '../content/applications/pendulum.js'
@@ -222,12 +223,8 @@ function applyPreset(p) {
 
     <template #controls>
       <ControlPanel number="01" title="Dynamics">
-        <div class="btnrow">
-          <AppButton v-if="!playing" @click="sim.play">Play</AppButton>
-          <AppButton v-else @click="sim.pause">Pause</AppButton>
-          <AppButton variant="ghost" @click="resetSim">Reset</AppButton>
-          <AppButton variant="ghost" :disabled="playing" @click="sim.step">Step</AppButton>
-        </div>
+        <Transport toggle :playing="playing" :step-disabled="playing"
+          @play="sim.play" @pause="sim.pause" @step="sim.step" @reset="resetSim" />
         <RangeField v-model="gravity" :min="0.3" :max="2.6" :step="0.1" label="Gravity · g" />
         <RangeField v-model="armRatio" :min="0.5" :max="1.5" :step="0.05" label="Arm ratio · L₂/L₁" />
         <RangeField v-model="damping" :min="0" :max="0.012" :step="0.001" label="Damping" />
@@ -247,9 +244,7 @@ function applyPreset(p) {
     </template>
 
     <template #explain>
-      <div class="ex-head">
-        <p>{{ content.explain }}</p>
-      </div>
+      <LabExplain :text="content.explain" />
       <ApplicationCards :cards="APP_CARDS" @apply="applyPreset" />
     </template>
   </AlgorithmLayout>
@@ -257,8 +252,6 @@ function applyPreset(p) {
 
 <style scoped>
 .vp-host{position:absolute;inset:0;}
-.btnrow{display:flex;gap:10px;flex-wrap:wrap;}
 .toggles{display:flex;gap:10px;flex-wrap:wrap;}
 .ln b{color:var(--acc);font-weight:400;}
-.ex-head p{color:var(--fg-dim);font-size:15px;line-height:1.7;}
 </style>

@@ -1,0 +1,59 @@
+<script setup>
+import { computed } from 'vue'
+import AppButton from './AppButton.vue'
+import RangeField from './RangeField.vue'
+
+// 재생 컨트롤 묶음(Run / Play / Pause / Step / Reset + Speed). 동작은 emit 으로만 넘긴다.
+// toggle 이면 playing 값에 따라 Play 와 Pause 를 버튼 하나로 바꿔 보여 준다.
+// primary 는 한 번에 하나: runPrimary 가 true 면 Run, 아니면 Play.
+const props = defineProps({
+  withRun: { type: Boolean, default: false },
+  runDisabled: { type: Boolean, default: false },
+  runPrimary: { type: Boolean, default: false },
+  withReset: { type: Boolean, default: true },
+  toggle: { type: Boolean, default: false },
+  playing: { type: Boolean, default: false },
+  stepDisabled: { type: Boolean, default: false },
+  speed: { type: Number, default: null },
+  speedMin: { type: Number, default: 1 },
+  speedMax: { type: Number, default: 30 },
+  speedStep: { type: Number, default: 1 },
+  speedLabel: { type: String, default: 'Speed (step/s)' },
+  bar: { type: Boolean, default: false },
+})
+const emit = defineEmits(['run', 'play', 'pause', 'step', 'reset', 'update:speed'])
+
+const runVariant = computed(() => (props.withRun && props.runPrimary ? 'primary' : 'ghost'))
+const playVariant = computed(() => (props.withRun && props.runPrimary ? 'ghost' : 'primary'))
+</script>
+
+<template>
+  <div class="transport" :class="{ bar }">
+    <div class="tp-btns">
+      <AppButton v-if="withRun" :variant="runVariant" :disabled="runDisabled" @click="emit('run')">Run</AppButton>
+      <template v-if="toggle">
+        <AppButton v-if="!playing" :variant="playVariant" class="tp-play" @click="emit('play')">Play</AppButton>
+        <AppButton v-else :variant="playVariant" class="tp-play" @click="emit('pause')">Pause</AppButton>
+      </template>
+      <template v-else>
+        <AppButton :variant="playVariant" class="tp-play" @click="emit('play')">Play</AppButton>
+        <AppButton variant="ghost" @click="emit('pause')">Pause</AppButton>
+      </template>
+      <AppButton variant="ghost" :disabled="stepDisabled" @click="emit('step')">Step</AppButton>
+      <AppButton v-if="withReset" variant="ghost" @click="emit('reset')">Reset</AppButton>
+    </div>
+    <!-- 프레임 스크러버 등 버튼과 속도 사이에 들어갈 요소 -->
+    <slot name="scrubber" />
+    <RangeField v-if="speed !== null" class="tp-speed" :model-value="speed" :min="speedMin" :max="speedMax"
+      :step="speedStep" :label="speedLabel" @update:model-value="(v) => emit('update:speed', v)" />
+  </div>
+</template>
+
+<style scoped>
+.transport{display:flex;flex-direction:column;gap:18px;}
+.tp-btns{display:flex;gap:10px;flex-wrap:wrap;}
+.tp-play{min-width:92px;}
+.transport.bar{flex-direction:row;flex-wrap:wrap;align-items:center;gap:10px 14px;padding:12px 18px;border-top:1px solid var(--line);background:var(--panel);}
+.transport.bar .tp-btns :deep(.btn){padding:9px 14px;}
+.transport.bar .tp-speed{flex:0 1 200px;}
+</style>

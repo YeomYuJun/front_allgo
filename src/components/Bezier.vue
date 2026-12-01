@@ -12,6 +12,8 @@ import Readout from './ui/Readout.vue'
 import { useThreeViewport } from '../composables/useThreeViewport.js'
 import { useLabHotkeys } from '../composables/useLabHotkeys.js'
 import ApplicationCards from './ui/ApplicationCards.vue'
+import Hint from './ui/Hint.vue'
+import LabExplain from './ui/LabExplain.vue'
 import { compute } from '../services/bezierApi.js'
 import { PRESETS, deCasteljau } from '../lib/bezier.js'
 import APP_CARDS from '../content/applications/bezier.js'
@@ -244,7 +246,7 @@ function applyPreset(p) {
         <SegControl v-model="degree" :options="DEGREES" />
         <RangeField :modelValue="t" @update:modelValue="onTInput" :min="0" :max="1" :step="0.01"
                     label="Parameter · t" :format="(v) => v.toFixed(2)" />
-        <p class="hint">뷰포트의 제어점을 끌어 곡선을 바꿀 수 있습니다.</p>
+        <Hint>뷰포트의 제어점을 끌어 곡선을 바꿀 수 있습니다.</Hint>
       </ControlPanel>
       <ControlPanel number="02" title="Display">
         <div class="toggles">
@@ -259,9 +261,7 @@ function applyPreset(p) {
     </template>
 
     <template #explain>
-      <div class="ex-head">
-        <p>{{ content.explain }}</p>
-      </div>
+      <LabExplain :text="content.explain" />
       <ApplicationCards :cards="APP_CARDS" @apply="applyPreset" />
     </template>
   </AlgorithmLayout>
@@ -270,7 +270,5 @@ function applyPreset(p) {
 <style scoped>
 .vp-host{position:absolute;inset:0;}
 .toggles{display:flex;gap:10px;flex-wrap:wrap;}
-.hint{font-family:var(--mono);font-size:11px;color:var(--fg-mute);}
 .ln b{color:var(--acc);font-weight:400;}
-.ex-head p{color:var(--fg-dim);font-size:15px;line-height:1.7;}
 </style>

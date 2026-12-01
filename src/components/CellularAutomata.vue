@@ -6,13 +6,15 @@ import AlgorithmLayout from './ui/AlgorithmLayout.vue'
 import AlgoViewport from './ui/AlgoViewport.vue'
 import ControlPanel from './ui/ControlPanel.vue'
 import SegControl from './ui/SegControl.vue'
-import RangeField from './ui/RangeField.vue'
 import AppButton from './ui/AppButton.vue'
 import Readout from './ui/Readout.vue'
 import { useThreeViewport } from '../composables/useThreeViewport.js'
 import { useSimulation } from '../composables/useSimulation.js'
 import { useLabHotkeys } from '../composables/useLabHotkeys.js'
 import ApplicationCards from './ui/ApplicationCards.vue'
+import Hint from './ui/Hint.vue'
+import LabExplain from './ui/LabExplain.vue'
+import Transport from './ui/Transport.vue'
 import { simulate } from '../services/automataApi.js'
 import { createEmpty, randomGrid, countPopulation, placeGlider } from '../lib/lifeGrid.js'
 import APP_CARDS from '../content/applications/automata.js'
@@ -221,7 +223,7 @@ function applyPreset(p) {
           <button v-for="n in 9" :key="'s' + n" class="rbtn" :class="{ on: survive.includes(n - 1) }"
                   @click="toggleRule('survive', n - 1)">{{ n - 1 }}</button>
         </div>
-        <p class="hint">B=탄생(죽은 셀), S=생존(산 셀)에 필요한 이웃 수. 재생 중 바꿔도 즉시 적용됩니다.</p>
+        <Hint>B=탄생(죽은 셀), S=생존(산 셀)에 필요한 이웃 수. 재생 중 바꿔도 즉시 적용됩니다.</Hint>
       </ControlPanel>
       <ControlPanel number="02" title="Pattern">
         <SegControl v-model="pattern" :options="PATTERNS" />
@@ -230,15 +232,12 @@ function applyPreset(p) {
           <AppButton variant="ghost" @click="randomize">Randomize</AppButton>
           <AppButton variant="ghost" @click="clearGrid">Clear</AppButton>
         </div>
-        <p class="hint">뷰포트를 클릭/드래그해 셀을 그릴 수 있습니다.</p>
+        <Hint>뷰포트를 클릭/드래그해 셀을 그릴 수 있습니다.</Hint>
       </ControlPanel>
       <ControlPanel number="03" title="Playback">
-        <RangeField v-model="speed" :min="1" :max="30" :step="1" label="Speed (gen/s)" />
-        <div class="btnrow">
-          <AppButton v-if="!playing" @click="sim.play">Play</AppButton>
-          <AppButton v-else @click="sim.pause">Pause</AppButton>
-          <AppButton variant="ghost" :disabled="playing" @click="sim.step">Step</AppButton>
-        </div>
+        <Transport toggle :playing="playing" :step-disabled="playing" :with-reset="false"
+          v-model:speed="speed" :speed-min="1" :speed-max="30" :speed-step="1" speed-label="Speed (gen/s)"
+          @play="sim.play" @pause="sim.pause" @step="sim.step" />
       </ControlPanel>
       <ControlPanel number="04" title="Readout">
         <Readout :items="readoutItems" />
@@ -246,9 +245,7 @@ function applyPreset(p) {
     </template>
 
     <template #explain>
-      <div class="ex-head">
-        <p>{{ content.explain }}</p>
-      </div>
+      <LabExplain :text="content.explain" />
       <ApplicationCards :cards="APP_CARDS" @apply="applyPreset" />
     </template>
   </AlgorithmLayout>
@@ -262,7 +259,5 @@ function applyPreset(p) {
 .rbtn{flex:1;min-width:0;font-family:var(--mono);font-size:11px;color:var(--fg-dim);background:transparent;border:1px solid var(--line);border-radius:6px;padding:7px 0;cursor:pointer;transition:color .2s,border-color .2s,background .2s;}
 .rbtn:hover{color:var(--fg);}
 .rbtn.on{color:var(--acc);border-color:color-mix(in srgb,var(--acc) 40%,transparent);background:var(--acc-ghost);}
-.hint{font-family:var(--mono);font-size:11px;color:var(--fg-mute);}
 .ln b{color:var(--acc);font-weight:400;}
-.ex-head p{color:var(--fg-dim);font-size:15px;line-height:1.7;}
 </style>

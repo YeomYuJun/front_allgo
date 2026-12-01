@@ -8,6 +8,7 @@ import ToggleControl from './ui/ToggleControl.vue'
 import AppButton from './ui/AppButton.vue'
 import Readout from './ui/Readout.vue'
 import ApplicationCards from './ui/ApplicationCards.vue'
+import LabExplain from './ui/LabExplain.vue'
 import { createFourierLab } from '../lib/fourierLab.js'
 import { transform } from '../services/fourierApi.js'
 import { useLabHotkeys } from '../composables/useLabHotkeys.js'
@@ -122,9 +123,7 @@ function applyPreset(p) {
     </template>
 
     <template #explain>
-      <div class="ex-head">
-        <p>{{ content.explain }}</p>
-      </div>
+      <LabExplain :text="content.explain" />
       <ApplicationCards :cards="APP_CARDS" @apply="applyPreset" />
     </template>
   </AlgorithmLayout>
@@ -136,5 +135,4 @@ function applyPreset(p) {
 .toggles{display:flex;gap:10px;flex-wrap:wrap;margin-top:6px;}
 .comp-row{border-bottom:1px solid var(--line);padding-bottom:10px;margin-bottom:10px;}
 .ln b{color:var(--acc);font-weight:400;}
-.ex-head p{color:var(--fg-dim);font-size:15px;line-height:1.7;}
 </style>

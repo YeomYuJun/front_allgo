@@ -7,6 +7,9 @@ import ControlPanel from './ui/ControlPanel.vue'
 import RangeField from './ui/RangeField.vue'
 import AppButton from './ui/AppButton.vue'
 import Readout from './ui/Readout.vue'
+import Hint from './ui/Hint.vue'
+import LabExplain from './ui/LabExplain.vue'
+import Transport from './ui/Transport.vue'
 import { PROBLEMS } from '../problems/index.js'
 import { createFrameLab } from '../lib/frameLab.js'
 import { solve } from '../services/problemsApi.js'
@@ -124,16 +127,10 @@ const readoutItems = computed(() => problem.value.readout(stat.value))
 
     <template #controls>
       <ControlPanel number="01" title="Run">
-        <div class="btnrow">
-          <AppButton :variant="dirty ? 'solid' : 'ghost'" :disabled="running" @click="run">Run</AppButton>
-          <AppButton variant="ghost" @click="play">Play</AppButton>
-          <AppButton variant="ghost" @click="pause">Pause</AppButton>
-          <AppButton variant="ghost" @click="step">Step</AppButton>
-          <AppButton variant="ghost" @click="reset">Reset</AppButton>
-        </div>
-        <RangeField :model-value="speed" :min="problem.speed.min" :max="problem.speed.max" :step="problem.speed.step"
-          label="Speed (step/s)" @update:model-value="onSpeed" />
-        <p v-if="dirty" class="hint">문제를 편집했습니다 — Run 또는 Step을 누르면 다시 계산됩니다.</p>
+        <Transport with-run :run-primary="dirty" :run-disabled="running"
+          :speed="speed" :speed-min="problem.speed.min" :speed-max="problem.speed.max" :speed-step="problem.speed.step"
+          @update:speed="onSpeed" @run="run" @play="play" @pause="pause" @step="step" @reset="reset" />
+        <Hint v-if="dirty">문제를 편집했습니다 — Run 또는 Step을 누르면 다시 계산됩니다.</Hint>
       </ControlPanel>
 
       <ControlPanel number="02" title="Problem">
@@ -151,12 +148,9 @@ const readoutItems = computed(() => problem.value.readout(stat.value))
     </template>
 
     <template #explain>
-      <div class="ex-head">
-        <p>{{ problem.explain }}</p>
-        <p class="backlink">
-          <RouterLink :to="problem.parent.route">← {{ problem.parent.label }} 개념 페이지로</RouterLink>
-        </p>
-      </div>
+      <LabExplain :text="problem.explain">
+        <template #link><RouterLink :to="problem.parent.route">← {{ problem.parent.label }} 개념 페이지로</RouterLink></template>
+      </LabExplain>
     </template>
   </AlgorithmLayout>
 </template>
@@ -164,9 +158,5 @@ const readoutItems = computed(() => problem.value.readout(stat.value))
 <style scoped>
 .vp-host{position:absolute;inset:0;width:100%;height:100%;}
 .btnrow{display:flex;gap:10px;flex-wrap:wrap;}
-.hint{font-family:var(--mono);font-size:11px;color:var(--fg-mute);}
 .ln{color:var(--fg-dim);}
-.ex-head p{color:var(--fg-dim);font-size:15px;line-height:1.7;}
-.backlink{font-family:var(--mono);font-size:12px;}
-.backlink a{color:var(--acc);}
 </style>

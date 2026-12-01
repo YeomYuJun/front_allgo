@@ -9,6 +9,9 @@ import RangeField from './ui/RangeField.vue'
 import SegControl from './ui/SegControl.vue'
 import AppButton from './ui/AppButton.vue'
 import Readout from './ui/Readout.vue'
+import Hint from './ui/Hint.vue'
+import LabExplain from './ui/LabExplain.vue'
+import Transport from './ui/Transport.vue'
 import { createSortLab } from '../lib/sortLab.js'
 import { run as runSort } from '../services/sortApi.js'
 import { useLabHotkeys } from '../composables/useLabHotkeys.js'
@@ -142,16 +145,11 @@ const readoutItems = computed(() => [
 
     <template #controls>
       <ControlPanel number="01" title="Run">
-        <div class="btnrow">
-          <AppButton :variant="dirty ? 'solid' : 'ghost'" :disabled="running" @click="run">Run</AppButton>
-          <AppButton variant="ghost" @click="play">Play</AppButton>
-          <AppButton variant="ghost" @click="pause">Pause</AppButton>
-          <AppButton variant="ghost" @click="step">Step</AppButton>
-          <AppButton variant="ghost" @click="reset">Reset</AppButton>
-        </div>
-        <RangeField v-model="speed" :min="1" :max="60" :step="1" label="Speed (step/s)" />
-        <p v-if="dirty" class="hint">Run을 눌러 정렬 트레이스를 받아 재생하세요.</p>
-        <p v-else class="hint">알고리즘·데이터를 바꾸면 자동으로 다시 실행됩니다.</p>
+        <Transport with-run :run-primary="dirty" :run-disabled="running"
+          v-model:speed="speed" :speed-min="1" :speed-max="60" :speed-step="1"
+          @run="run" @play="play" @pause="pause" @step="step" @reset="reset" />
+        <Hint v-if="dirty">Run을 눌러 정렬 트레이스를 받아 재생하세요.</Hint>
+        <Hint v-else>알고리즘·데이터를 바꾸면 자동으로 다시 실행됩니다.</Hint>
       </ControlPanel>
 
       <ControlPanel number="02" title="Algorithm & data">
@@ -165,16 +163,14 @@ const readoutItems = computed(() => [
 
       <ControlPanel number="03" title="Readout">
         <Readout :items="readoutItems" />
-        <p v-if="totals" class="hint">
+        <Hint v-if="totals">
           total — {{ totals.comparisons }} comparisons · {{ totals.swaps }} swaps · {{ totals.writes }} writes
-        </p>
+        </Hint>
       </ControlPanel>
     </template>
 
     <template #explain>
-      <div class="ex-head">
-        <p>{{ content.explain }}</p>
-      </div>
+      <LabExplain :text="content.explain" />
       <ApplicationCards :cards="APP_CARDS" @apply="applyPreset" />
     </template>
   </AlgorithmLayout>
@@ -183,7 +179,5 @@ const readoutItems = computed(() => [
 <style scoped>
 .vp-host{position:absolute;inset:0;width:100%;height:100%;}
 .btnrow{display:flex;gap:10px;flex-wrap:wrap;}
-.hint{font-family:var(--mono);font-size:11px;color:var(--fg-mute);}
 .ln b{color:var(--acc);font-weight:400;}
-.ex-head p{color:var(--fg-dim);font-size:15px;line-height:1.7;}
 </style>

@@ -9,6 +9,8 @@ import RangeField from './ui/RangeField.vue'
 import ToggleControl from './ui/ToggleControl.vue'
 import Readout from './ui/Readout.vue'
 import ApplicationCards from './ui/ApplicationCards.vue'
+import Hint from './ui/Hint.vue'
+import LabExplain from './ui/LabExplain.vue'
 import { useThreeViewport } from '../composables/useThreeViewport.js'
 import { useSimulation } from '../composables/useSimulation.js'
 import { useLabHotkeys } from '../composables/useLabHotkeys.js'
@@ -226,7 +228,7 @@ const readoutItems = computed(() => [
           <ToggleControl v-model="phaseAnim" label="Animate δ" />
           <ToggleControl v-model="soundOn" label="Sound a:b" />
         </div>
-        <p class="hint">Sound를 켜면 주파수비가 음정으로 들립니다 — 3:2는 완전5도.</p>
+        <Hint class="sound-hint">Sound를 켜면 주파수비가 음정으로 들립니다 — 3:2는 완전5도.</Hint>
       </ControlPanel>
       <ControlPanel number="03" title="Readout">
         <Readout :items="readoutItems" />
@@ -234,9 +236,7 @@ const readoutItems = computed(() => [
     </template>
 
     <template #explain>
-      <div class="ex-head">
-        <p>{{ content.explain }}</p>
-      </div>
+      <LabExplain :text="content.explain" />
       <ApplicationCards :cards="APP_CARDS" @apply="applyPreset" />
     </template>
   </AlgorithmLayout>
@@ -245,7 +245,6 @@ const readoutItems = computed(() => [
 <style scoped>
 .vp-host{position:absolute;inset:0;}
 .toggles{display:flex;gap:10px;flex-wrap:wrap;}
-.hint{font-family:var(--mono);font-size:11px;color:var(--fg-mute);margin-top:10px;}
+.sound-hint{margin-top:10px;}
 .ln b{color:var(--acc);font-weight:400;}
-.ex-head p{color:var(--fg-dim);font-size:15px;line-height:1.7;}
 </style>
