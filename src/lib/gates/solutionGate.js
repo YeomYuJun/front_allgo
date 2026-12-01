@@ -1,0 +1,304 @@
+// 게이트 B: 풀이와 완전탐색 코드의 구문, 계측 가능 형식, 예제 대조, 스트레스 비교,
+// 최대 입력 실행, 결정성, 정수 범위 조건을 검사한다.
+// run(lang, { code, stdin, timeoutMs, seed }) 는 sandbox 실행 함수다(host.js 의 createSandboxRunner).
+
+import { parse } from 'acorn'
+import { generate, fitsScale, STRESS_LADDER, IrError } from '../irGen.js'
+
+export const EXAMPLE_TIMEOUT_MS = 2000
+export const STRESS_TIMEOUT_MS = 1000
+export const MAX_RUN_CAP_MS = 20000
+const TWO_53 = 2n ** 53n
+const CLIP = 2000
+
+const clip = (s) => (s == null ? s : String(s).slice(0, CLIP))
+
+// ---------- 구문과 계측 가능 형식 ----------
+
+export function parseJs(code) {
+  return parse(String(code), {
+    ecmaVersion: 'latest',
+    sourceType: 'script',
+    locations: true,
+    allowReturnOutsideFunction: true,
+    allowHashBang: true,
+  })
+}
+
+export function checkSyntax(code) {
+  try {
+    parseJs(code)
+    return null
+  } catch (e) {
+    return { message: e.message, line: e.loc ? e.loc.line : null, column: e.loc ? e.loc.column : null }
+  }
+}
+
+function walk(node, fn, parent = null) {
+  if (!node || typeof node.type !== 'string') return
+  fn(node, parent)
+  for (const key of Object.keys(node)) {
+    if (key === 'loc') continue
+    const v = node[key]
+    if (Array.isArray(v)) { for (const c of v) if (c && typeof c.type === 'string') walk(c, fn, node) }
+    else if (v && typeof v.type === 'string') walk(v, fn, node)
+  }
+}
+
+const LOOPS = new Set(['ForStatement', 'ForInStatement', 'ForOfStatement', 'WhileStatement', 'DoWhileStatement'])
+
+// 한 줄에 문장 하나, if와 반복문 본문은 중괄호 블록, getter, setter, Proxy 없음.
+// 결과: 위반 배열 [{ rule, line, message }]
+export function checkInstrumentable(code) {
+  const ast = parseJs(code)
+  const out = []
+  const startLines = new Map()
+  const noteBody = (list) => {
+    for (const st of list) {
+      const l = st.loc.start.line
+      if (startLines.has(l)) out.push({ rule: 'one-statement-per-line', line: l, message: 'more than one statement starts on this line' })
+      else startLines.set(l, st)
+    }
+  }
+  walk(ast, (n) => {
+    if (n.type === 'Program' || n.type === 'BlockStatement' || n.type === 'StaticBlock') noteBody(n.body)
+    else if (n.type === 'SwitchCase') noteBody(n.consequent)
+    if (n.type === 'IfStatement') {
+      if (n.consequent.type !== 'BlockStatement') out.push({ rule: 'block-body', line: n.loc.start.line, message: 'if body must be a { } block' })
+      if (n.alternate && n.alternate.type !== 'BlockStatement' && n.alternate.type !== 'IfStatement') out.push({ rule: 'block-body', line: n.alternate.loc.start.line, message: 'else body must be a { } block' })
+    }
+    if (LOOPS.has(n.type) && n.body.type !== 'BlockStatement') out.push({ rule: 'block-body', line: n.loc.start.line, message: 'loop body must be a { } block' })
+    if ((n.type === 'Property' || n.type === 'MethodDefinition') && (n.kind === 'get' || n.kind === 'set')) out.push({ rule: 'accessor', line: n.loc.start.line, message: `${n.kind}ter definition is not allowed` })
+    if (n.type === 'Identifier' && n.name === 'Proxy') out.push({ rule: 'proxy', line: n.loc.start.line, message: 'Proxy is not allowed' })
+    if (n.type === 'MemberExpression' && !n.computed && n.property.type === 'Identifier' && /^__(define|lookup)(Getter|Setter)__$/.test(n.property.name)) out.push({ rule: 'accessor', line: n.loc.start.line, message: `${n.property.name} is not allowed` })
+    if (n.type === 'CallExpression' && n.callee.type === 'MemberExpression' && !n.callee.computed && /^define(Property|Properties)$/.test(n.callee.property.name || '')) {
+      let hasAccessor = false
+      walk(n, (m) => { if (m.type === 'Property' && !m.computed && m.key && (m.key.name === 'get' || m.key.name === 'set' || m.key.value === 'get' || m.key.value === 'set')) hasAccessor = true })
+      if (hasAccessor) out.push({ rule: 'accessor', line: n.loc.start.line, message: 'defineProperty with get or set is not allowed' })
+    }
+  })
+  return out
+}
+
+// ---------- 출력 비교 ----------
+
+function normLines(s) {
+  return String(s == null ? '' : s).replace(/\r\n?/g, '\n').split('\n').map((l) => l.replace(/[ \t]+$/, '')).join('\n').replace(/\n+$/, '')
+}
+const tokens = (s) => String(s == null ? '' : s).split(/\s+/).filter(Boolean)
+
+// judge.type 이 exact, token, float 일 때 expected 와 actual 이 같은지. special 은 checker 로 따로 본다.
+export function compareOutput(judge, expected, actual) {
+  const type = (judge && judge.type) || 'exact'
+  if (type === 'exact') return normLines(expected) === normLines(actual)
+  const a = tokens(expected), b = tokens(actual)
+  if (a.length !== b.length) return false
+  if (type === 'float') {
+    const abs = judge.floatAbs || 0, rel = judge.floatRel || 0
+    for (let i = 0; i < a.length; i++) {
+      if (a[i] === b[i]) continue
+      const x = Number(a[i]), y = Number(b[i])
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return false
+      if (Math.abs(y - x) > Math.max(abs, rel * Math.abs(x))) return false
+    }
+    return true
+  }
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false
+  return true
+}
+
+// special 판정용 래퍼. checker 함수(또는 module.exports)를 sandbox 안에서 부르고 결과를 JSON 한 줄로 낸다.
+export function checkerProgram(checkerSrc, input, output) {
+  return `${checkerSrc}\n;(function () {\n` +
+    `var f = typeof checker === 'function' ? checker : (module.exports && typeof module.exports.checker === 'function' ? module.exports.checker : module.exports);\n` +
+    `var r = f(${JSON.stringify(String(input))}, ${JSON.stringify(String(output))});\n` +
+    `console.log(JSON.stringify(r == null ? null : { ok: !!r.ok, score: r.score == null ? null : r.score }));\n})();\n`
+}
+
+async function runChecker(run, checkerSrc, input, output) {
+  const res = await run('js', { code: checkerProgram(checkerSrc, input, output), stdin: '', timeoutMs: EXAMPLE_TIMEOUT_MS })
+  if (res.status !== 'ok') return { ok: false, score: null, error: res.status }
+  try {
+    const r = JSON.parse(res.stdout.trim().split('\n').pop())
+    return r && typeof r === 'object' ? r : { ok: false, score: null, error: 'checker returned nothing' }
+  } catch {
+    return { ok: false, score: null, error: 'checker output is not JSON' }
+  }
+}
+
+// 기준 출력(reference)과 대상 출력(actual)이 판정 유형대로 같은지. special 은 checker 의 ok 와 score 를 본다.
+export async function judgeOutputs({ ir, run, checker, input, reference, actual }) {
+  if (ir.judge && ir.judge.type === 'special') {
+    if (!checker) return { ok: false, why: 'special judge without checker' }
+    const got = await runChecker(run, checker, input, actual)
+    if (!got.ok) return { ok: false, why: got.error || 'checker rejected output' }
+    if (reference == null) return { ok: true }
+    const ref = await runChecker(run, checker, input, reference)
+    if (ref.score != null && got.score !== ref.score) return { ok: false, why: `score ${got.score} differs from ${ref.score}` }
+    return { ok: true }
+  }
+  return compareOutput(ir.judge, reference, actual) ? { ok: true } : { ok: false, why: 'output differs' }
+}
+
+// ---------- 정수 범위 조건 ----------
+
+function toBig(x) {
+  if (typeof x === 'number') return Number.isFinite(x) ? BigInt(Math.trunc(Math.abs(x))) : null
+  const s = String(x == null ? '' : x).trim()
+  if (/^[+-]?\d+$/.test(s)) return BigInt(s.replace(/^[+-]/, ''))
+  if (/^[+-]?\d+(\.\d+)?e[+-]?\d+$/i.test(s)) return BigInt(Math.trunc(Math.abs(Number(s))))
+  return null
+}
+
+// output.maxAbs 가 unknown 이거나 2^53 이상, 정수 변수 최댓값의 제곱이 2^53 이상, usesBigInt 이면 게이트 D 필수.
+export function needsGateD(ir, usesBigInt) {
+  if (usesBigInt) return true
+  const maxAbs = ir.output ? toBig(ir.output.maxAbs) : null
+  if (maxAbs == null || maxAbs >= TWO_53) return true
+  let top = 0n
+  for (const v of ir.vars || []) {
+    if (v.type !== 'int') continue
+    for (const b of [v.min, v.max]) {
+      const x = toBig(b)
+      if (x != null && x > top) top = x
+    }
+  }
+  return top * top >= TWO_53
+}
+
+// ---------- 게이트 B ----------
+
+export function splitCount(total, parts) {
+  const base = Math.floor(total / parts)
+  return Array.from({ length: parts }, (_, i) => base + (i < total % parts ? 1 : 0))
+}
+
+export function maxRunTimeout(ir) {
+  return Math.min(MAX_RUN_CAP_MS, Math.max(1, (ir.limits && ir.limits.timeMs) || 2000) * 10)
+}
+
+// 결과: { ok, failed, checks, warnings, requiresGateD, examplesOnly, stats, counterexample }
+export async function runSolutionGate({
+  ir, solution, brute, examples, run,
+  seed = 'gateB', stressCount = 200, minExecuted = Math.min(50, stressCount), mismatchCap = 5,
+  onProgress = () => {},
+}) {
+  const checks = []
+  const warnings = []
+  const stats = { examples: 0, bruteExamples: 0, stressExecuted: 0, stressSkippedRungs: [], maxRuns: 0 }
+  const requiresGateD = needsGateD(ir, !!(solution && solution.usesBigInt))
+  const examplesOnly = Array.isArray(ir.unmodeledConstraints) && ir.unmodeledConstraints.length > 0
+  const checker = brute && brute.checker ? brute.checker : null
+  let counterexample = null
+  const result = (failed) => ({ ok: !failed, failed: failed || null, checks, warnings, requiresGateD, examplesOnly, stats, counterexample })
+  const fail = (check, detail) => { checks.push({ check, ok: false, detail }); return result(check) }
+  const pass = (check, detail = null) => checks.push({ check, ok: true, detail })
+
+  // 구문
+  const synErr = { solution: checkSyntax(solution.code), brute: brute ? checkSyntax(brute.code) : null, checker: checker ? checkSyntax(checker) : null }
+  if (synErr.solution || synErr.brute || synErr.checker) return fail('syntax', synErr)
+  pass('syntax')
+
+  // 계측 가능 형식
+  const shapeErr = checkInstrumentable(solution.code)
+  if (shapeErr.length) return fail('instrumentable', shapeErr)
+  pass('instrumentable')
+
+  // 예제 대조
+  const ladderTop = STRESS_LADDER[STRESS_LADDER.length - 1]
+  let firstOut = null
+  for (let i = 0; i < examples.length; i++) {
+    const ex = examples[i]
+    onProgress({ phase: 'examples', done: i, total: examples.length })
+    const r = await run('js', { code: solution.code, stdin: ex.input, timeoutMs: EXAMPLE_TIMEOUT_MS, seed })
+    if (r.status !== 'ok') {
+      counterexample = { input: clip(ex.input), expected: clip(ex.output), actual: clip(r.stdout), status: r.status, error: r.error, example: i }
+      return fail('examples', { example: i, who: 'solution', status: r.status, error: r.error })
+    }
+    if (i === 0) firstOut = r.stdout
+    const j = await judgeOutputs({ ir, run, checker, input: ex.input, reference: ex.output, actual: r.stdout })
+    if (!j.ok) {
+      counterexample = { input: clip(ex.input), expected: clip(ex.output), actual: clip(r.stdout), status: 'wrong', example: i }
+      return fail('examples', { example: i, who: 'solution', why: j.why })
+    }
+    stats.examples++
+    if (brute && fitsScale(ir, ex.input, ladderTop)) {
+      const b = await run('js', { code: brute.code, stdin: ex.input, timeoutMs: EXAMPLE_TIMEOUT_MS, seed })
+      const bj = b.status === 'ok' ? await judgeOutputs({ ir, run, checker, input: ex.input, reference: ex.output, actual: b.stdout }) : { ok: false, why: b.status }
+      if (!bj.ok) return fail('examples', { example: i, who: 'brute', status: b.status, why: bj.why })
+      stats.bruteExamples++
+    }
+  }
+  pass('examples', { solution: stats.examples, brute: stats.bruteExamples })
+  if (examples.length === 1) warnings.push({ kind: 'single-example' })
+
+  if (examplesOnly) {
+    warnings.push({ kind: 'examples-only', constraints: ir.unmodeledConstraints })
+  } else {
+    // 스트레스 비교
+    if (brute) {
+      const per = splitCount(stressCount, STRESS_LADDER.length)
+      const mismatches = []
+      for (let rung = 0; rung < STRESS_LADDER.length && mismatches.length < mismatchCap; rung++) {
+        const scale = STRESS_LADDER[rung]
+        for (let k = 0; k < per[rung] && mismatches.length < mismatchCap; k++) {
+          onProgress({ phase: 'stress', done: stats.stressExecuted, total: stressCount })
+          let input
+          try { input = generate(ir, `${seed}:s${rung}:${k}`, scale) } catch (e) {
+            return fail('stress', { rung, message: e instanceof IrError ? e.message : String(e && e.message) })
+          }
+          const b = await run('js', { code: brute.code, stdin: input, timeoutMs: STRESS_TIMEOUT_MS, seed })
+          if (b.status === 'timeout') { stats.stressSkippedRungs.push({ rung, scale, at: k }); break }
+          const s = await run('js', { code: solution.code, stdin: input, timeoutMs: STRESS_TIMEOUT_MS, seed })
+          stats.stressExecuted++
+          if (b.status !== 'ok') { mismatches.push({ input, who: 'brute', status: b.status, error: b.error, brute: b.stdout, solution: s.stdout }); continue }
+          if (s.status !== 'ok') { mismatches.push({ input, who: 'solution', status: s.status, error: s.error, brute: b.stdout, solution: s.stdout }); continue }
+          const j = await judgeOutputs({ ir, run, checker, input, reference: b.stdout, actual: s.stdout })
+          if (!j.ok) mismatches.push({ input, who: 'either', why: j.why, brute: b.stdout, solution: s.stdout })
+        }
+      }
+      if (stats.stressSkippedRungs.length) warnings.push({ kind: 'stress-rung-skipped', rungs: stats.stressSkippedRungs })
+      if (mismatches.length) {
+        const m = mismatches.reduce((a, b) => (b.input.length < a.input.length ? b : a))
+        counterexample = { input: clip(m.input), brute: clip(m.brute), solution: clip(m.solution), who: m.who, status: m.status || 'wrong' }
+        return fail('stress', { mismatches: mismatches.length, executed: stats.stressExecuted })
+      }
+      if (stats.stressExecuted < minExecuted) return fail('stress', { reason: 'too-few-executed', executed: stats.stressExecuted, required: minExecuted })
+      pass('stress', { executed: stats.stressExecuted })
+    }
+
+    // 최대 입력 실행
+    const limit = maxRunTimeout(ir)
+    const budget = (ir.limits && ir.limits.timeMs) || 2000
+    for (const shape of ['random', 'sorted', 'same']) {
+      onProgress({ phase: 'max', shape })
+      let input
+      try { input = generate(ir, `${seed}:max:${shape}`, 1, { shape, counts: 'max' }) } catch (e) {
+        warnings.push({ kind: 'max-input-not-generated', shape, message: e instanceof IrError ? `${e.code}: ${e.message}` : String(e && e.message) })
+        continue
+      }
+      const r = await run('js', { code: solution.code, stdin: input, timeoutMs: limit, seed })
+      stats.maxRuns++
+      if (r.status === 'recursion') {
+        counterexample = { input: clip(input), status: 'recursion', shape }
+        return fail('maxInput', { shape, status: 'recursion', error: r.error })
+      }
+      if (r.status !== 'ok') {
+        counterexample = { input: clip(input), status: r.status, shape, error: r.error }
+        return fail('maxInput', { shape, status: r.status, timeMs: r.timeMs, limitMs: limit })
+      }
+      if (r.timeMs > budget) warnings.push({ kind: 'slow', shape, timeMs: Math.round(r.timeMs), budgetMs: budget })
+    }
+    pass('maxInput', { runs: stats.maxRuns, limitMs: limit })
+  }
+
+  // 결정성
+  if (examples.length) {
+    const again = await run('js', { code: solution.code, stdin: examples[0].input, timeoutMs: EXAMPLE_TIMEOUT_MS, seed })
+    if (again.status !== 'ok' || again.stdout !== firstOut) return fail('determinism', { example: 0 })
+    pass('determinism')
+  }
+
+  checks.push({ check: 'integerRange', ok: true, detail: { requiresGateD } })
+  return result(null)
+}

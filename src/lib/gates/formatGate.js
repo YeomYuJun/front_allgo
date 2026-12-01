@@ -1,0 +1,166 @@
+// 게이트 A: IR(agm-ir/1)의 스키마, 예제 수용, 생성 가능, 출력 줄 수를 검사한다.
+// 결과: { ok, checks: [{ check, ok, detail }], failed, repair }
+// repair 는 재분석 호출에 붙일 실패 예제와 파서 오류 위치다.
+
+import { validate, generate, evalExpr, parseExpr, STRESS_LADDER, IrError } from '../irGen.js'
+
+const JUDGE = ['exact', 'token', 'float', 'special']
+const VAR_TYPES = ['int', 'real', 'string', 'char']
+const STRUCT = ['none', 'tree', 'connected_graph', 'dag', 'permutation', 'distinct', 'sorted', 'grid', 'string']
+const TIERS = ['bronze', 'silver', 'gold', 'platinum', 'diamond']
+const NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/
+
+const isObj = (x) => x != null && typeof x === 'object' && !Array.isArray(x)
+const isStr = (x) => typeof x === 'string'
+const isNum = (x) => typeof x === 'number' && Number.isFinite(x)
+const isBound = (x) => isNum(x) || (isStr(x) && x.trim() !== '')
+
+function checkExpr(src, known, path, errs) {
+  if (isNum(src)) return
+  if (!isStr(src)) { errs.push(`${path}: expression must be a number or string`); return }
+  if (/^[+-]?\d+(\.\d+)?(e[+-]?\d+)?$/i.test(src.trim())) return
+  try {
+    const walk = (n) => {
+      if (n.k === 'id' && !known.has(n.v)) errs.push(`${path}: unknown variable ${n.v}`)
+      if (n.a) walk(n.a)
+      if (n.b) walk(n.b)
+    }
+    walk(parseExpr(src))
+  } catch (e) {
+    errs.push(`${path}: ${e.message}`)
+  }
+}
+
+function checkItems(items, names, path, errs) {
+  if (!Array.isArray(items)) { errs.push(`${path}: must be an array`); return }
+  items.forEach((it, i) => {
+    const p = `${path}[${i}]`
+    if (!isObj(it)) { errs.push(`${p}: must be an object`); return }
+    if (Array.isArray(it.line)) {
+      if (!it.line.length) errs.push(`${p}.line: empty`)
+      it.line.forEach((tok, j) => {
+        if (isStr(tok)) { if (!names.has(tok)) errs.push(`${p}.line[${j}]: unknown variable ${tok}`) }
+        else if (isObj(tok) && isStr(tok.array)) {
+          if (!names.has(tok.array)) errs.push(`${p}.line[${j}].array: unknown variable ${tok.array}`)
+          if (tok.len == null) errs.push(`${p}.line[${j}].len: missing`)
+          else checkExpr(tok.len, names, `${p}.line[${j}].len`, errs)
+        } else errs.push(`${p}.line[${j}]: must be a variable name or { array, len }`)
+      })
+    } else if (it.repeat != null) {
+      checkExpr(it.repeat, names, `${p}.repeat`, errs)
+      checkItems(it.body, names, `${p}.body`, errs)
+    } else errs.push(`${p}: must have line or repeat`)
+  })
+}
+
+// agm-ir/1 구조 검사. 위반 문장 배열을 돌려준다(빈 배열이면 통과).
+export function checkIrSchema(ir) {
+  const errs = []
+  if (!isObj(ir)) return ['ir: must be an object']
+  if (ir.schema !== 'agm-ir/1') errs.push('schema: must be "agm-ir/1"')
+  if (!isObj(ir.screen)) errs.push('screen: must be an object')
+  else for (const k of ['isProblem', 'interactive', 'missingContent']) if (typeof ir.screen[k] !== 'boolean') errs.push(`screen.${k}: must be boolean`)
+  if (!isObj(ir.limits) || !(ir.limits.timeMs > 0) || !(ir.limits.memoryMb > 0)) errs.push('limits: timeMs and memoryMb must be positive numbers')
+  if (!isObj(ir.judge) || !JUDGE.includes(ir.judge.type)) errs.push(`judge.type: must be one of ${JUDGE.join(', ')}`)
+  else if (ir.judge.type === 'float' && !(isNum(ir.judge.floatAbs) || isNum(ir.judge.floatRel))) errs.push('judge: float needs floatAbs or floatRel')
+
+  const names = new Set()
+  if (!Array.isArray(ir.vars)) errs.push('vars: must be an array')
+  else ir.vars.forEach((v, i) => {
+    const p = `vars[${i}]`
+    if (!isObj(v) || !isStr(v.name) || !NAME_RE.test(v.name)) { errs.push(`${p}.name: must be an identifier`); return }
+    if (names.has(v.name)) errs.push(`${p}.name: duplicate ${v.name}`)
+    names.add(v.name)
+    if (!VAR_TYPES.includes(v.type)) errs.push(`${p}.type: must be one of ${VAR_TYPES.join(', ')}`)
+    if (v.type !== 'char' && (!isBound(v.min) || !isBound(v.max))) errs.push(`${p}: min and max are required`)
+    if (v.charset != null && !isStr(v.charset)) errs.push(`${p}.charset: must be a string or null`)
+  })
+  if (Array.isArray(ir.vars)) {
+    ir.vars.forEach((v, i) => {
+      if (!isObj(v)) return
+      if (v.min != null) checkExpr(v.min, names, `vars[${i}].min`, errs)
+      if (v.max != null) checkExpr(v.max, names, `vars[${i}].max`, errs)
+    })
+  }
+  checkItems(ir.input, names, 'input', errs)
+  if (ir.multiTest != null) {
+    if (!isObj(ir.multiTest) || !names.has(ir.multiTest.countVar)) errs.push('multiTest.countVar: must name a variable')
+  }
+  if (!isObj(ir.structure) || !STRUCT.includes(ir.structure.kind)) errs.push(`structure.kind: must be one of ${STRUCT.join(', ')}`)
+  if (!Array.isArray(ir.unmodeledConstraints) || !ir.unmodeledConstraints.every(isStr)) errs.push('unmodeledConstraints: must be an array of strings')
+  if (!isObj(ir.output)) errs.push('output: must be an object')
+  else {
+    if (!isStr(ir.output.summary)) errs.push('output.summary: must be a string')
+    if (!(isStr(ir.output.lines) || isNum(ir.output.lines))) errs.push('output.lines: must be a string or number')
+    if (!(isStr(ir.output.maxAbs) || isNum(ir.output.maxAbs))) errs.push('output.maxAbs: must be a string or number')
+  }
+  if (!isStr(ir.restatement)) errs.push('restatement: must be a string')
+  if (!Array.isArray(ir.ambiguities)) errs.push('ambiguities: must be an array')
+  if (!isObj(ir.difficulty) || !TIERS.includes(ir.difficulty.tier)) errs.push(`difficulty.tier: must be one of ${TIERS.join(', ')}`)
+  if (!Array.isArray(ir.tags)) errs.push('tags: must be an array')
+  return errs
+}
+
+function outputLineCount(text) {
+  const lines = String(text == null ? '' : text).replace(/\r\n?/g, '\n').split('\n')
+  while (lines.length && lines[lines.length - 1].trim() === '') lines.pop()
+  return lines.length
+}
+
+// output.lines 가 기대하는 줄 수. 'var' 이거나 계산할 수 없으면 null.
+export function expectedLines(ir, values) {
+  const l = ir.output && ir.output.lines
+  if (l == null || l === 'var') return null
+  try { return Number(evalExpr(l, values || {})) } catch { return null }
+}
+
+// examples: [{ input, output }]. seed 는 생성 검사의 시드 접두어.
+export function runFormatGate(ir, examples, { seed = 'gateA', generateCount = 10 } = {}) {
+  const checks = []
+  const done = (failed, repair) => ({ ok: !failed, checks, failed: failed || null, repair: repair || null })
+
+  const schemaErrs = checkIrSchema(ir)
+  checks.push({ check: 'schema', ok: schemaErrs.length === 0, detail: schemaErrs })
+  if (schemaErrs.length) return done('schema', { schema: schemaErrs })
+
+  const parsed = []
+  for (let i = 0; i < (examples || []).length; i++) {
+    const r = validate(ir, examples[i].input)
+    if (!r.ok) {
+      checks.push({ check: 'examples', ok: false, detail: { example: i, ...r.error } })
+      return done('examples', { example: i, input: examples[i].input, error: r.error })
+    }
+    parsed.push(r.values)
+  }
+  checks.push({ check: 'examples', ok: true, detail: { count: parsed.length } })
+
+  for (let i = 0; i < generateCount; i++) {
+    const scale = STRESS_LADDER[i % STRESS_LADDER.length]
+    let text
+    try {
+      text = generate(ir, `${seed}:${i}`, scale)
+    } catch (e) {
+      const msg = e instanceof IrError ? `${e.code}: ${e.message}` : String(e && e.message)
+      checks.push({ check: 'generate', ok: false, detail: { index: i, scale, message: msg } })
+      return done('generate', { generate: msg })
+    }
+    const r = validate(ir, text)
+    if (!r.ok) {
+      checks.push({ check: 'generate', ok: false, detail: { index: i, scale, ...r.error } })
+      return done('generate', { generate: r.error, input: text.slice(0, 2000) })
+    }
+  }
+  checks.push({ check: 'generate', ok: true, detail: { count: generateCount } })
+
+  for (let i = 0; i < parsed.length; i++) {
+    const want = expectedLines(ir, parsed[i])
+    if (want == null) continue
+    const got = outputLineCount(examples[i].output)
+    if (got !== want) {
+      checks.push({ check: 'outputLines', ok: false, detail: { example: i, expected: want, actual: got } })
+      return done('outputLines', { example: i, expectedLines: want, actualLines: got })
+    }
+  }
+  checks.push({ check: 'outputLines', ok: true, detail: null })
+  return done(null)
+}

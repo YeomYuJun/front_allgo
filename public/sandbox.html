@@ -1,0 +1,315 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob:; worker-src blob:; connect-src 'none'">
+<title>sandbox</title>
+</head>
+<body>
+<!-- Worker 본체. 실행마다 이 글로 만든 Blob URL 에서 새 Worker 를 띄운다. -->
+<script type="text/plain" id="worker-src">
+'use strict';
+(() => {
+  const send = self.postMessage.bind(self)
+  const realNow = performance.now.bind(performance)
+  const OUT_LIMIT = 1024 * 1024
+  const FIXED_TIME = 1700000000000
+
+  // 통신과 저장 수단을 전역과 프로토타입에서 지운다. CSP 가 주 방어이고 이것은 보조다.
+  function strip(name) {
+    let o = self
+    while (o) {
+      try { if (Object.prototype.hasOwnProperty.call(o, name)) delete o[name] } catch (e) {}
+      o = Object.getPrototypeOf(o)
+    }
+    try { if (name in self) self[name] = undefined } catch (e) {}
+  }
+  ;['fetch', 'XMLHttpRequest', 'WebSocket', 'EventSource', 'indexedDB', 'caches', 'importScripts',
+    'BroadcastChannel', 'Worker', 'SharedWorker', 'WebTransport', 'postMessage'].forEach(strip)
+
+  function seedState(seed) {
+    let h = 1779033703 ^ String(seed).length
+    const s = String(seed)
+    for (let i = 0; i < s.length; i++) {
+      h = Math.imul(h ^ s.charCodeAt(i), 3432918353)
+      h = (h << 13) | (h >>> 19)
+    }
+    return () => {
+      h = Math.imul(h ^ (h >>> 16), 2246822507)
+      h = Math.imul(h ^ (h >>> 13), 3266489909)
+      return (h ^= h >>> 16) >>> 0
+    }
+  }
+  function sfc32(seed) {
+    const next = seedState(seed)
+    let a = next(), b = next(), c = next(), d = next()
+    return () => {
+      a |= 0; b |= 0; c |= 0; d |= 0
+      const t = (((a + b) | 0) + d) | 0
+      d = (d + 1) | 0
+      a = b ^ (b >>> 9)
+      b = (c + (c << 3)) | 0
+      c = (c << 21) | (c >>> 11)
+      c = (c + t) | 0
+      return (t >>> 0) / 4294967296
+    }
+  }
+
+  function inspect(v, depth) {
+    if (typeof v === 'string') return depth === 0 ? v : "'" + v + "'"
+    if (typeof v === 'bigint') return v + 'n'
+    if (typeof v === 'number') return Object.is(v, -0) ? '-0' : String(v)
+    if (typeof v === 'function') return '[Function: ' + (v.name || 'anonymous') + ']'
+    if (typeof v === 'symbol') return v.toString()
+    if (v === null || typeof v !== 'object') return String(v)
+    if (depth > 2) return Array.isArray(v) ? '[Array]' : '[Object]'
+    if (Array.isArray(v)) return v.length ? '[ ' + v.map((x) => inspect(x, depth + 1)).join(', ') + ' ]' : '[]'
+    if (v instanceof Map) return 'Map(' + v.size + ') {' + (v.size ? ' ' + [...v].map(([k, x]) => inspect(k, depth + 1) + ' => ' + inspect(x, depth + 1)).join(', ') + ' ' : '') + '}'
+    if (v instanceof Set) return 'Set(' + v.size + ') {' + (v.size ? ' ' + [...v].map((x) => inspect(x, depth + 1)).join(', ') + ' ' : '') + '}'
+    if (v instanceof Error) return v.stack || String(v)
+    const keys = Object.keys(v)
+    return keys.length ? '{ ' + keys.map((k) => k + ': ' + inspect(v[k], depth + 1)).join(', ') + ' }' : '{}'
+  }
+  function format(args) {
+    if (typeof args[0] === 'string' && args[0].includes('%')) {
+      let i = 1
+      const head = args[0].replace(/%[sdifjoO%]/g, (m) => {
+        if (m === '%%') return '%'
+        if (i >= args.length) return m
+        const a = args[i++]
+        if (m === '%s') return typeof a === 'string' ? a : inspect(a, 1)
+        if (m === '%d' || m === '%i') return typeof a === 'bigint' ? a + 'n' : String(m === '%i' ? parseInt(a) : Number(a))
+        if (m === '%f') return String(parseFloat(a))
+        if (m === '%j') { try { return JSON.stringify(a) } catch (e) { return '[Circular]' } }
+        return inspect(a, 1)
+      })
+      return [head, ...args.slice(i).map((a) => inspect(a, 0))].join(' ')
+    }
+    return args.map((a) => inspect(a, 0)).join(' ')
+  }
+
+  self.onmessage = (ev) => {
+    self.onmessage = null
+    const { token, code, stdin, seed, prelude } = ev.data || {}
+    const input = String(stdin == null ? '' : stdin)
+
+    class OutputLimit extends Error {}
+    class ExitSignal { constructor(c) { this.code = c } }
+    const out = []
+    const err = []
+    let outBytes = 0, errBytes = 0, outLimitHit = false
+    const byteLen = (s) => (/[^\x00-\x7f]/.test(s) ? new TextEncoder().encode(s).length : s.length)
+    function writeOut(s) {
+      s = String(s)
+      if (outLimitHit) throw new OutputLimit('output limit')
+      outBytes += byteLen(s)
+      if (outBytes > OUT_LIMIT) { outLimitHit = true; throw new OutputLimit('output limit') }
+      out.push(s)
+    }
+    function writeErr(s) {
+      s = String(s)
+      errBytes += byteLen(s)
+      if (errBytes <= OUT_LIMIT) err.push(s)
+    }
+
+    // 결정성: 난수 시드, 시각 고정
+    const rng = sfc32(seed == null ? 0 : seed)
+    Math.random = rng
+    const RealDate = Date
+    class FixedDate extends RealDate {
+      constructor(...a) { if (a.length === 0) super(FIXED_TIME); else super(...a) }
+      static now() { return FIXED_TIME }
+    }
+    self.Date = FixedDate
+    try { performance.now = () => 0 } catch (e) {}
+    try { Object.defineProperty(performance, 'now', { value: () => 0 }) } catch (e) {}
+    try { Object.defineProperty(performance, 'timeOrigin', { value: 0 }) } catch (e) {}
+    if (self.crypto) {
+      try {
+        const fill = (arr) => { const u8 = new Uint8Array(arr.buffer, arr.byteOffset, arr.byteLength); for (let i = 0; i < u8.length; i++) u8[i] = (rng() * 256) | 0; return arr }
+        Object.defineProperty(self, 'crypto', { value: { getRandomValues: fill, randomUUID: () => '00000000-0000-4000-8000-000000000000' } })
+      } catch (e) {}
+    }
+
+    // Node 호환 대체 구현: require('fs'), console, process
+    const stdinBox = { toString: () => input, get length() { return input.length } }
+    const fs = {
+      readFileSync(fd, opt) {
+        if (!(fd === 0 || fd === '/dev/stdin' || fd === 'dev/stdin')) {
+          const e = new Error("ENOENT: no such file or directory, open '" + fd + "'"); e.code = 'ENOENT'; throw e
+        }
+        return opt ? input : stdinBox
+      },
+    }
+    const lineHandlers = { line: [], close: [] }
+    let readlineUsed = false
+    const readline = {
+      createInterface() {
+        readlineUsed = true
+        const rl = {
+          on(evName, fn) { if (lineHandlers[evName]) lineHandlers[evName].push(fn); return rl },
+          close() {},
+        }
+        return rl
+      },
+    }
+    const require = (name) => {
+      if (name === 'fs' || name === 'node:fs') return fs
+      if (name === 'readline' || name === 'node:readline') return readline
+      throw new Error("Cannot find module '" + name + "'")
+    }
+    const consoleShim = {
+      log: (...a) => writeOut(format(a) + '\n'),
+      info: (...a) => writeOut(format(a) + '\n'),
+      debug: (...a) => writeOut(format(a) + '\n'),
+      error: (...a) => writeErr(format(a) + '\n'),
+      warn: (...a) => writeErr(format(a) + '\n'),
+      trace: (...a) => writeErr(format(a) + '\n'),
+      table: (...a) => writeOut(format(a) + '\n'),
+      dir: (a) => writeOut(inspect(a, 0) + '\n'),
+      time() {}, timeEnd() {}, assert() {},
+    }
+    const processShim = {
+      stdin: { fd: 0 },
+      stdout: { write: (s) => { writeOut(s); return true } },
+      stderr: { write: (s) => { writeErr(s); return true } },
+      argv: ['node', 'main'],
+      env: {},
+      platform: 'linux',
+      exitCode: undefined,
+      exit: (c) => { throw new ExitSignal(c == null ? processShim.exitCode || 0 : c) },
+      hrtime: Object.assign(() => [0, 0], { bigint: () => 0n }),
+      memoryUsage: () => ({ rss: 0, heapTotal: 0, heapUsed: 0, external: 0 }),
+      nextTick: (fn, ...a) => Promise.resolve().then(() => fn(...a)),
+    }
+    self.console = consoleShim
+
+    // 사용자 코드의 오류 줄 번호를 구하기 위한 Function 래퍼의 줄 오프셋 측정
+    function lineOf(e, file) {
+      const m = e && typeof e.stack === 'string' && e.stack.match(new RegExp(file.replace('.', '\\.') + ':(\\d+)'))
+      return m ? Number(m[1]) : null
+    }
+    let lineOffset = 0
+    try { new Function('throw new Error("probe")\n//# sourceURL=probe.js')() } catch (e) { const l = lineOf(e, 'probe.js'); if (l != null) lineOffset = l - 1 }
+
+    let extra = null
+    let collect = null
+    const globals = {}
+    let status = 'ok'
+    let error = null
+    let exitCode = 0
+    let t0 = 0, t1 = 0
+    try {
+      if (prelude) {
+        const r = new Function('ctx', prelude)({ seed })
+        if (r && r.globals) Object.assign(globals, r.globals)
+        if (r && typeof r.collect === 'function') collect = r.collect
+      }
+      const names = ['require', 'module', 'exports', '__filename', '__dirname', 'console', 'process', ...Object.keys(globals)]
+      const fn = new Function(...names, String(code) + '\n//# sourceURL=solution.js')
+      const mod = { exports: {} }
+      send({ token, type: 'started' })
+      t0 = realNow()
+      fn(require, mod, mod.exports, '/main.js', '/', consoleShim, processShim, ...Object.keys(globals).map((k) => globals[k]))
+      if (readlineUsed) {
+        const lines = input.split('\n')
+        if (lines.length && lines[lines.length - 1] === '') lines.pop()
+        for (const l of lines) for (const h of lineHandlers.line) h(l.replace(/\r$/, ''))
+        for (const h of lineHandlers.close) h()
+      }
+      t1 = realNow()
+    } catch (e) {
+      t1 = realNow()
+      if (e instanceof ExitSignal) {
+        exitCode = Number(e.code) || 0
+        if (exitCode !== 0) { status = 'error'; error = { name: 'Exit', message: 'process.exit(' + exitCode + ')', line: null } }
+      } else if (outLimitHit) {
+        status = 'output-limit'
+      } else if ((e instanceof RangeError && /call stack/i.test(e.message)) || (e && e.name === 'InternalError' && /recursion/i.test(e.message))) {
+        status = 'recursion'
+        error = { name: e.name, message: e.message, line: null }
+      } else {
+        status = 'error'
+        const l = lineOf(e, 'solution.js')
+        error = {
+          name: (e && e.name) || 'Error',
+          message: e && e.message != null ? String(e.message) : String(e),
+          line: l == null ? null : Math.max(1, l - lineOffset),
+        }
+      }
+    }
+    if (outLimitHit) status = 'output-limit'
+    if (collect) {
+      try { extra = collect() } catch (e) { extra = { collectError: String(e && e.message) } }
+    }
+    let payload = { token, type: 'result', status, stdout: out.join(''), stderr: err.join(''), error, timeMs: t1 - t0, extra }
+    try { send(payload) } catch (e) {
+      payload = { token, type: 'result', status: status === 'ok' ? 'error' : status, stdout: out.join(''), stderr: err.join(''), error: error || { name: 'DataCloneError', message: 'result is not cloneable', line: null }, timeMs: t1 - t0, extra: null }
+      send(payload)
+    }
+  }
+})()
+</script>
+<script>
+'use strict';
+(() => {
+  // 허용하는 부모 출처. 운영 도메인과 로컬 개발 서버(포트 무관)
+  const ALLOWED = /^(https:\/\/allgomath\.com|http:\/\/(localhost|127\.0\.0\.1)(:\d+)?)$/
+  const BOOT_MS = 10000
+  const workerUrl = URL.createObjectURL(new Blob([document.getElementById('worker-src').textContent], { type: 'text/javascript' }))
+  let busy = false
+
+  function token() {
+    const a = new Uint32Array(4)
+    crypto.getRandomValues(a)
+    return Array.from(a, (x) => x.toString(16)).join('')
+  }
+
+  function runOnce(req, reply) {
+    const tk = token()
+    const w = new Worker(workerUrl)
+    let done = false
+    let timer = null
+    const finish = (res) => {
+      if (done) return
+      done = true
+      clearTimeout(timer)
+      w.terminate()
+      busy = false
+      reply(Object.assign({ type: 'result', id: req.id }, res))
+    }
+    const limit = Math.max(1, Number(req.timeoutMs) || 2000)
+    timer = setTimeout(() => finish({ status: 'crashed', stdout: '', stderr: '', error: { name: 'Boot', message: 'worker did not start', line: null }, timeMs: 0, extra: null }), BOOT_MS)
+    w.onmessage = (ev) => {
+      const d = ev.data
+      if (!d || d.token !== tk) return
+      if (d.type === 'started') {
+        clearTimeout(timer)
+        const t0 = performance.now()
+        timer = setTimeout(() => finish({ status: 'timeout', stdout: '', stderr: '', error: null, timeMs: performance.now() - t0, extra: null }), limit)
+      } else if (d.type === 'result') {
+        finish({ status: d.status, stdout: d.stdout, stderr: d.stderr, error: d.error, timeMs: d.timeMs, extra: d.extra })
+      }
+    }
+    w.onerror = (ev) => {
+      ev.preventDefault()
+      finish({ status: 'error', stdout: '', stderr: '', error: { name: 'Error', message: ev.message || 'worker error', line: null }, timeMs: 0, extra: null })
+    }
+    w.postMessage({ token: tk, code: req.code, stdin: req.stdin, seed: req.seed, prelude: req.prelude || null })
+  }
+
+  window.addEventListener('message', (ev) => {
+    if (ev.source !== window.parent || !ALLOWED.test(ev.origin)) return
+    const req = ev.data
+    if (!req || req.type !== 'run' || typeof req.code !== 'string') return
+    const origin = ev.origin
+    const reply = (msg) => window.parent.postMessage(msg, origin)
+    if (busy) { reply({ type: 'result', id: req.id, status: 'error', stdout: '', stderr: '', error: { name: 'Busy', message: 'sandbox busy', line: null }, timeMs: 0, extra: null }); return }
+    busy = true
+    runOnce(req, reply)
+  })
+  window.parent.postMessage({ type: 'ready' }, '*')
+})()
+</script>
+</body>
+</html>

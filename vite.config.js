@@ -1,9 +1,49 @@
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 
+const SANDBOX_CSP = [
+  'sandbox allow-scripts',
+  "default-src 'none'",
+  "script-src 'unsafe-inline' 'unsafe-eval' blob:",
+  'worker-src blob:',
+  "connect-src 'none'",
+  'frame-ancestors http://localhost:* http://127.0.0.1:*',
+].join('; ')
+
+function sandboxPyCsp(vendor) {
+  return [
+    'sandbox allow-scripts',
+    "default-src 'none'",
+    `script-src 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob: ${vendor}`,
+    'worker-src blob:',
+    `connect-src ${vendor}`,
+    'frame-ancestors http://localhost:* http://127.0.0.1:*',
+  ].join('; ')
+}
+
+// 개발 서버와 preview 에서 /sandbox*.html 에 격리 헤더를, /vendor/pyodide/ 에 CORS 헤더를 붙인다.
+function sandboxHeaders() {
+  const handler = (req, res, next) => {
+    const path = (req.url || '').split('?')[0]
+    if (path === '/sandbox.html') {
+      res.setHeader('Content-Security-Policy', SANDBOX_CSP)
+    } else if (path === '/sandbox-py.html') {
+      res.setHeader('Content-Security-Policy', sandboxPyCsp(`http://${req.headers.host}/vendor/pyodide/`))
+    } else if (path.startsWith('/vendor/pyodide/')) {
+      res.setHeader('Access-Control-Allow-Origin', '*')
+    }
+    next()
+  }
+  return {
+    name: 'agm-sandbox-headers',
+    configureServer(server) { server.middlewares.use(handler) },
+    configurePreviewServer(server) { server.middlewares.use(handler) },
+  }
+}
+
 // https://vitejs.dev/config/
 export default defineConfig({
-  plugins: [vue()],
+  plugins: [vue(), sandboxHeaders()],
   server: {
     port: 5173,
     proxy: {

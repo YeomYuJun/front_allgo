@@ -1,0 +1,264 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob: https://allgomath.com/vendor/pyodide/ http://localhost:*/vendor/pyodide/ http://127.0.0.1:*/vendor/pyodide/; worker-src blob:; connect-src https://allgomath.com/vendor/pyodide/ http://localhost:*/vendor/pyodide/ http://127.0.0.1:*/vendor/pyodide/">
+<title>sandbox-py</title>
+</head>
+<body>
+<!-- Python 실행기. Pyodide 를 한 번 띄운 Worker 를 재사용하고, 실행마다 새 전역 사전과 표준 입출력을 쓴다. -->
+<script type="text/plain" id="runner-py">
+import sys, io, random, time, builtins
+
+class _AgmOutLimit(Exception):
+    pass
+
+class _AgmOut(io.TextIOBase):
+    def __init__(self, limit):
+        self.parts = []
+        self.n = 0
+        self.limit = limit
+        self.hit = False
+    def writable(self):
+        return True
+    def write(self, s):
+        if self.hit:
+            raise _AgmOutLimit()
+        self.n += len(s) if s.isascii() else len(s.encode('utf-8'))
+        if self.n > self.limit:
+            self.hit = True
+            raise _AgmOutLimit()
+        self.parts.append(s)
+        return len(s)
+    def getvalue(self):
+        return ''.join(self.parts)
+
+_AGM_FIXED = 1700000000.0
+time.time = lambda: _AGM_FIXED
+time.time_ns = lambda: int(_AGM_FIXED * 1e9)
+time.perf_counter = lambda: 0.0
+time.perf_counter_ns = lambda: 0
+time.monotonic = lambda: 0.0
+time.monotonic_ns = lambda: 0
+time.process_time = lambda: 0.0
+
+# Worker 를 재사용하므로 실행이 끝날 때마다 모듈 목록과 builtins 를 부팅 직후 상태로 되돌린다.
+_AGM_MODULES = set(sys.modules)
+_AGM_BUILTINS = dict(builtins.__dict__)
+
+def __agm_reset():
+    for name in list(sys.modules):
+        if name not in _AGM_MODULES:
+            del sys.modules[name]
+    builtins.__dict__.clear()
+    builtins.__dict__.update(_AGM_BUILTINS)
+
+def __agm_run(code, data, seed):
+    out = _AgmOut(1 << 20)
+    err = _AgmOut(1 << 20)
+    old = (sys.stdin, sys.stdout, sys.stderr)
+    sys.stdin = io.TextIOWrapper(io.BytesIO(data.encode('utf-8')), encoding='utf-8')
+    sys.stdout = out
+    sys.stderr = err
+    random.seed(seed)
+    sys.setrecursionlimit(1000)
+    g = {'__name__': '__main__', '__builtins__': builtins}
+    status, ename, emsg, eline = 'ok', None, None, None
+    try:
+        exec(compile(code, 'solution.py', 'exec'), g)
+    except SystemExit as e:
+        if e.code not in (None, 0):
+            status, ename, emsg = 'error', 'SystemExit', str(e.code)
+    except _AgmOutLimit:
+        status = 'output-limit'
+    except RecursionError as e:
+        status, ename, emsg = 'recursion', 'RecursionError', str(e)
+    except BaseException as e:
+        status, ename, emsg = 'error', type(e).__name__, str(e)
+        tb = e.__traceback__
+        while tb is not None:
+            if tb.tb_frame.f_code.co_filename == 'solution.py':
+                eline = tb.tb_lineno
+            tb = tb.tb_next
+    finally:
+        sys.stdin, sys.stdout, sys.stderr = old
+        __agm_reset()
+    if out.hit:
+        status = 'output-limit'
+    return [status, out.getvalue(), err.getvalue(), ename, emsg, eline]
+</script>
+<script type="text/plain" id="worker-src">
+'use strict';
+(() => {
+  const send = self.postMessage.bind(self)
+  const realNow = performance.now.bind(performance)
+  let token = null
+  let py = null
+  let run = null
+
+  function strip(name) {
+    let o = self
+    while (o) {
+      try { if (Object.prototype.hasOwnProperty.call(o, name)) delete o[name] } catch (e) {}
+      o = Object.getPrototypeOf(o)
+    }
+    try { if (name in self) self[name] = undefined } catch (e) {}
+  }
+
+  async function boot(d) {
+    const t0 = realNow()
+    importScripts(d.base + 'pyodide.js')
+    py = await self.loadPyodide({ indexURL: d.base })
+    py.runPython(d.runnerSrc)
+    run = py.globals.get('__agm_run')
+    // Pyodide 로딩이 끝난 뒤 통신 수단을 지운다. Python 의 js 모듈로도 닿지 않게 한다.
+    ;['fetch', 'XMLHttpRequest', 'WebSocket', 'EventSource', 'indexedDB', 'caches', 'importScripts',
+      'BroadcastChannel', 'Worker', 'SharedWorker', 'WebTransport', 'postMessage'].forEach(strip)
+    return realNow() - t0
+  }
+
+  async function onMessage(ev) {
+    const d = ev.data || {}
+    if (d.type === 'boot') {
+      token = d.token
+      try {
+        const bootMs = await boot(d)
+        send({ token, type: 'booted', bootMs, version: py.version })
+      } catch (e) {
+        send({ token, type: 'boot-error', message: String((e && e.message) || e) })
+      }
+      return
+    }
+    if (d.type !== 'run' || d.token !== token || !run) return
+    let once = false
+    const data = String(d.stdin == null ? '' : d.stdin)
+    py.setStdin({ stdin: () => { if (once) return null; once = true; return data }, isatty: false })
+    send({ token, type: 'started' })
+    const t0 = realNow()
+    let r
+    try {
+      const p = run(String(d.code), data, String(d.seed == null ? 0 : d.seed))
+      r = p.toJs()
+      p.destroy()
+    } catch (e) {
+      const recursion = e instanceof RangeError || /call stack|recursion/i.test(String(e && e.message))
+      send({ token, type: 'result', fatal: true, status: recursion ? 'recursion' : 'crashed', stdout: '', stderr: '',
+        error: { name: (e && e.name) || 'Error', message: String((e && e.message) || e), line: null }, timeMs: realNow() - t0, extra: null })
+      return
+    }
+    const [status, stdout, stderr, ename, emsg, eline] = r
+    send({ token, type: 'result', status, stdout, stderr,
+      error: ename ? { name: ename, message: emsg, line: eline == null ? null : Number(eline) } : null,
+      timeMs: realNow() - t0, extra: null })
+  }
+  self.onmessage = onMessage
+  try { Object.defineProperty(self, 'onmessage', { value: onMessage, writable: false, configurable: false }) } catch (e) {}
+})()
+</script>
+<script>
+'use strict';
+(() => {
+  const ALLOWED = /^(https:\/\/allgomath\.com|http:\/\/(localhost|127\.0\.0\.1)(:\d+)?)$/
+  const VERSION_RE = /^[0-9][0-9a-z.]*$/
+  const BOOT_MS = 120000
+  const workerUrl = URL.createObjectURL(new Blob([document.getElementById('worker-src').textContent], { type: 'text/javascript' }))
+  const runnerSrc = document.getElementById('runner-py').textContent
+  let worker = null
+  let tk = null
+  let booted = null
+  let busy = false
+
+  function token() {
+    const a = new Uint32Array(4)
+    crypto.getRandomValues(a)
+    return Array.from(a, (x) => x.toString(16)).join('')
+  }
+
+  function kill() {
+    if (worker) worker.terminate()
+    worker = null
+    booted = null
+  }
+
+  // Worker 를 띄우고 Pyodide 로딩이 끝나면 resolve 한다.
+  function ensureBooted(version) {
+    if (booted) return booted
+    tk = token()
+    const w = new Worker(workerUrl)
+    worker = w
+    const base = new URL('/vendor/pyodide/' + version + '/', location.href).href
+    booted = new Promise((resolve, reject) => {
+      const timer = setTimeout(() => { kill(); reject(new Error('pyodide boot timeout')) }, BOOT_MS)
+      w.onmessage = (ev) => {
+        const d = ev.data
+        if (!d || d.token !== tk) return
+        if (d.type === 'booted') { clearTimeout(timer); resolve({ bootMs: d.bootMs, version: d.version }) }
+        else if (d.type === 'boot-error') { clearTimeout(timer); kill(); reject(new Error(d.message)) }
+      }
+      w.onerror = (ev) => { ev.preventDefault(); clearTimeout(timer); kill(); reject(new Error(ev.message || 'worker error')) }
+    })
+    w.postMessage({ type: 'boot', token: tk, base, runnerSrc })
+    return booted
+  }
+
+  async function runOnce(req, reply) {
+    const base = { type: 'result', id: req.id, stdout: '', stderr: '', error: null, timeMs: 0, extra: null }
+    let info
+    try {
+      info = await ensureBooted(req.pyodideVersion)
+    } catch (e) {
+      busy = false
+      reply(Object.assign(base, { status: 'unavailable', error: { name: 'Boot', message: String(e.message), line: null } }))
+      return
+    }
+    const w = worker
+    const limit = Math.max(1, Number(req.timeoutMs) || 2000)
+    let timer = null
+    let done = false
+    const finish = (res, fatal) => {
+      if (done) return
+      done = true
+      clearTimeout(timer)
+      if (fatal) kill()
+      busy = false
+      reply(Object.assign(base, res, { bootMs: info.bootMs, runtimeVersion: info.version }))
+    }
+    w.onmessage = (ev) => {
+      const d = ev.data
+      if (!d || d.token !== tk) return
+      if (d.type === 'started') {
+        const t0 = performance.now()
+        timer = setTimeout(() => finish({ status: 'timeout', timeMs: performance.now() - t0 }, true), limit)
+      } else if (d.type === 'result') {
+        finish({ status: d.status, stdout: d.stdout, stderr: d.stderr, error: d.error, timeMs: d.timeMs }, !!d.fatal)
+      }
+    }
+    w.onerror = (ev) => {
+      ev.preventDefault()
+      finish({ status: 'crashed', error: { name: 'Error', message: ev.message || 'worker error', line: null } }, true)
+    }
+    w.postMessage({ type: 'run', token: tk, code: req.code, stdin: req.stdin, seed: req.seed })
+  }
+
+  window.addEventListener('message', (ev) => {
+    if (ev.source !== window.parent || !ALLOWED.test(ev.origin)) return
+    const req = ev.data
+    if (!req || req.type !== 'run' || typeof req.code !== 'string') return
+    const origin = ev.origin
+    const reply = (msg) => window.parent.postMessage(msg, origin)
+    if (!VERSION_RE.test(String(req.pyodideVersion || ''))) {
+      reply({ type: 'result', id: req.id, status: 'unavailable', stdout: '', stderr: '', error: { name: 'Boot', message: 'invalid pyodide version', line: null }, timeMs: 0, extra: null })
+      return
+    }
+    if (busy) {
+      reply({ type: 'result', id: req.id, status: 'error', stdout: '', stderr: '', error: { name: 'Busy', message: 'sandbox busy', line: null }, timeMs: 0, extra: null })
+      return
+    }
+    busy = true
+    runOnce(req, reply)
+  })
+  window.parent.postMessage({ type: 'ready' }, '*')
+})()
+</script>
+</body>
+</html>

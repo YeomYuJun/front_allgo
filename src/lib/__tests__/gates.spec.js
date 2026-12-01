@@ -1,0 +1,131 @@
+import { describe, it, expect } from 'vitest'
+import { runFormatGate, checkIrSchema } from '../gates/formatGate.js'
+import { runSolutionGate, checkInstrumentable, compareOutput, needsGateD } from '../gates/solutionGate.js'
+import { runTranslationGate } from '../gates/translationGate.js'
+
+// node 안에서 JS 를 실행하는 가짜 sandbox. 코드에 /*SLOW*/ 가 있으면 시간 초과로 돌려준다.
+// Python 은 코드 문자열을 이름으로 보고 미리 정한 함수로 출력을 만든다.
+function fakeRun(py = {}) {
+  return async (lang, { code, stdin }) => {
+    if (lang === 'py') return { status: 'ok', stdout: py[code](stdin), stderr: '', error: null, timeMs: 1 }
+    if (code.includes('/*SLOW*/')) return { status: 'timeout', stdout: '', stderr: '', error: null, timeMs: 1000 }
+    let out = ''
+    const con = { log: (...a) => { out += a.join(' ') + '\n' } }
+    const req = () => ({ readFileSync: () => stdin })
+    try {
+      new Function('require', 'module', 'console', code)(req, { exports: {} }, con)
+      return { status: 'ok', stdout: out, stderr: '', error: null, timeMs: 1 }
+    } catch (e) {
+      return { status: e instanceof RangeError ? 'recursion' : 'error', stdout: out, stderr: '', error: { name: e.name, message: e.message }, timeMs: 1 }
+    }
+  }
+}
+
+const ir = {
+  schema: 'agm-ir/1',
+  screen: { isProblem: true, interactive: false, missingContent: false, reason: '' },
+  limits: { timeMs: 1000, memoryMb: 256 },
+  judge: { type: 'exact', floatAbs: 1e-6, floatRel: 1e-6, specialRule: null },
+  vars: [{ name: 'N', type: 'int', min: 1, max: 1000, charset: null }, { name: 'A', type: 'int', min: 1, max: 1000, charset: null }],
+  input: [{ line: ['N'] }, { line: [{ array: 'A', len: 'N' }] }],
+  multiTest: null,
+  structure: { kind: 'none', notes: '' },
+  unmodeledConstraints: [],
+  output: { summary: 'sum', lines: '1', maxAbs: '1000000' },
+  restatement: 'sum of A',
+  ambiguities: [],
+  difficulty: { tier: 'bronze', confidence: 0.9 },
+  tags: ['implementation'],
+}
+const examples = [{ input: '3\n1 2 3\n', output: '6\n' }, { input: '1\n5\n', output: '5' }]
+
+const SOLUTION = [
+  "const data = require('fs').readFileSync(0, 'utf8').trim().split(/\\s+/).map(Number)",
+  'const n = data[0]',
+  'let s = 0',
+  'for (let i = 1; i <= n; i++) {',
+  '  s += data[i]',
+  '}',
+  'console.log(s)',
+].join('\n')
+const BRUTE = "const d = require('fs').readFileSync(0, 'utf8').trim().split(/\\s+/).map(Number); console.log(d.slice(1).reduce((a, b) => a + b, 0))"
+const WRONG = SOLUTION.replace('console.log(s)', 'if (s > 1500) {\n  s = s - 1\n}\nconsole.log(s)')
+
+describe('formatGate', () => {
+  it('passes a consistent IR', () => {
+    const r = runFormatGate(ir, examples)
+    expect(r.ok).toBe(true)
+    expect(r.checks.map((c) => c.check)).toEqual(['schema', 'examples', 'generate', 'outputLines'])
+  })
+  it('rejects schema errors, bad examples, and line count mismatch', () => {
+    expect(checkIrSchema({ ...ir, judge: { type: 'fuzzy' } }).length).toBeGreaterThan(0)
+    const bad = runFormatGate(ir, [{ input: '2\n1\n', output: '1' }])
+    expect(bad.failed).toBe('examples')
+    expect(bad.repair.error.line).toBe(2)
+    expect(runFormatGate(ir, [{ input: '1\n5\n', output: '5\n6\n' }]).failed).toBe('outputLines')
+  })
+})
+
+describe('solutionGate', () => {
+  it('checks instrumentable form', () => {
+    expect(checkInstrumentable(SOLUTION)).toEqual([])
+    const rules = (c) => checkInstrumentable(c).map((v) => v.rule)
+    expect(rules('if (a) b()')).toContain('block-body')
+    expect(rules('let a = 1; let b = 2')).toContain('one-statement-per-line')
+    expect(rules('const o = {\n  get x() {\n    return 1\n  }\n}')).toContain('accessor')
+    expect(rules('const p = new Proxy({}, {})')).toContain('proxy')
+  })
+
+  it('compares outputs by judge type', () => {
+    expect(compareOutput({ type: 'exact' }, '1 2\n', '1 2  \n\n')).toBe(true)
+    expect(compareOutput({ type: 'token' }, '1  2', '1\n2')).toBe(true)
+    expect(compareOutput({ type: 'float', floatAbs: 1e-6 }, '0.3333333', '0.33333334')).toBe(true)
+    expect(compareOutput({ type: 'float', floatAbs: 1e-6 }, '0.3', '0.31')).toBe(false)
+  })
+
+  it('flags the integer range condition', () => {
+    expect(needsGateD(ir, false)).toBe(false)
+    expect(needsGateD(ir, true)).toBe(true)
+    expect(needsGateD({ ...ir, output: { ...ir.output, maxAbs: 'unknown' } }, false)).toBe(true)
+  })
+
+  it('passes a correct solution', async () => {
+    const r = await runSolutionGate({ ir, solution: { code: SOLUTION }, brute: { code: BRUTE }, examples, run: fakeRun() })
+    expect(r.ok).toBe(true)
+    expect(r.stats.stressExecuted).toBe(200)
+    expect(r.stats.maxRuns).toBe(3)
+  })
+
+  it('finds a stress mismatch and returns the shortest counterexample', async () => {
+    const r = await runSolutionGate({ ir, solution: { code: WRONG }, brute: { code: BRUTE }, examples, run: fakeRun() })
+    expect(r.failed).toBe('stress')
+    expect(r.counterexample.input).toMatch(/^\d+\n/)
+  })
+
+  it('fails when the brute force times out on a small example', async () => {
+    const r = await runSolutionGate({ ir, solution: { code: SOLUTION }, brute: { code: '/*SLOW*/' + BRUTE }, examples: [examples[1]], run: fakeRun() })
+    expect(r.failed).toBe('examples')
+  })
+
+  it('runs examples only when constraints are unmodeled', async () => {
+    const r = await runSolutionGate({ ir: { ...ir, unmodeledConstraints: ['sum of N is at most 1000'] }, solution: { code: WRONG }, brute: { code: BRUTE }, examples, run: fakeRun() })
+    expect(r.ok).toBe(true)
+    expect(r.examplesOnly).toBe(true)
+  })
+})
+
+describe('translationGate', () => {
+  const sum = (s) => String(s.trim().split(/\s+/).slice(1).reduce((a, b) => a + Number(b), 0)) + '\n'
+  it('counts compared cases', async () => {
+    const r = await runTranslationGate({ ir, jsCode: SOLUTION, pyCode: 'SUM', examples, run: fakeRun({ SUM: sum }) })
+    expect(r.ok).toBe(true)
+    expect(r.counts).toEqual({ examples: 2, stress: 50, max: 3 })
+  })
+  it('marks a mismatch only on large inputs as an integer range suspect', async () => {
+    const big = (s) => { const v = Number(sum(s)); return String(v > 100000 ? v + 1 : v) + '\n' }
+    const r = await runTranslationGate({ ir, jsCode: SOLUTION, pyCode: 'BIG', examples, run: fakeRun({ BIG: big }), requiredByIntegerRange: true })
+    expect(r.ok).toBe(false)
+    expect(r.mismatch.stage).toBe('max')
+    expect(r.suspectIntegerRange).toBe(true)
+  })
+})
