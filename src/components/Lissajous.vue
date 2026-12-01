@@ -228,7 +228,7 @@ const readoutItems = computed(() => [
           <ToggleControl v-model="phaseAnim" label="Animate δ" />
           <ToggleControl v-model="soundOn" label="Sound a:b" />
         </div>
-        <Hint class="sound-hint">Sound를 켜면 주파수비가 음정으로 들립니다 — 3:2는 완전5도.</Hint>
+        <Hint class="sound-hint">Sound를 켜면 주파수비가 음정으로 들립니다. 3:2는 완전5도입니다.</Hint>
       </ControlPanel>
       <ControlPanel number="03" title="Readout">
         <Readout :items="readoutItems" />

@@ -95,7 +95,7 @@ function applyPreset(p) {
         <Transport with-run :run-primary="dirty" :run-disabled="running"
           :speed="speed" :speed-min="1" :speed-max="10" :speed-step="1" @update:speed="onSpeed"
           @run="run" @play="play" @pause="pause" @step="step" @reset="reset" />
-        <Hint v-if="dirty">task를 편집했습니다 — Run을 눌러 다시 스케줄링하세요.</Hint>
+        <Hint v-if="dirty">task를 편집했습니다. Run을 눌러 다시 스케줄링하세요.</Hint>
       </ControlPanel>
 
       <ControlPanel number="02" title="Tasks">

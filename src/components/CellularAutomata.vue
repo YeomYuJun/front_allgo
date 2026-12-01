@@ -223,7 +223,7 @@ function applyPreset(p) {
           <button v-for="n in 9" :key="'s' + n" class="rbtn" :class="{ on: survive.includes(n - 1) }"
                   @click="toggleRule('survive', n - 1)">{{ n - 1 }}</button>
         </div>
-        <Hint>B=탄생(죽은 셀), S=생존(산 셀)에 필요한 이웃 수. 재생 중 바꿔도 즉시 적용됩니다.</Hint>
+        <Hint>B=탄생(죽은 셀), S=생존(산 셀)에 필요한 이웃 수입니다. 재생 중 바꿔도 즉시 적용됩니다.</Hint>
       </ControlPanel>
       <ControlPanel number="02" title="Pattern">
         <SegControl v-model="pattern" :options="PATTERNS" />
