@@ -13,7 +13,7 @@ import ApplicationCards from './ui/ApplicationCards.vue'
 import { useThreeViewport } from '../composables/useThreeViewport.js'
 import { useLabHotkeys } from '../composables/useLabHotkeys.js'
 import APP_CARDS from '../content/applications/voronoi.js'
-import { accentHex } from '../lib/theme.js'
+import { accentHex, bg } from '../lib/theme.js'
 import { compute } from '../services/voronoiApi.js'
 import { randomSites, siteColor } from '../lib/voronoi.js'
 import { LABS } from '../content/labs.js'
@@ -43,7 +43,7 @@ let computing = false, dirty = false
 const raycaster = new THREE.Raycaster()
 
 const { getSceneManager } = useThreeViewport(hostRef, {
-  background: '#0a0b0c',
+  background: bg(),
   cameraPosition: [0, 0, 8],
   onReady: (sm) => {
     sm.controls.enabled = false

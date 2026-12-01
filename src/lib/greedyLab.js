@@ -2,7 +2,7 @@
    this module only generates the task set locally and replays an injected trace.
    Ported from Allgomath-publish/greedy-lab.js. */
 
-import { accent, accentA } from './theme.js'
+import { accent, accentA, bg } from './theme.js'
 import { makeTicker } from './clock.js'
 
 let ACC = accent()
@@ -126,7 +126,7 @@ export function createGreedyLab(canvas, opts = {}) {
       }
       // label
       if (lh > 18) {
-        ctx.fillStyle = d && d.accepted ? '#0a0b0c' : 'rgba(154,158,164,0.85)'
+        ctx.fillStyle = d && d.accepted ? bg() : 'rgba(154,158,164,0.85)'
         ctx.font = `${Math.min(12, Math.round(lh * 0.34))}px 'Space Mono', monospace`
         ctx.textAlign = 'left'; ctx.textBaseline = 'middle'
         if (x1 - x0 > 26) ctx.fillText('t' + t.id, x0 + 6, y + bh / 2)

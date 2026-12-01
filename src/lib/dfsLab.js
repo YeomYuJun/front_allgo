@@ -4,7 +4,7 @@
 import { idx, inBounds, emptyWalls, randomMaze } from './bfsGrid.js'
 import { makeTicker } from './clock.js'
 
-import { accent, accentA } from './theme.js'
+import { accent, accentA, bg, cell as cellColor, wall as wallColor } from './theme.js'
 
 let ACC = accent()
 
@@ -91,8 +91,8 @@ export function createDfsLab(canvas, opts = {}) {
     const s = stateAt(count)
     for (let r = 0; r < st.rows; r++) for (let c = 0; c < st.cols; c++) {
       const i = idx(r, c, st.cols), x = ox + c * cell, y = oy + r * cell
-      let col = '#0e1013'
-      if (wall[i]) col = '#23262b'
+      let col = cellColor()
+      if (wall[i]) col = wallColor()
       else if (s.onStack[i]) col = null // drawn below as path
       else if (s.back[i]) col = 'rgba(150,70,60,0.42)'
       else if (s.visited[i]) col = 'rgba(60,80,70,0.5)'
@@ -118,14 +118,14 @@ export function createDfsLab(canvas, opts = {}) {
     for (let c = 0; c <= st.cols; c++) { ctx.moveTo(ox + c * cell, oy); ctx.lineTo(ox + c * cell, oy + st.rows * cell) }
     for (let r = 0; r <= st.rows; r++) { ctx.moveTo(ox, oy + r * cell); ctx.lineTo(ox + st.cols * cell, oy + r * cell) }
     ctx.stroke()
-    drawMarker(start, '#0a0b0c', ACC, 'S')
-    drawMarker(goal, ACC, '#0a0b0c', 'G')
+    drawMarker(start, bg(), ACC, 'S')
+    drawMarker(goal, ACC, bg(), 'G')
   }
 
   function drawMarker(i, fill, ring, label) {
     const r = (i / st.cols) | 0, c = i % st.cols, x = ox + c * cell, y = oy + r * cell
     ctx.fillStyle = ring === ACC ? accentA(0.18) : ACC; ctx.fillRect(x, y, cell - 1, cell - 1)
-    ctx.fillStyle = ring === ACC ? ACC : '#0a0b0c'
+    ctx.fillStyle = ring === ACC ? ACC : bg()
     ctx.font = `700 ${Math.round(cell * 0.5)}px 'Archivo', sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'
     ctx.fillText(label, x + cell / 2, y + cell / 2 + 1)
   }

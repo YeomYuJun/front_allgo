@@ -1,5 +1,5 @@
 <script setup>
-import { accentHex } from '../lib/theme.js'
+import { accentHex, bg } from '../lib/theme.js'
 import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import * as THREE from 'three'
@@ -158,7 +158,7 @@ function resetSim() {
 }
 
 useThreeViewport(hostRef, {
-  background: '#0a0b0c',
+  background: bg(),
   cameraPosition: [0, 0, 8],
   onReady: (sm) => {
     sm.controls.enabled = false

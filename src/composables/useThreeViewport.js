@@ -6,7 +6,7 @@ import SceneManager from '../three/SceneManager.js'
  * SceneManager를 Vue 생명주기에 묶는다.
  * @param {import('vue').Ref<HTMLElement|null>} hostRef  SceneManager가 캔버스를 붙일 컨테이너 div ref
  * @param {object} [options]
- * @param {string} [options.background]   씬 배경색 (예: '#0a0b0c')
+ * @param {string} [options.background]   씬 배경색 (예: bg() 가 돌려주는 '#10151d')
  * @param {[number,number,number]} [options.cameraPosition]
  * @param {(sm:SceneManager)=>void} [options.onReady]  씬 준비 후 호출(객체 추가 등)
  * @returns {{ getSceneManager: () => SceneManager|null }}

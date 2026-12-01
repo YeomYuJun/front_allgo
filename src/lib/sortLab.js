@@ -2,7 +2,7 @@
    this module only holds the local array and replays an injected event trace
    (compare/swap/write/pivot/lock). */
 
-import { accent, accentA, warn } from './theme.js'
+import { accent, accentA, warn, fg } from './theme.js'
 import { makeTicker } from './clock.js'
 
 let ACC = accent()
@@ -85,7 +85,7 @@ export function createSortLab(canvas, opts = {}) {
       if (locked[i]) fill = accentA(0.34)
       if (i === pivot) fill = 'rgba(255,178,36,0.75)'
       if ((i === hotA || i === hotB) && phase !== 'idle' && head < events.length) {
-        fill = hotType === 'compare' ? '#e8ecef' : ACC
+        fill = hotType === 'compare' ? fg() : ACC
       }
       if (phase === 'done') fill = accentA(0.55)
       ctx.fillStyle = fill

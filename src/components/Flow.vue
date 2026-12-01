@@ -1,4 +1,5 @@
 <script setup>
+import { bg } from '../lib/theme.js'
 import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import * as THREE from 'three'
 import AlgorithmLayout from './ui/AlgorithmLayout.vue'
@@ -101,7 +102,7 @@ function resetField() {
 let smRef = null
 
 useThreeViewport(hostRef, {
-  background: '#0a0b0c',
+  background: bg(),
   cameraPosition: [0, 0, 8],
   onReady: (sm) => {
     smRef = sm

@@ -1,4 +1,4 @@
-import { accent } from '../../lib/theme.js'
+import { accent, bg } from '../../lib/theme.js'
 import { LABS } from '../../content/labs.js'
 
 let ACC = accent()
@@ -81,7 +81,7 @@ const renderer = {
       ctx.strokeStyle = isCur ? '#fff' : a ? roomColor(a.room, 1) : 'rgba(255,255,255,0.22)'
       ctx.stroke()
       if (bh > 12 && x1 - x0 > 30) {
-        ctx.fillStyle = a ? '#0a0b0c' : 'rgba(154,158,164,0.85)'
+        ctx.fillStyle = a ? bg() : 'rgba(154,158,164,0.85)'
         ctx.font = mono(Math.min(11, Math.round(bh * 0.5)))
         ctx.textAlign = 'left'; ctx.textBaseline = 'middle'
         ctx.fillText(a ? `L${i} · R${a.room}` : `L${i}`, x0 + 6, y + bh / 2)
@@ -98,7 +98,7 @@ const renderer = {
       roundRect(ctx, x0, y, x1 - x0, bh, Math.min(5, bh / 2))
       ctx.fillStyle = roomColor(a.room, 0.9); ctx.fill()
       if (bh > 11 && x1 - x0 > 26) {
-        ctx.fillStyle = '#0a0b0c'; ctx.font = mono(Math.min(11, Math.round(bh * 0.5)))
+        ctx.fillStyle = bg(); ctx.font = mono(Math.min(11, Math.round(bh * 0.5)))
         ctx.textAlign = 'left'; ctx.textBaseline = 'middle'
         ctx.fillText(`L${i}`, x0 + 6, y + bh / 2)
       }

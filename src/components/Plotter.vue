@@ -1,5 +1,5 @@
 <script setup>
-import { accentHex } from '../lib/theme.js'
+import { accentHex, bg } from '../lib/theme.js'
 import { ref, computed, watch } from 'vue'
 import * as THREE from 'three'
 import AlgorithmLayout from './ui/AlgorithmLayout.vue'
@@ -74,7 +74,7 @@ function buildAxes() {
 }
 
 useThreeViewport(hostRef, {
-  background: '#0a0b0c',
+  background: bg(),
   cameraPosition: [4.6, 4.2, 4.6],
   onReady: (manager) => {
     sm = manager

@@ -1,5 +1,5 @@
 <script setup>
-import { accentHex } from '../lib/theme.js'
+import { accentHex, bg } from '../lib/theme.js'
 import { ref, reactive, computed, watch, nextTick } from 'vue'
 import ApplicationCards from './ui/ApplicationCards.vue'
 import APP_CARDS from '../content/applications/montecarlo.js'
@@ -50,7 +50,7 @@ let pointsInMat = null
 let pointsOutMat = null
 
 const { getSceneManager } = useThreeViewport(hostRef, {
-  background: '#0a0b0c',
+  background: bg(),
   cameraPosition: [0, 0, CAMERA_Z],
   onReady: (sm) => {
     addGrid(sm.scene)

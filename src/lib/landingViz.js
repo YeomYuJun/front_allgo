@@ -1,7 +1,7 @@
 /* AllGoMath landing visualization engine -- pure canvas-2D, no deps.
    Ported behavior-preserving from allgoamth-refactor/viz.js (SP-12). */
 
-import { accent } from './theme.js'
+import { accent, accentA, bg, bgA, fg } from './theme.js'
 
 const ACC = accent();
 const ACC_DEEP = "#7f9e1a";
@@ -153,7 +153,7 @@ function makeSaddle(canvas, opts) {
     const c = project(0, 0, 0);
     ctx.fillStyle = ACC;
     ctx.beginPath(); ctx.arc(c.sx, c.sy, 3.2, 0, Math.PI * 2); ctx.fill();
-    ctx.strokeStyle = "rgba(200,255,0,0.25)";
+    ctx.strokeStyle = accentA(0.25);
     ctx.beginPath(); ctx.arc(c.sx, c.sy, 8, 0, Math.PI * 2); ctx.stroke();
 
     raf = requestAnimationFrame(frame);
@@ -188,13 +188,13 @@ function makeFourier(canvas) {
       y += r * Math.sin(n * t);
       ctx.strokeStyle = "rgba(255,255,255,0.12)";
       ctx.beginPath(); ctx.arc(px, py, r, 0, Math.PI * 2); ctx.stroke();
-      ctx.strokeStyle = "rgba(200,255,0,0.5)";
+      ctx.strokeStyle = accentA(0.5);
       ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(x, y); ctx.stroke();
     }
     path.unshift(y);
     if (path.length > Math.round(s.W * 0.5)) path.pop();
     // connector
-    ctx.strokeStyle = "rgba(200,255,0,0.3)";
+    ctx.strokeStyle = accentA(0.3);
     ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(s.W * 0.5, path[0]); ctx.stroke();
     // wave
     ctx.strokeStyle = ACC; ctx.lineWidth = 1.6;
@@ -275,7 +275,7 @@ function makeMonteCarlo(canvas, onStat) {
     }
     if (pts.length > 1400) { reset(); }
     for (const p of pts) {
-      ctx.fillStyle = p[2] ? "rgba(200,255,0,0.85)" : "rgba(255,255,255,0.16)";
+      ctx.fillStyle = p[2] ? accentA(0.85) : "rgba(255,255,255,0.16)";
       ctx.fillRect(p[0], p[1], 2, 2);
     }
     if (onStat && total) onStat((4 * inside / total).toFixed(4), total);
@@ -330,12 +330,12 @@ function makeBezier(canvas) {
     const ab = lerpP(P[0], P[1], tt), bc = lerpP(P[1], P[2], tt), cd = lerpP(P[2], P[3], tt);
     const abc = lerpP(ab, bc, tt), bcd = lerpP(bc, cd, tt);
     const pt = lerpP(abc, bcd, tt);
-    ctx.strokeStyle = "rgba(200,255,0,0.35)"; ctx.lineWidth = 1;
+    ctx.strokeStyle = accentA(0.35); ctx.lineWidth = 1;
     ctx.beginPath(); ctx.moveTo(ab[0], ab[1]); ctx.lineTo(bc[0], bc[1]); ctx.lineTo(cd[0], cd[1]); ctx.stroke();
     ctx.beginPath(); ctx.moveTo(abc[0], abc[1]); ctx.lineTo(bcd[0], bcd[1]); ctx.stroke();
     // control points
     for (const p of P) {
-      ctx.fillStyle = "#0a0b0c"; ctx.strokeStyle = "rgba(255,255,255,0.5)";
+      ctx.fillStyle = bg(); ctx.strokeStyle = "rgba(255,255,255,0.5)";
       ctx.beginPath(); ctx.arc(p[0], p[1], 4, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
     }
     ctx.fillStyle = ACC;
@@ -358,11 +358,11 @@ function makeFlow(canvas) {
     return Math.sin(x * 0.010 + t) * 1.5 + Math.cos(y * 0.010 - t * 0.7) * 1.5 + Math.sin((x + y) * 0.005);
   }
   function spawn() { return { x: Math.random() * s.W, y: Math.random() * s.H, life: 30 + Math.random() * 120 }; }
-  function onResize() { s.resize(); ctx.fillStyle = "#0a0b0c"; ctx.fillRect(0, 0, s.W, s.H); }
+  function onResize() { s.resize(); ctx.fillStyle = bg(); ctx.fillRect(0, 0, s.W, s.H); }
   function frame() {
     if (!running) return;
     if (parts.length < 280) for (let i = 0; i < 8; i++) parts.push(spawn());
-    ctx.fillStyle = "rgba(10,11,12,0.085)";
+    ctx.fillStyle = bgA(0.085);
     ctx.fillRect(0, 0, s.W, s.H);
     ctx.lineWidth = 1.1;
     for (const p of parts) {
@@ -378,7 +378,7 @@ function makeFlow(canvas) {
     raf = requestAnimationFrame(frame);
   }
   return {
-    start() { if (running) return; running = true; parts = []; ctx.fillStyle = "#0a0b0c"; ctx.fillRect(0, 0, s.W, s.H); window.addEventListener("resize", onResize); frame(); },
+    start() { if (running) return; running = true; parts = []; ctx.fillStyle = bg(); ctx.fillRect(0, 0, s.W, s.H); window.addEventListener("resize", onResize); frame(); },
     stop() { running = false; if (raf) cancelAnimationFrame(raf); window.removeEventListener("resize", onResize); ctx.clearRect(0, 0, s.W, s.H); },
   };
 }
@@ -418,7 +418,7 @@ function makeLife(canvas) {
     ctx.clearRect(0, 0, s.W, s.H);
     for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) {
       const idx = y * cols + x; if (!grid[idx]) continue;
-      ctx.fillStyle = `rgba(200,255,0,${0.32 + age[idx] * 0.6})`;
+      ctx.fillStyle = accentA(0.32 + age[idx] * 0.6);
       ctx.fillRect(x * cell + 1, y * cell + 1, cell - 2, cell - 2);
     }
     frames++;
@@ -442,7 +442,7 @@ function makeLissajous(canvas) {
     ctx.clearRect(0, 0, s.W, s.H);
     const cx = s.W / 2, cy = s.H / 2, R = Math.min(s.W, s.H) * 0.36;
     const a = 3 + Math.sin(t * 0.18), b = 2 + Math.cos(t * 0.15), d = t * 0.3;
-    ctx.strokeStyle = "rgba(200,255,0,0.18)"; ctx.lineWidth = 6;
+    ctx.strokeStyle = accentA(0.18); ctx.lineWidth = 6;
     ctx.beginPath();
     for (let u = 0; u <= Math.PI * 2 + 0.02; u += 0.02) {
       const x = cx + R * Math.sin(a * u + d), y = cy + R * Math.sin(b * u);
@@ -495,12 +495,12 @@ function makePendulum(canvas) {
     trail.push([x2, y2]); if (trail.length > 140) trail.shift();
     ctx.lineWidth = 1.4;
     for (let i = 1; i < trail.length; i++) {
-      ctx.strokeStyle = `rgba(200,255,0,${(i / trail.length) * 0.7})`;
+      ctx.strokeStyle = accentA((i / trail.length) * 0.7);
       ctx.beginPath(); ctx.moveTo(trail[i - 1][0], trail[i - 1][1]); ctx.lineTo(trail[i][0], trail[i][1]); ctx.stroke();
     }
     ctx.strokeStyle = "rgba(255,255,255,0.5)"; ctx.lineWidth = 1.5;
     ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
-    ctx.fillStyle = "#0a0b0c"; ctx.strokeStyle = "rgba(255,255,255,0.6)";
+    ctx.fillStyle = bg(); ctx.strokeStyle = "rgba(255,255,255,0.6)";
     [[cx, cy], [x1, y1]].forEach(p => { ctx.beginPath(); ctx.arc(p[0], p[1], 3, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); });
     ctx.fillStyle = ACC; ctx.beginPath(); ctx.arc(x2, y2, 4.6, 0, Math.PI * 2); ctx.fill();
     raf = requestAnimationFrame(frame);
@@ -575,7 +575,7 @@ function makeDp(canvas) {
         const fi = row * N + col;
         const isFilled = fi < filled;
         const onPath = isFilled && pathSet.has(fi);
-        ctx.fillStyle = onPath ? 'rgba(200,255,0,0.22)' : isFilled ? 'rgba(60,80,40,0.35)' : 'rgba(255,255,255,0.04)';
+        ctx.fillStyle = onPath ? accentA(0.22) : isFilled ? 'rgba(60,80,40,0.35)' : 'rgba(255,255,255,0.04)';
         ctx.fillRect(col * cw + 1, row * ch + 1, cw - 2, ch - 2);
         if (onPath) {
           ctx.strokeStyle = ACC; ctx.lineWidth = 1.5;
@@ -614,7 +614,7 @@ function makeBfs(canvas) {
           ctx.fillStyle = ACC;
         } else if (lit) {
           const alpha = Math.max(0.08, 0.55 - (dist / (wave + 1)) * 0.45);
-          ctx.fillStyle = `rgba(200,255,0,${alpha.toFixed(2)})`;
+          ctx.fillStyle = accentA(alpha.toFixed(2));
         } else {
           ctx.fillStyle = 'rgba(255,255,255,0.04)';
         }
@@ -713,7 +713,7 @@ function makeGreedy(canvas) {
       if (i >= Math.ceil(sweep)) {
         fill = 'rgba(255,255,255,0.04)'; stroke = 'rgba(255,255,255,0.12)';
       } else if (accepted) {
-        fill = 'rgba(200,255,0,0.85)'; stroke = ACC;
+        fill = accentA(0.85); stroke = ACC;
       } else {
         fill = 'rgba(150,60,60,0.15)'; stroke = 'rgba(190,80,80,0.45)';
       }
@@ -727,7 +727,7 @@ function makeGreedy(canvas) {
     }
     // sweep cursor line
     const cx = padX + (((t * 0.3) % 1)) * barW;
-    ctx.strokeStyle = 'rgba(200,255,0,0.3)'; ctx.lineWidth = 1; ctx.setLineDash([3, 3]);
+    ctx.strokeStyle = accentA(0.3); ctx.lineWidth = 1; ctx.setLineDash([3, 3]);
     ctx.beginPath(); ctx.moveTo(cx, padTop - 2); ctx.lineTo(cx, s.H - padBot + 2); ctx.stroke();
     ctx.setLineDash([]);
     t += 0.025;
@@ -821,7 +821,7 @@ function makeSorting(canvas) {
     for (let k = 0; k < N; k++) {
       const bh = (vals[k] / N) * (s.H - padY * 2);
       const sorted = k > end;
-      ctx.fillStyle = sorted ? "rgba(200,255,0,0.5)" : (k === i || k === i + 1) && end > 0 ? "#e8ecef" : "rgba(120,140,150,0.4)";
+      ctx.fillStyle = sorted ? accentA(0.5) : (k === i || k === i + 1) && end > 0 ? fg() : "rgba(120,140,150,0.4)";
       ctx.fillRect(padX + k * bw + 1, s.H - padY - bh, Math.max(1, bw - 2), bh);
     }
     raf = requestAnimationFrame(frame);

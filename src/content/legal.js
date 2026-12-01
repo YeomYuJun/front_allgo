@@ -13,7 +13,7 @@ export const LEGAL = {
     explain: '',
     complexity: '',
     formula: '',
-    accent: '#a3e635',
+    accent: '#c8ff00',
     bodyHtml: `
 <h2>1. 개요</h2>
 

@@ -13,7 +13,7 @@ export const LABS = {
     explain: '',
     complexity: '',
     formula: '',
-    accent: '#a3e635',
+    accent: '#c8ff00',
   },
   '/fractal': {
     key: 'fractal',
@@ -26,7 +26,7 @@ export const LABS = {
     explain: '이스케이프 타임 프랙탈은 복소평면의 각 점 c에서 z -> z^2 + c 를 반복해 발산 여부와 속도를 측정하고, 그 속도로 색을 칠한다. 집합의 경계는 한없이 들쭉날쭉해 아무리 확대해도 새로운 세부가 나타난다. 만델브로는 c를 평면 위에서 훑으며 z0=0에서 시작하고, 줄리아는 c를 고정한 채 시작점 z0를 평면으로 삼는다. Burning Ship은 각 반복에서 실수부와 허수부의 절댓값을 취해 독특한 배 모양의 프랙탈을 만든다.',
     complexity: 'O(W * H * maxIter)',
     formula: 'z_{n+1} = z_n^2 + c',
-    accent: '#a3e635',
+    accent: '#c8ff00',
   },
   '/monte-carlo': {
     key: 'montecarlo',
@@ -52,7 +52,7 @@ export const LABS = {
     explain: '베지어 곡선은 제어점들의 가중 블렌드다. 가중치는 t가 0에서 1로 흐르며 매끄럽게 옮겨가는 베른슈타인 다항식이며, 그 합은 항상 1이다. de Casteljau 알고리즘은 이웃끼리 선형보간하고 다시 그 결과끼리 보간하기를 한 점이 남을 때까지 반복해 곡선 위의 점을 찾는다 — 수치적으로 안정적이며 모든 벡터 그래픽 도구의 기반이다. 곡선은 제어점이 이루는 볼록 껍질을 결코 벗어나지 않는다.',
     complexity: 'O(n^2) (n = degree)',
     formula: 'B(t) = sum_{i=0..n} C(n,i) * (1-t)^(n-i) * t^i * P_i',
-    accent: '#a3e635',
+    accent: '#c8ff00',
   },
   '/cellular-automata': {
     key: 'life',
@@ -65,7 +65,7 @@ export const LABS = {
     explain: '각 셀은 무어 이웃(8개) 중 살아있는 수에 따라 갱신된다. Conway의 B3/S23에서는 글라이더가 기어다니고, HighLife(B36/S23)는 자기복제자를 낳고, Seeds(B2/S–)는 모든 세포가 매 세대 죽으면서도 폭발적으로 번지고, Day&Night(B3678/S34678)는 흑백이 대칭인 기묘한 우주다. 규칙 두 줄이 우주의 물리 법칙이다.',
     complexity: 'O(W * H) per generation',
     formula: 'next = born(B, n) or (alive and survive(S, n))',
-    accent: '#a3e635',
+    accent: '#c8ff00',
   },
   '/double-pendulum': {
     key: 'pendulum',
@@ -78,7 +78,7 @@ export const LABS = {
     explain: '이중진자는 정확한 운동방정식을 따르지만, 1000분의 1도 차이의 두 출발이 몇 초 만에 완전히 다른 궤적으로 갈라진다. 무작위가 아니라 초기조건에 대한 극단적 민감성이 만드는 결정론적 카오스다. 댐핑이 없으면 총 에너지는 보존된다.',
     complexity: 'O(steps) (RK4)',
     formula: 'd2(theta_i)/dt2 = f(theta1, theta2, w1, w2)',
-    accent: '#a3e635',
+    accent: '#c8ff00',
   },
   '/lissajous': {
     key: 'lissajous',
@@ -91,7 +91,7 @@ export const LABS = {
     explain: '수평 위치를 하나의 사인파로, 수직 위치를 또 다른 사인파로 구동한다. 두 주파수가 간단한 정수비일 때 움직이는 점은 닫힌 곡선을 그리며, 비율이 잎(lobe) 개수를, 위상 δ가 기울기와 회전을 정한다. 무리수 비율은 닫히지 않고 사각형을 빽빽이 채운다.',
     complexity: 'O(samples)',
     formula: 'x = A * sin(a * t + d),  y = B * sin(b * t)',
-    accent: '#a3e635',
+    accent: '#c8ff00',
   },
   '/flow': {
     key: 'flowfield',
@@ -104,7 +104,7 @@ export const LABS = {
     explain: '펄린 노이즈는 무작위이면서도 부드럽다 — 가까운 점은 가까운 값을 가져 급격한 도약이 없다. 그 값을 각도로 읽으면 평면이 벡터장이 되고, 입자는 발밑의 방향으로 한 걸음씩 나아가며 유선을 그린다. 게임과 영화가 연기·물·바람을 값싸게 흉내 내는 방법이다. 캔버스를 드래그하면 바람을 일으켜 입자를 밀어낼 수 있다.',
     complexity: 'O(particles) per frame',
     formula: 'theta(x, y) = noise(x, y) * 2 * pi',
-    accent: '#a3e635',
+    accent: '#c8ff00',
   },
   '/voronoi': {
     key: 'voronoi',
@@ -117,7 +117,7 @@ export const LABS = {
     explain: '사이트를 흩뿌리면 평면의 모든 위치가 가장 가까운 사이트로 칠해져 볼록한 셀로 분할된다. 경계는 두 사이트로부터 등거리인 점들이다. 인접한 셀의 사이트를 이으면 Delaunay 삼각분할 — 메시 생성·최근접 탐색·자연스러운 지도를 떠받치는 기하학적 듀얼 — 이 드러난다.',
     complexity: 'O(n log n) (Fortune)',
     formula: 'V(p_i) = { x : dist(x, p_i) <= dist(x, p_j) for all j }',
-    accent: '#a3e635',
+    accent: '#c8ff00',
   },
   '/fourier': {
     key: 'fourier',
@@ -130,7 +130,7 @@ export const LABS = {
     explain: '푸리에는 아무리 들쭉날쭉한 주기 신호도 기본 주파수의 정수배 사인파들의 합으로 쓸 수 있음을 보였다. 각 항은 자기 속도로 도는 원이며, 꼬리에 꼬리를 물고 이어진 끝점이 신호를 그린다. 항을 더할수록 근사가 날카로워지지만, 급격한 도약은 영원히 살짝 넘어선다 — 깁스 현상이다.',
     complexity: 'O(n) (n = terms)',
     formula: 'f(t) = sum_{n=1..N} a_n * sin(n * w * t + p_n)',
-    accent: '#a3e635',
+    accent: '#c8ff00',
   },
   '/plotter': {
     key: 'plotter',
@@ -143,7 +143,7 @@ export const LABS = {
     explain: '경사하강법은 함수 표면을 내리막으로 걷는다. 매 스텝마다 가장 가파른 증가 방향인 그래디언트를 재고, 그 반대로 학습률만큼 이동한다. 반복하면 점은 골짜기에 정착한다 — 현대 머신러닝 대부분의 엔진이다. 학습률이 너무 크면 발산하고 너무 작으면 기어간다. 그래디언트가 0으로 줄면 임계점에 도달한 것이며, 시작 위치에 따라 전역이 아닌 지역 최소에 갇힐 수 있다.',
     complexity: 'O(n^2) sampling + O(k) steps',
     formula: 'x_{k+1} = x_k - a * grad f(x_k)',
-    accent: '#a3e635',
+    accent: '#c8ff00',
   },
   '/breadth-first-search': {
     key: 'bfs',
@@ -208,7 +208,7 @@ export const LABS = {
     explain: '신호를 원점 주위로 감으면 중심 질량이 진짜 성분 주파수에서 급등한다. 이 시각적 직관이 푸리에 변환의 본질이다. 성분 목록을 편집하면 스펙트럼이 다시 계산되어, 와인딩에서 본 직관을 수치로 확인할 수 있다.',
     complexity: 'O(N log N) (FFT)',
     formula: 'X(k) = sum_{n=0..N-1} x_n * e^(-2 * pi * i * k * n / N)',
-    accent: '#a3e635',
+    accent: '#c8ff00',
   },
   '/sorting': {
     key: 'sorting',

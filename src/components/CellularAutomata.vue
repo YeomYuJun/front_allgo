@@ -1,4 +1,5 @@
 <script setup>
+import { bg } from '../lib/theme.js'
 import { ref, computed, onBeforeUnmount } from 'vue'
 import * as THREE from 'three'
 import AlgorithmLayout from './ui/AlgorithmLayout.vue'
@@ -60,7 +61,7 @@ const generation = sim.count
 const speed = sim.speed
 
 const { getSceneManager } = useThreeViewport(hostRef, {
-  background: '#0a0b0c',
+  background: bg(),
   cameraPosition: [0, 0, 8],
   onReady: (sm) => {
     sm.controls.enabled = false

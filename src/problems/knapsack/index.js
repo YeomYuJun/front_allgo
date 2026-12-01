@@ -1,4 +1,4 @@
-import { accent, accentA } from '../../lib/theme.js'
+import { accent, accentA, cell as cellColor } from '../../lib/theme.js'
 import { LABS } from '../../content/labs.js'
 
 let ACC = accent()
@@ -74,7 +74,7 @@ const renderer = {
       for (let w = 0; w <= K; w++) {
         const x = g.tableX + w * g.cell, y = g.padT + i * g.cell
         const c = cells.get(i * 100 + w)
-        ctx.fillStyle = c ? (c.take ? 'rgba(90,120,50,0.4)' : 'rgba(60,80,40,0.22)') : '#0e1013'
+        ctx.fillStyle = c ? (c.take ? 'rgba(90,120,50,0.4)' : 'rgba(60,80,40,0.22)') : cellColor()
         ctx.fillRect(x, y + 1, g.cell - 1, g.cell - 2)
         if (c && g.cell >= 17) {
           ctx.fillStyle = '#c9ccd1'; ctx.font = mono(Math.round(g.cell * 0.38))

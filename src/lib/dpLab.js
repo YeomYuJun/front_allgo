@@ -4,7 +4,7 @@
 import { randomGrid, cycleValue } from './dpGrid.js'
 import { makeTicker } from './clock.js'
 
-import { accent, accentA } from './theme.js'
+import { accent, accentA, cell as cellColor } from './theme.js'
 
 let ACC = accent()
 
@@ -69,7 +69,7 @@ export function createDpLab(canvas, opts = {}) {
       const fi = r * n + c
       const isFilled = phase !== 'idle' && fillIndex(r, c) < filled
       const onPath = pathSet.has(fi)
-      ctx.fillStyle = onPath ? accentA(0.16) : isFilled ? accentA(0.13) : '#0e1013'
+      ctx.fillStyle = onPath ? accentA(0.16) : isFilled ? accentA(0.13) : cellColor()
       ctx.fillRect(x, y, cell - 2, cell - 2)
       if (onPath) { ctx.strokeStyle = ACC; ctx.lineWidth = 2; ctx.strokeRect(x + 1, y + 1, cell - 4, cell - 4) }
       // gold value (top-left small)
