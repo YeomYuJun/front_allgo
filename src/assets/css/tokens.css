@@ -12,8 +12,8 @@
   --theme-rot:0deg;
   --warn:#ffb224; --warn-ghost:rgba(255,178,36,.12);
   --danger:#ff5c5c; --danger-ghost:rgba(255,92,92,.12);
-  --st-idle:var(--canvas-cell); --st-visited:#33404f; --st-frontier:var(--pal-cyan); --st-active:var(--fg);
-  --st-best:var(--pal-lime); --st-compare:var(--pal-amber); --st-reject:var(--danger);
+  --st-idle:var(--canvas-cell); --st-done:#33404f; --st-candidate:var(--pal-cyan); --st-active:var(--fg);
+  --st-path:var(--pal-lime); --st-compare:var(--pal-amber); --st-reject:var(--danger);
   --sans:'Archivo','Pretendard',system-ui,sans-serif;
   --mono:'Space Mono','Pretendard',ui-monospace,monospace;
   --serif:'Newsreader',Georgia,serif;
