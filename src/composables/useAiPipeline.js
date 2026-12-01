@@ -12,6 +12,8 @@ import { runTranslationGate } from '../lib/gates/translationGate.js'
 export const MAX_REPAIRS = 2
 const STRESS_FRESH = 200
 const STRESS_CACHED = 50
+// 서버가 RUN_ACTIVE 로 거절하면(직전 실행의 작업이 아직 도는 중) 다시 요청하는 횟수
+const ACTIVE_RETRIES = 12
 
 class Cancelled extends Error {}
 
@@ -104,6 +106,8 @@ const API_ERRORS = {
   HASH_MISMATCH: ['문제 내용이 접수한 것과 다릅니다', '처음부터 다시 시작해 주세요.'],
   RUN_NOT_FOUND: ['실행 기록이 만료됐습니다', '처음부터 다시 시작해 주세요.'],
   JOB_NOT_FOUND: ['작업 기록이 만료됐습니다', '처음부터 다시 시작해 주세요.'],
+  JOB_TIMEOUT: ['작업이 제한 시간 안에 끝나지 않았습니다', '같은 문제를 다시 시작하면 저장된 단계부터 이어집니다.'],
+  FAILURE_REQUIRED: ['요청에 실패 정보가 빠졌습니다', '같은 문제를 다시 시작해 주세요.'],
   STAGE_PREREQUISITE: ['앞 단계 결과가 서버에 없습니다', '처음부터 다시 시작해 주세요.'],
 }
 
@@ -136,11 +140,14 @@ function initial() {
     unverifiedViews: [],
     warnings: [],
     end: null,
-    python: { state: 'idle', code: null, lineMap: [], notes: [], counts: null, mismatch: null, suspect: false },
+    python: { state: 'idle', code: null, lineMap: [], notes: [], counts: null, mismatch: null, suspect: false, warnings: [], error: null },
   }
 }
 
-export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500 } = {}) {
+const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms))
+
+// activeWaitMs: RUN_ACTIVE 뒤 다시 요청하기까지의 대기. null 이면 서버의 Retry-After 를 쓴다.
+export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, activeWaitMs = null } = {}) {
   const state = reactive(initial())
   let gen = 0
   let sandbox = runner
@@ -155,6 +162,24 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500 } = 
   }
 
   function check(my) { if (my !== gen) throw new Cancelled() }
+
+  // 게이트에 넘기는 실행 함수. 취소된 실행은 다음 sandbox 실행을 큐에 넣지 않고 끝난다.
+  const runFor = (my) => (lang, req) => { check(my); return run(lang, req) }
+
+  // 서버가 직전 실행의 작업 때문에 거절하면 기다렸다 다시 요청한다
+  async function whenFree(my, fn) {
+    for (let i = 0; ; i++) {
+      try {
+        return await fn()
+      } catch (e) {
+        if (!(e instanceof AiApiError && e.code === 'RUN_ACTIVE') || i >= ACTIVE_RETRIES) throw e
+        check(my)
+        setActivity('앞선 실행이 서버에서 끝나기를 기다리고 있습니다')
+        await sleepMs(activeWaitMs != null ? activeWaitMs : Math.min(10, e.retryAfterSec || 5) * 1000)
+        check(my)
+      }
+    }
+  }
 
   function setActivity(text, progress = null) {
     state.activity = text
@@ -200,7 +225,7 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500 } = 
     if (withText) { b.statement = state.problem.statement; b.samples = state.problem.samples; b.cid = clientId() }
     const on = basedOn()
     if (on) b.basedOn = on
-    const r = await api.requestStage(state.hash, name, b)
+    const r = await whenFree(my, () => api.requestStage(state.hash, name, b))
     check(my)
     if (r.runId) state.runId = r.runId
     const jobs = await Promise.all(r.jobs.map((j) => waitJob(my, j.jobId)))
@@ -263,7 +288,7 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500 } = 
   // ---------- 단계 2: 풀이 작성과 게이트 B ----------
   async function gateB(my, solution, brute, stressCount) {
     const g = await runSolutionGate({
-      ir: state.ir, solution, brute, examples: state.problem.samples, run, stressCount,
+      ir: state.ir, solution, brute, examples: state.problem.samples, run: runFor(my), stressCount,
       seed: `${state.hash}:B`,
       onProgress: (p) => {
         if (my !== gen) return
@@ -306,12 +331,29 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500 } = 
     }
     while (!g.ok) {
       const cex = g.counterexample || {}
-      if (state.repairs.solve >= MAX_REPAIRS) {
-        state.gates.B = g
-        endWith('unverified', '풀이를 검증하지 못했습니다', unverifiedText(g), { gate: 'B', counterexample: cex, code: pair.solution && pair.solution.code })
+      const gNow = g, pairNow = pair
+      const endUnverified = (message) => {
+        state.gates.B = gNow
+        endWith('unverified', '풀이를 검증하지 못했습니다', message, { gate: 'B', counterexample: cex, code: pairNow.solution && pairNow.solution.code })
+      }
+      if (state.repairs.solve >= MAX_REPAIRS) endUnverified(unverifiedText(g))
+      // 풀이를 고쳐서는 풀리지 않는 실패는 수정 호출을 쓰지 않고 끝낸다
+      if (g.failed === 'syntax' && g.who === 'brute') endUnverified('확인용 완전탐색 코드나 검사기에 구문 오류가 있어 풀이와 대조하지 못했습니다. 같은 문제를 다시 시작해 주세요.')
+      if (g.failed === 'stress' && !g.counterexample) {
+        endUnverified(g.who === 'generator'
+          ? '문제 분석 결과로 무작위 입력을 만들지 못해 완전탐색과 대조하지 못했습니다. 풀이는 예제만 통과한 상태입니다.'
+          : '확인용 완전탐색 코드가 줄인 입력에서도 시간 안에 끝나지 않아 대조한 입력 수가 모자랍니다. 풀이는 예제만 통과한 상태입니다.')
       }
       state.repairs.solve++
-      if (g.failed === 'stress' && pair.brute) {
+      if (g.failed === 'bruteExamples') {
+        setActivity('예제와 다른 답을 낸 완전탐색 코드를 다시 확인하고 있습니다')
+        // 재질의의 expected 는 완전탐색 출력, actual 은 풀이 출력이다
+        const rq = await stageJobs(my, 'solve', { mode: 'requery', failure: failureOf('bruteExamples', { input: cex.input, expected: cex.brute, actual: cex.solution }) })
+        let changed = false
+        if (rq.requerySolution && rq.requerySolution.artifact) { pair = { ...pair, solution: rq.requerySolution.artifact.data }; changed = true }
+        if (rq.requeryBrute && rq.requeryBrute.artifact) { pair = { ...pair, brute: rq.requeryBrute.artifact.data }; changed = true }
+        if (!changed) endUnverified('확인용 완전탐색 코드가 예제와 다른 답을 냈고, 다시 확인을 요청해도 고쳐지지 않았습니다. 풀이는 예제를 통과했지만 무작위 입력 대조를 하지 못했습니다.')
+      } else if (g.failed === 'stress' && pair.brute) {
         setActivity('두 코드에 다른 답이 나온 입력을 다시 확인하고 있습니다')
         // 재질의: 고친 쪽은 새 산출물 봉투(전체 코드)를, 유지한 쪽은 요약만 돌려준다
         const rq = await stageJobs(my, 'solve', { mode: 'requery', failure: failureOf('stress', { input: cex.input, expected: cex.brute, actual: cex.solution }) })
@@ -332,10 +374,8 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500 } = 
           const judge = state.ir.judge
           const solOk = expected != null && compareOutput(judge, expected, cex.solution)
           const bruteOk = expected != null && compareOutput(judge, expected, cex.brute)
-          if (!(bruteOk && !solOk)) {
-            state.gates.B = g
-            endWith('unverified', '풀이를 검증하지 못했습니다', '풀이와 완전탐색이 다른 답을 냈고, 따로 계산한 답으로도 어느 쪽이 틀렸는지 정하지 못했습니다.', { gate: 'B', counterexample: cex, code: pair.solution && pair.solution.code })
-          }
+          if (solOk && !bruteOk) endUnverified('풀이와 완전탐색이 다른 답을 냈고, 따로 계산한 답은 풀이의 답과 같았습니다. 완전탐색 쪽이 틀린 것으로 보이지만 완전탐색을 다시 고치는 단계가 없어 무작위 입력 대조를 끝내지 못했습니다.')
+          if (!(bruteOk && !solOk)) endUnverified('풀이와 완전탐색이 다른 답을 냈고, 따로 계산한 답으로도 어느 쪽이 틀렸는지 정하지 못했습니다.')
           setActivity('따로 계산한 답과 다른 풀이를 고치고 있습니다')
           pair = takeSolve(await stage(my, 'solve', { mode: 'repair', failure: failureOf('stress', { input: cex.input, expected, actual: cex.solution }) }), pair)
         }
@@ -357,6 +397,7 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500 } = 
 
   function unverifiedText(g) {
     if (g.failed === 'examples') return '풀이가 예제를 통과하지 못했고, 두 번 고쳐도 맞지 않았습니다. 예제 입출력이 원문과 같은지 확인해 주세요. 검증되지 않은 코드로는 재생 기록을 만들지 않습니다.'
+    if (g.failed === 'bruteExamples') return '확인용 완전탐색 코드가 예제와 다른 답을 냈고, 두 번 다시 확인해도 맞지 않았습니다. 풀이는 예제를 통과했지만 무작위 입력 대조를 하지 못했습니다.'
     if (g.failed === 'stress') return '풀이 코드와 확인용 완전탐색 코드가 아래 입력에서 다른 답을 냈고, 두 번 고쳐도 맞지 않았습니다. 검증되지 않은 코드로는 재생 기록을 만들지 않습니다.'
     if (g.failed === 'maxInput') return '최대 크기 입력에서 시간 안에 끝나지 않거나 재귀 한도를 넘었고, 두 번 고쳐도 해결되지 않았습니다.'
     return '풀이 코드가 검사를 통과하지 못했고, 두 번 고쳐도 해결되지 않았습니다.'
@@ -380,7 +421,7 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500 } = 
     for (;;) {
       setActivity('계측한 코드로 실행 기록을 만들고 있습니다')
       const g = await runTraceGate({
-        solutionCode: state.solution.code, plan: state.plan, insertions: ins, examples: state.problem.samples, run,
+        solutionCode: state.solution.code, plan: state.plan, insertions: ins, examples: state.problem.samples, run: runFor(my),
         seed: `${state.hash}:C`,
         onProgress: (p) => { if (my === gen) setActivity('계측한 코드로 실행 기록을 만들고 있습니다', { done: p.done, total: p.total }) },
       })
@@ -448,6 +489,7 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500 } = 
       if (e.code === 'REFUSAL') return { kind: 'error', title: '이 문제는 처리하지 않았습니다', message: '모델이 응답을 거절했습니다.' }
       if (e.code === 'TRUNCATED') return { kind: 'error', title: '응답이 너무 길어 끝까지 받지 못했습니다', message: '같은 문제를 다시 시작하면 저장된 단계부터 이어집니다.' }
       if (e.code === 'INVALID_OUTPUT') return { kind: 'error', title: '모델 응답의 형식이 맞지 않았습니다', message: '같은 문제를 다시 시작해 주세요.' }
+      if (e.code === 'JOB_LOST') return { kind: 'error', title: '서버가 다시 시작되어 작업이 사라졌습니다', message: '같은 문제를 다시 시작하면 저장된 단계부터 이어집니다.' }
       if (e.retryAfterSec) return { kind: 'limit', title: '모델 호출 한도에 걸렸습니다', message: later(e.retryAfterSec).trim() }
       return { kind: 'error', title: '단계를 끝내지 못했습니다', message: e.message || e.code }
     }
@@ -480,9 +522,9 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500 } = 
     setActivity('문제를 접수하고 있습니다')
     let r
     try {
-      r = await api.intake({ statement: problem.statement, samples: state.problem.samples, cid: clientId() })
+      r = await whenFree(my, () => api.intake({ statement: problem.statement, samples: state.problem.samples, cid: clientId() }))
     } catch (e) {
-      if (my !== gen) return
+      if (e instanceof Cancelled || my !== gen) return
       state.phase = 'ended'
       state.finishedAt = Date.now()
       state.end = errorEnd(e)
@@ -518,6 +560,10 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500 } = 
     if (py.state === 'loading' || py.state === 'ok' || !state.solution || !state.hash) return
     const my = gen
     py.state = 'loading'
+    py.mismatch = null
+    py.error = null
+    py.suspect = false
+    py.warnings = []
     try {
       let tr = latest('translation-python')[0] ? latest('translation-python')[0].data : null
       if (!tr) tr = await stage(my, 'translate', { mode: 'first', language: 'python' })
@@ -534,10 +580,10 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500 } = 
       py.counts = g.counts
       py.lineMap = Array.isArray(tr.lineMap) ? tr.lineMap : []
       py.notes = Array.isArray(tr.notes) ? tr.notes : []
+      py.warnings = g.warnings
       if (g.ok) {
         py.state = 'ok'
         py.code = tr.code
-        py.warnings = g.warnings
       } else {
         py.state = 'fail'
         py.code = null
@@ -553,7 +599,7 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500 } = 
 
   async function gateD(my, pyCode) {
     const g = await runTranslationGate({
-      ir: state.ir, jsCode: state.solution.code, pyCode, examples: state.problem.samples, run,
+      ir: state.ir, jsCode: state.solution.code, pyCode, examples: state.problem.samples, run: runFor(my),
       checker: state.brute && state.brute.checker ? state.brute.checker : null,
       seed: `${state.hash}:D`,
       requiredByIntegerRange: !!(state.gates.B && state.gates.B.requiresGateD),

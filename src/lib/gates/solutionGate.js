@@ -15,19 +15,20 @@ const clip = (s) => (s == null ? s : String(s).slice(0, CLIP))
 
 // ---------- 구문과 계측 가능 형식 ----------
 
-export function parseJs(code) {
+// allowReturn: 최상위 return 허용. 풀이는 계측기(tracer/insert.js)와 같은 규칙으로 읽어야 해서 허용하지 않는다.
+export function parseJs(code, allowReturn = false) {
   return parse(String(code), {
     ecmaVersion: 'latest',
     sourceType: 'script',
     locations: true,
-    allowReturnOutsideFunction: true,
+    allowReturnOutsideFunction: allowReturn,
     allowHashBang: true,
   })
 }
 
-export function checkSyntax(code) {
+export function checkSyntax(code, allowReturn = false) {
   try {
-    parseJs(code)
+    parseJs(code, allowReturn)
     return null
   } catch (e) {
     return { message: e.message, line: e.loc ? e.loc.line : null, column: e.loc ? e.loc.column : null }
@@ -177,7 +178,8 @@ export function maxRunTimeout(ir) {
   return Math.min(MAX_RUN_CAP_MS, Math.max(1, (ir.limits && ir.limits.timeMs) || 2000) * 10)
 }
 
-// 결과: { ok, failed, checks, warnings, requiresGateD, examplesOnly, stats, counterexample }
+// 결과: { ok, failed, who, checks, warnings, requiresGateD, examplesOnly, stats, counterexample }
+// who: 실패의 원인 쪽. solution | brute | generator | either | null
 export async function runSolutionGate({
   ir, solution, brute, examples, run,
   seed = 'gateB', stressCount = 200, minExecuted = Math.min(50, stressCount), mismatchCap = 5,
@@ -190,13 +192,14 @@ export async function runSolutionGate({
   const examplesOnly = Array.isArray(ir.unmodeledConstraints) && ir.unmodeledConstraints.length > 0
   const checker = brute && brute.checker ? brute.checker : null
   let counterexample = null
-  const result = (failed) => ({ ok: !failed, failed: failed || null, checks, warnings, requiresGateD, examplesOnly, stats, counterexample })
-  const fail = (check, detail) => { checks.push({ check, ok: false, detail }); return result(check) }
+  let who = null
+  const result = (failed) => ({ ok: !failed, failed: failed || null, who: failed ? who : null, checks, warnings, requiresGateD, examplesOnly, stats, counterexample })
+  const fail = (check, detail, by = 'solution') => { who = by; checks.push({ check, ok: false, detail }); return result(check) }
   const pass = (check, detail = null) => checks.push({ check, ok: true, detail })
 
   // 구문
-  const synErr = { solution: checkSyntax(solution.code), brute: brute ? checkSyntax(brute.code) : null, checker: checker ? checkSyntax(checker) : null }
-  if (synErr.solution || synErr.brute || synErr.checker) return fail('syntax', synErr)
+  const synErr = { solution: checkSyntax(solution.code), brute: brute ? checkSyntax(brute.code, true) : null, checker: checker ? checkSyntax(checker, true) : null }
+  if (synErr.solution || synErr.brute || synErr.checker) return fail('syntax', synErr, synErr.solution ? 'solution' : 'brute')
   pass('syntax')
 
   // 계측 가능 형식
@@ -225,7 +228,11 @@ export async function runSolutionGate({
     if (brute && fitsScale(ir, ex.input, ladderTop)) {
       const b = await run('js', { code: brute.code, stdin: ex.input, timeoutMs: EXAMPLE_TIMEOUT_MS, seed })
       const bj = b.status === 'ok' ? await judgeOutputs({ ir, run, checker, input: ex.input, reference: ex.output, actual: b.stdout }) : { ok: false, why: b.status }
-      if (!bj.ok) return fail('examples', { example: i, who: 'brute', status: b.status, why: bj.why })
+      if (!bj.ok) {
+        // 예제 정답과 다른 쪽은 완전탐색이다. 풀이 수정으로 보내지 않게 검사 이름을 따로 둔다.
+        counterexample = { input: clip(ex.input), expected: clip(ex.output), brute: clip(b.stdout), solution: clip(r.stdout), who: 'brute', status: b.status === 'ok' ? 'wrong' : b.status, example: i }
+        return fail('bruteExamples', { example: i, status: b.status, why: bj.why }, 'brute')
+      }
       stats.bruteExamples++
     }
   }
@@ -245,7 +252,7 @@ export async function runSolutionGate({
           onProgress({ phase: 'stress', done: stats.stressExecuted, total: stressCount })
           let input
           try { input = generate(ir, `${seed}:s${rung}:${k}`, scale) } catch (e) {
-            return fail('stress', { rung, message: e instanceof IrError ? e.message : String(e && e.message) })
+            return fail('stress', { rung, message: e instanceof IrError ? e.message : String(e && e.message) }, 'generator')
           }
           const b = await run('js', { code: brute.code, stdin: input, timeoutMs: STRESS_TIMEOUT_MS, seed })
           if (b.status === 'timeout') { stats.stressSkippedRungs.push({ rung, scale, at: k }); break }
@@ -261,9 +268,9 @@ export async function runSolutionGate({
       if (mismatches.length) {
         const m = mismatches.reduce((a, b) => (b.input.length < a.input.length ? b : a))
         counterexample = { input: clip(m.input), brute: clip(m.brute), solution: clip(m.solution), who: m.who, status: m.status || 'wrong' }
-        return fail('stress', { mismatches: mismatches.length, executed: stats.stressExecuted })
+        return fail('stress', { mismatches: mismatches.length, executed: stats.stressExecuted }, m.who)
       }
-      if (stats.stressExecuted < minExecuted) return fail('stress', { reason: 'too-few-executed', executed: stats.stressExecuted, required: minExecuted })
+      if (stats.stressExecuted < minExecuted) return fail('stress', { reason: 'too-few-executed', executed: stats.stressExecuted, required: minExecuted }, 'brute')
       pass('stress', { executed: stats.stressExecuted })
     }
 

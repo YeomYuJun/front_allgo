@@ -121,7 +121,18 @@ export function createSandboxHost({ lang = 'js', pyodideVersion = PYODIDE_VERSIO
   async function runNow(req) {
     if (disposed) return failure('crashed', 'host disposed')
     await whenVisible()
-    await ensureFrame()
+    // sandbox 문서가 ready 를 보내지 않으면(404, 프레임 차단, 스크립트 오류) 기다리지 않고 끝낸다
+    let loadTimer = null
+    const loaded = await Promise.race([
+      ensureFrame().then(() => true),
+      new Promise((resolve) => { loadTimer = setTimeout(() => resolve(false), JS_BOOT_MS) }),
+    ])
+    clearTimeout(loadTimer)
+    if (disposed) return failure('crashed', 'host disposed')
+    if (!loaded) {
+      destroyFrame()
+      return failure('crashed', 'sandbox page did not load')
+    }
     const id = ++seq
     const timeoutMs = Math.max(1, Number(req.timeoutMs) || 2000)
     const bootMs = lang === 'py' && !booted ? PY_BOOT_MS : JS_BOOT_MS
@@ -131,6 +142,8 @@ export function createSandboxHost({ lang = 'js', pyodideVersion = PYODIDE_VERSIO
       try { files = await fetchPyodideFiles(pyodideVersion) } catch { files = null }
       filesSent = true
     }
+    // 파일을 받는 동안 dispose 되었으면 iframe 이 없다
+    if (disposed || !iframe) return failure('crashed', 'host disposed')
     markRunning(lang)
     const res = await new Promise((resolve) => {
       // iframe 이 응답하지 않으면(메모리 고갈 등) iframe 을 버리고 다음 실행에서 새로 만든다.

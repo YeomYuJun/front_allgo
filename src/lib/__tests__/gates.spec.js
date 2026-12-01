@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { runFormatGate, checkIrSchema } from '../gates/formatGate.js'
 import { runSolutionGate, checkInstrumentable, compareOutput, needsGateD } from '../gates/solutionGate.js'
 import { runTranslationGate } from '../gates/translationGate.js'
+import { generate, STRESS_LADDER } from '../irGen.js'
 
 // node 안에서 JS 를 실행하는 가짜 sandbox. 코드에 /*SLOW*/ 가 있으면 시간 초과로 돌려준다.
 // Python 은 코드 문자열을 이름으로 보고 미리 정한 함수로 출력을 만든다.
@@ -104,7 +105,18 @@ describe('solutionGate', () => {
 
   it('fails when the brute force times out on a small example', async () => {
     const r = await runSolutionGate({ ir, solution: { code: SOLUTION }, brute: { code: '/*SLOW*/' + BRUTE }, examples: [examples[1]], run: fakeRun() })
-    expect(r.failed).toBe('examples')
+    expect(r.failed).toBe('bruteExamples')
+    expect(r.who).toBe('brute')
+  })
+
+  it('rejects a top-level return in the solution and keeps comparing sizes above 1 when the bound is small', async () => {
+    const r = await runSolutionGate({ ir, solution: { code: 'return;\n' + SOLUTION }, brute: { code: BRUTE }, examples, run: fakeRun() })
+    expect(r.failed).toBe('syntax')
+    expect(r.who).toBe('solution')
+    const small = { ...ir, vars: ir.vars.map((v) => (v.name === 'N' ? { ...v, max: 15 } : v)) }
+    const sizes = new Set()
+    for (let k = 0; k < 30; k++) sizes.add(generate(small, `t:${k}`, STRESS_LADDER[0]).split('\n')[0])
+    expect([...sizes].some((n) => Number(n) > 1)).toBe(true)
   })
 
   it('runs examples only when constraints are unmodeled', async () => {

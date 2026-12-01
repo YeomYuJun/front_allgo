@@ -285,10 +285,32 @@ const history = computed(() => {
   return rows
 })
 
+// 정수 범위 조건에 걸린 풀이의 Python 대조 상태. null(해당 없음) | pending | ok | mismatch | unchecked
+const intCheck = computed(() => {
+  const B = S.gates.B
+  if (!B || !B.requiresGateD) return null
+  const st = S.python.state
+  if (st === 'ok') return 'ok'
+  if (st === 'fail' && S.python.mismatch) return 'mismatch'
+  if (st === 'fail' || st === 'unavailable') return 'unchecked'
+  return 'pending'
+})
+const INT_CHECK_TEXT = {
+  pending: ' · 큰 정수 대조 중',
+  ok: ' · 큰 정수 대조 일치',
+  mismatch: ' · Python 번역과 출력이 다름',
+  unchecked: ' · 큰 정수 대조 못 함',
+}
+
 const vhead = computed(() => {
   const n = S.problem ? S.problem.samples.length : 0
   const B = S.gates.B
-  if (S.phase === 'done' && B) return { tone: 'ok', text: `실행 검증됨 · 예제 ${B.stats.examples}/${n}${B.examplesOnly ? ' · 예제 대조만' : ` · 무작위 입력 ${B.stats.stressExecuted}건 일치`}` }
+  if (S.phase === 'done' && B) {
+    const ic = intCheck.value
+    const base = `예제 ${B.stats.examples}/${n}${B.examplesOnly ? ' · 예제 대조만' : ` · 무작위 입력 ${B.stats.stressExecuted}건 일치`}`
+    if (ic === 'mismatch') return { tone: 'warn', text: `확인 필요 · ${base}${INT_CHECK_TEXT[ic]}` }
+    return { tone: ic === 'unchecked' ? 'warn' : 'ok', text: `실행 검증됨 · ${base}${ic ? INT_CHECK_TEXT[ic] : ''}` }
+  }
   if (S.phase === 'ended') return { tone: 'bad', text: S.end && S.end.kind === 'unverified' ? '검증 실패' : '종료' }
   return { tone: 'neutral', text: '검사 중' }
 })
@@ -301,11 +323,12 @@ const WARN_TEXT = {
   'many-frames': '실행 기록이 1,500프레임을 넘습니다.',
   'missing-content': '지문에 수식이나 그림이 빠진 흔적이 있습니다.',
   'max-input-not-generated': '최대 크기 입력 일부를 만들지 못했습니다.',
+  'big-not-compared': 'Python 번역이 최대 크기 입력에서 시간 안에 끝나지 않아 그 입력은 대조하지 못했습니다.',
 }
 const warnings = computed(() => {
   const seen = new Set()
   const out = []
-  for (const w of S.warnings) {
+  for (const w of [...S.warnings, ...(S.python.warnings || [])]) {
     if (!WARN_TEXT[w.kind] || seen.has(w.kind)) continue
     seen.add(w.kind)
     out.push(WARN_TEXT[w.kind])
@@ -545,7 +568,8 @@ onBeforeUnmount(() => {
                     <div class="ap-cmeta">
                       <Tabs v-model="lang" :options="langOptions" variant="seg" label="언어" />
                       <template v-if="lang === 'js'">
-                        <StatusPill v-if="S.solution" tone="ok">실행 검증됨</StatusPill>
+                        <StatusPill v-if="S.solution && intCheck === 'mismatch'" tone="warn">큰 정수 확인 필요</StatusPill>
+                        <StatusPill v-else-if="S.solution" tone="ok">실행 검증됨</StatusPill>
                         <StatusPill v-else-if="jsCode" tone="bad">미검증</StatusPill>
                       </template>
                       <template v-else>

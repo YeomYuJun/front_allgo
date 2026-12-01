@@ -245,10 +245,15 @@ function intBounds(v, env) {
   return [lo, hi]
 }
 
+// 줄인 상한의 하한. 상한이 작은 문제(N <= 20 등)에서 비율만 곱하면 개수가 전부 최솟값이 된다.
+export const SCALE_FLOOR = 8n
+
 function scaledHi(lo, hi, scale) {
   if (scale >= 1 || hi <= lo) return hi
   const k = BigInt(Math.max(0, Math.round(scale * 1e9)))
-  return lo + ((hi - lo) * k) / 1000000000n
+  const scaled = lo + ((hi - lo) * k) / 1000000000n
+  const floor = hi < SCALE_FLOOR ? hi : lo > SCALE_FLOOR ? lo : SCALE_FLOOR
+  return scaled > floor ? scaled : floor
 }
 
 // ---------- 검사기 ----------

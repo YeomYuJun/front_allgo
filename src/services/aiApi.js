@@ -145,13 +145,28 @@ export function createAiApi({ http } = {}) {
   }
 }
 
-/* 작업이 끝날 때까지 intervalMs 간격으로 조회한다. 반환: 끝난 작업(status done 또는 failed) */
-export async function pollJob(api, jobId, { intervalMs = 1500, isCancelled = () => false, sleep = defaultSleep } = {}) {
+export const JOB_DEADLINE_MS = 10 * 60 * 1000
+const POLL_SOFT_FAILS = 3
+
+/* 작업이 끝날 때까지 intervalMs 간격으로 조회한다. 반환: 끝난 작업(status done 또는 failed).
+   연결 실패, 5xx, 조회 한도(429)는 연속 POLL_SOFT_FAILS 회까지 다시 조회하고, deadlineMs 를 넘기면 JOB_TIMEOUT 으로 끝낸다 */
+export async function pollJob(api, jobId, { intervalMs = 1500, isCancelled = () => false, sleep = defaultSleep, deadlineMs = JOB_DEADLINE_MS, now = Date.now } = {}) {
+  const until = now() + deadlineMs
+  let soft = 0
   for (;;) {
     if (isCancelled()) throw new AiApiError(0, 'CANCELLED', 'cancelled')
-    const job = await api.getJob(jobId)
-    if (job.status === 'done' || job.status === 'failed') return job
-    await sleep(intervalMs)
+    let job = null
+    try {
+      job = await api.getJob(jobId)
+      soft = 0
+    } catch (e) {
+      const retryable = e instanceof AiApiError && (e.status === 0 || e.status >= 500 || e.status === 429)
+      if (!retryable || ++soft > POLL_SOFT_FAILS) throw e
+      await sleep(Math.max(intervalMs, (e.retryAfterSec || 0) * 1000))
+    }
+    if (job && (job.status === 'done' || job.status === 'failed')) return job
+    if (now() > until) throw new AiApiError(0, 'JOB_TIMEOUT', 'job did not finish in time')
+    if (job) await sleep(intervalMs)
   }
 }
 
