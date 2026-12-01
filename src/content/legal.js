@@ -7,7 +7,7 @@ export const LEGAL = {
     nameKo: '개인정보처리방침',
     title: '개인정보처리방침 | AllGoMath',
     description:
-      'AllGoMath 가 처리하는 정보와 목적, 보유 기간, 이용자의 권리를 안내합니다. 회원가입이 없으며 이름, 연락처, 접속 IP 를 수집하지 않습니다.',
+      'AllGoMath가 어떤 정보를 어떤 목적으로 처리하고 얼마 동안 보관하는지, 이용자에게 어떤 권리가 있는지 안내합니다. 회원가입 절차가 없으며 이름, 연락처, 접속 IP를 수집하지 않습니다.',
     keywords: ['개인정보처리방침', '개인정보 보호', 'AllGoMath'],
     subtitle: '시행일 2026년 8월 4일',
     explain: '',
