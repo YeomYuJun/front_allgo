@@ -1,6 +1,6 @@
 :root{
   --bg:#10151d; --bg-2:#131a24; --panel:#161d28; --panel-2:#1b2431;
-  --canvas-cell:#151c27;
+  --canvas-cell:#151c27; --canvas-wall:#64728a;
   --line:rgba(148,184,224,.10); --line-2:rgba(148,184,224,.18);
   --glass:rgba(16,21,29,.72); --glass-strong:rgba(16,21,29,.92);
   --fg:#dce2ea; --fg-dim:#a3aebd; --fg-mute:#8592a3;

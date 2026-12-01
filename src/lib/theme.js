@@ -22,7 +22,7 @@ export function warn() { return tokenColor('--warn', '#ffb224') }
 /* 캔버스 색: 바탕, 격자 기본 칸, 격자 벽, 전경(밝은 글자/강조 칸) */
 export function bg() { return tokenColor('--bg', '#10151d') }
 export function cell() { return tokenColor('--canvas-cell', '#151c27') }
-export function wall() { return tokenColor('--panel-2', '#1b2431') }
+export function wall() { return tokenColor('--canvas-wall', '#64728a') }
 export function fg() { return tokenColor('--fg', '#dce2ea') }
 
 /* #rrggbb 를 alpha 를 붙인 rgba 문자열로. 형식이 다르면 fallbackHex 를 쓴다 */

@@ -310,9 +310,22 @@ const warnings = computed(() => {
     seen.add(w.kind)
     out.push(WARN_TEXT[w.kind])
   }
-  if (S.unverifiedViews.length) out.push(`실제 값과 대조하지 못한 뷰: ${S.unverifiedViews.join(', ')}`)
+  if (S.unverifiedViews.length) out.push(`실제 값과 대조하지 못한 뷰: ${S.unverifiedViews.map(viewName).join(', ')}`)
   return out
 })
+
+// 뷰 id 대신 보여 줄 이름. 선언의 title 이 있으면 그것, 없으면 유형 이름
+const VIEW_TYPE_NAME = {
+  array1d: '배열', array2d: '격자', graph: '그래프', tree: '트리', stack: '스택', queue: '큐',
+  heap: '힙', map: '맵', scalars: '변수', intervals: '구간', log: '기록',
+}
+function viewName(id) {
+  const lists = S.envelopes.map((e) => (e && e.meta && e.meta.views) || [])
+  if (S.plan && Array.isArray(S.plan.views)) lists.push(S.plan.views)
+  const d = lists.flat().find((v) => v && v.id === id)
+  if (d && d.title) return d.title
+  return (d && VIEW_TYPE_NAME[d.type]) || '이름 없는 뷰'
+}
 
 // ---------- 의견 보내기 ----------
 const FEEDBACK_ITEMS = [

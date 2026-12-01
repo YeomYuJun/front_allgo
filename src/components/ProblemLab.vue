@@ -29,10 +29,15 @@ const stat = ref({})
 let input = null
 let lab = null
 let disposeInteract = null
+const ranOnce = ref(false)
 
 const runner = useTraceRunner({
   getLab: () => lab,
-  solve: () => solve(problem.value.toRequest(paramVals, input)),
+  solve: async () => {
+    const trace = await solve(problem.value.toRequest(paramVals, input))
+    ranOnce.value = true
+    return trace
+  },
 })
 const { dirty, running, run, play, pause, step, reset } = runner
 
@@ -47,6 +52,7 @@ function initState() {
   p.params.forEach((d) => { paramVals[d.key] = d.default })
   speed.value = p.speed.default
   input = p.makeInput(paramVals)
+  ranOnce.value = false
   runner.markDirty()
 }
 
@@ -130,7 +136,8 @@ const readoutItems = computed(() => problem.value.readout(stat.value))
         <Transport with-run :run-primary="dirty" :run-disabled="running"
           :speed="speed" :speed-min="problem.speed.min" :speed-max="problem.speed.max" :speed-step="problem.speed.step"
           @update:speed="onSpeed" @run="run" @play="play" @pause="pause" @step="step" @reset="reset" />
-        <Hint v-if="dirty">문제를 편집했습니다. Run 또는 Step을 누르면 다시 계산됩니다.</Hint>
+        <Hint v-if="!ranOnce">Run 또는 Step을 눌러 풀이를 계산하세요.</Hint>
+        <Hint v-else-if="dirty">문제를 편집했습니다. Run 또는 Step을 누르면 다시 계산됩니다.</Hint>
       </ControlPanel>
 
       <ControlPanel number="02" title="Problem">

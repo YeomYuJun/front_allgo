@@ -57,7 +57,7 @@ onBeforeUnmount(() => {
             <path d="M54.07,43.10 A26,26 0 1 0 54.07,56.90 A3,3 0 0 1 59.60,56.25 A13,13 0 0 0 82.42,56.21 L85.80,50.00 L82.42,43.79 A13,13 0 0 0 59.60,43.75 A3,3 0 0 1 54.07,43.10 Z"/>
             <path d="M89.80,47.60 A4,4 0 1 1 89.80,52.40 L88.00,50.00 Z"/>
           </g>
-          <text x="102" y="64" font-size="42" font-weight="700" fill="#e9edf3">AllgoMath</text>
+          <text x="102" y="64" font-size="42" font-weight="700">AllgoMath</text>
         </svg>
       </RouterLink>
       <div class="navlinks">
@@ -110,6 +110,7 @@ onBeforeUnmount(() => {
 nav{position:fixed;top:0;left:0;right:0;z-index:50;display:flex;align-items:center;justify-content:space-between;padding:16px 40px;background:var(--glass);backdrop-filter:blur(14px);border-bottom:1px solid var(--line);}
 .brand{display:flex;align-items:center;}
 .brand .lockup{display:block;height:20px;width:auto;}
+.brand .lockup text{fill:var(--fg);}
 .navlinks{display:flex;align-items:center;gap:28px;}
 .navlinks a{font-family:var(--mono);font-size:12px;letter-spacing:.06em;color:var(--fg-dim);transition:color .2s;}
 .navlinks a:hover,.navlinks a.on{color:var(--fg);}

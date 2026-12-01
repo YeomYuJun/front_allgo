@@ -124,7 +124,8 @@ function applyPreset(p) {
         <Transport with-run :run-primary="dirty" :run-disabled="running"
           :speed="speed" :speed-min="1" :speed-max="30" :speed-step="1" @update:speed="onSpeed"
           @run="run" @play="play" @pause="pause" @step="step" @reset="reset" />
-        <Hint v-if="dirty">미로를 편집했습니다. Run을 눌러 다시 탐색하세요.</Hint>
+        <Hint v-if="!ranOnce">Run을 눌러 Start에서 Goal까지 탐색하세요.</Hint>
+        <Hint v-else-if="dirty">미로를 편집했습니다. Run을 눌러 다시 탐색하세요.</Hint>
         <Hint v-else-if="ranOnce">이제 벽을 그리거나 지우면 즉시 재탐색되어 경로가 우회합니다.</Hint>
       </ControlPanel>
 

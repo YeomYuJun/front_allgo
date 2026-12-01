@@ -30,7 +30,9 @@ const playVariant = computed(() => (props.withRun && props.runPrimary ? 'ghost' 
 <template>
   <div class="transport" :class="{ bar }">
     <div class="tp-btns">
-      <AppButton v-if="withRun" :variant="runVariant" :disabled="runDisabled" @click="emit('run')">Run</AppButton>
+      <span v-if="withRun" class="tp-run">
+        <AppButton :variant="runVariant" :disabled="runDisabled" @click="emit('run')">Run</AppButton>
+      </span>
       <template v-if="toggle">
         <AppButton v-if="!playing" :variant="playVariant" class="tp-play" @click="emit('play')">Play</AppButton>
         <AppButton v-else :variant="playVariant" class="tp-play" @click="emit('pause')">Pause</AppButton>
@@ -50,8 +52,14 @@ const playVariant = computed(() => (props.withRun && props.runPrimary ? 'ghost' 
 </template>
 
 <style scoped>
-.transport{display:flex;flex-direction:column;gap:18px;}
-.tp-btns{display:flex;gap:10px;flex-wrap:wrap;}
+.transport{display:flex;flex-direction:column;gap:18px;container:transport / inline-size;}
+.tp-btns{display:flex;gap:8px;flex-wrap:wrap;}
+.tp-btns :deep(.btn){padding-left:12px;padding-right:12px;}
+.tp-run{display:contents;}
+/* 다섯 버튼이 한 줄에 들어가지 않는 폭이면 Run 을 첫 줄에 두고 재생 버튼 넷을 둘째 줄에 모은다 */
+@container transport (max-width: 359px){
+  .tp-run{display:flex;flex-basis:100%;}
+}
 .tp-play{min-width:92px;}
 .transport.bar{flex-direction:row;flex-wrap:wrap;align-items:center;gap:10px 14px;padding:12px 18px;border-top:1px solid var(--line);background:var(--panel);}
 .transport.bar .tp-btns :deep(.btn){padding:9px 14px;}

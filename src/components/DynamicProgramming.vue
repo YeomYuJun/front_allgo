@@ -31,11 +31,17 @@ const size = ref(6)
 const mode = ref('max')
 const stat = ref({ filled: 0, total: 0, best: '—', pathLen: 0, phase: 'idle', mode: 'max' })
 
+const ranOnce = ref(false)
+
 let lab = null
 
 const runner = useTraceRunner({
   getLab: () => lab,
-  solve: (l) => solve(l.getState()),
+  solve: async (l) => {
+    const trace = await solve(l.getState())
+    ranOnce.value = true
+    return trace
+  },
 })
 const { dirty, running, run, play, pause, step, reset } = runner
 
@@ -93,7 +99,8 @@ function applyPreset(p) {
         <Transport with-run :run-primary="dirty" :run-disabled="running"
           :speed="speed" :speed-min="1" :speed-max="20" :speed-step="1" @update:speed="onSpeed"
           @run="run" @play="play" @pause="pause" @step="step" @reset="reset" />
-        <Hint v-if="dirty">그리드를 편집했습니다. Run을 눌러 다시 계산하세요.</Hint>
+        <Hint v-if="!ranOnce">Run을 눌러 표를 채우고 최적 경로를 계산하세요.</Hint>
+        <Hint v-else-if="dirty">그리드를 편집했습니다. Run을 눌러 다시 계산하세요.</Hint>
       </ControlPanel>
 
       <ControlPanel number="02" title="Grid">

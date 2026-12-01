@@ -366,7 +366,7 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.landing { position: relative; z-index: 1; --gutter: 40px; --nav-h: 78px; }
+.landing { position: relative; z-index: 1; --gutter: 40px; --nav-h: 78px; overflow-x: clip; }
 a { color: inherit; text-decoration: none; }
 .eq { font-family: var(--serif); font-style: italic; }
 .wrap { max-width: 1280px; margin: 0 auto; padding: 0 var(--gutter); }
