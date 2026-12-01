@@ -219,5 +219,5 @@ const readoutItems = computed(() => {
 .vp-host{position:absolute;inset:0;}
 .btnrow{display:flex;gap:10px;}
 .ln b{color:var(--acc);font-weight:400;}
-.ex-head p{color:var(--fg-dim);font-size:16px;line-height:1.7;}
+.ex-head p{color:var(--fg-dim);font-size:15px;line-height:1.7;}
 </style>

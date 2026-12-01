@@ -65,9 +65,9 @@ const nextAlgo = computed(() => (pos.value < 0 ? null : ALL_LABS[(pos.value + 1)
 .head{display:flex;align-items:flex-end;justify-content:space-between;gap:30px;flex-wrap:wrap;border-bottom:1px solid var(--line);padding-bottom:34px;}
 .head .l{display:flex;flex-direction:column;gap:16px;}
 .head h1{font-size:clamp(34px,5vw,64px);font-weight:700;letter-spacing:-.035em;line-height:.98;color:var(--fg);}
-.head .sub{color:var(--fg-dim);font-size:16px;max-width:48ch;}
+.head .sub{color:var(--fg-dim);font-size:15px;max-width:48ch;}
 .tags{display:flex;gap:8px;flex-wrap:wrap;}
-.chip{font-family:var(--mono);font-size:10.5px;letter-spacing:.05em;color:var(--fg-mute);border:1px solid var(--line);padding:5px 11px;border-radius:20px;}
+.chip{font-family:var(--mono);font-size:11px;letter-spacing:.05em;color:var(--fg-mute);border:1px solid var(--line);padding:5px 11px;border-radius:20px;}
 .eqbig{font-family:var(--serif);font-style:italic;font-size:clamp(22px,3vw,34px);color:var(--acc);white-space:nowrap;}
 .workspace{display:grid;grid-template-columns:1.55fr 1fr;gap:24px;margin-top:34px;align-items:start;}
 .main-col{display:flex;flex-direction:column;gap:22px;min-width:0;}
@@ -76,7 +76,7 @@ const nextAlgo = computed(() => (pos.value < 0 ? null : ALL_LABS[(pos.value + 1)
 .explain{padding:4px 2px 8px;}
 .pager{display:flex;align-items:center;justify-content:space-between;gap:20px;border-top:1px solid var(--line);margin-top:40px;padding:26px 0 6px;}
 .pg{display:flex;flex-direction:column;gap:5px;min-width:0;}
-.pg .dir{font-family:var(--mono);font-size:10.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--fg-mute);transition:color .2s;}
+.pg .dir{font-family:var(--mono);font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--fg-mute);transition:color .2s;}
 .pg .nm{font-size:15px;font-weight:600;color:var(--fg-dim);transition:color .2s;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .pg:hover .dir{color:var(--acc);}
 .pg:hover .nm{color:var(--fg);}

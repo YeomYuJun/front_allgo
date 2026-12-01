@@ -63,7 +63,7 @@ defineExpose({ canvasHost })
 .vp-canvas.grab:active{cursor:grabbing;}
 .vp-canvas :deep(canvas){position:absolute;inset:0;width:100%;height:100%;}
 .vp-foot{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px 18px;padding:11px 18px;border-top:1px solid var(--line);}
-.vp-status{font-family:var(--mono);font-size:11.5px;color:var(--fg-dim);letter-spacing:.03em;display:grid;gap:4px;min-width:0;}
+.vp-status{font-family:var(--mono);font-size:12px;color:var(--fg-dim);letter-spacing:.03em;display:grid;gap:4px;min-width:0;}
 .vp-legend{display:flex;flex-wrap:wrap;gap:7px 14px;align-items:center;}
 .vp-hint-overlay{position:absolute;inset:0;z-index:3;display:grid;place-items:center;pointer-events:none;}
 .vp-hint-overlay .pill{font-family:var(--sans);font-size:12px;letter-spacing:.04em;color:var(--fg);background:var(--glass-strong);border:1px solid color-mix(in srgb,var(--acc) 35%,transparent);border-radius:30px;padding:11px 20px;backdrop-filter:blur(6px);box-shadow:0 8px 30px rgba(0,0,0,.4);}

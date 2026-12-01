@@ -136,5 +136,5 @@ function applyPreset(p) {
 .toggles{display:flex;gap:10px;flex-wrap:wrap;margin-top:6px;}
 .comp-row{border-bottom:1px solid var(--line);padding-bottom:10px;margin-bottom:10px;}
 .ln b{color:var(--acc);font-weight:400;}
-.ex-head p{color:var(--fg-dim);font-size:16px;line-height:1.7;}
+.ex-head p{color:var(--fg-dim);font-size:15px;line-height:1.7;}
 </style>

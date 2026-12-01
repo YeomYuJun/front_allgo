@@ -16,7 +16,7 @@ defineProps({
 <style scoped>
 .readout{border:1px solid var(--line);border-radius:10px;background:var(--bg-2);padding:14px 16px;display:grid;grid-template-columns:1fr 1fr;gap:12px 18px;}
 .it{display:flex;flex-direction:column;gap:3px;}
-.k{font-family:var(--mono);font-size:10px;color:var(--fg-mute);letter-spacing:.08em;text-transform:uppercase;}
+.k{font-family:var(--mono);font-size:11px;color:var(--fg-mute);letter-spacing:.08em;text-transform:uppercase;}
 .v{font-family:var(--mono);font-size:15px;color:var(--fg);}
 .v.acc{color:var(--acc);}
 </style>

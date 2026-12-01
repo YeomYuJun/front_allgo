@@ -366,9 +366,9 @@ const readoutItems = computed(() => [
 .vp-host{position:absolute;inset:0;}
 .toggles{display:grid;grid-template-columns:1fr 1fr;gap:8px;}
 .btnrow{display:flex;gap:10px;}
-.hint{font-family:var(--mono);font-size:10.5px;color:var(--fg-mute);letter-spacing:.04em;}
+.hint{font-family:var(--mono);font-size:11px;color:var(--fg-mute);letter-spacing:.04em;}
 .ln b{color:var(--acc);font-weight:400;}
 .ln.warn{color:var(--warn);}
 .ln.warn b{color:var(--warn);}
-.ex-head p{color:var(--fg-dim);font-size:16px;line-height:1.7;}
+.ex-head p{color:var(--fg-dim);font-size:15px;line-height:1.7;}
 </style>
