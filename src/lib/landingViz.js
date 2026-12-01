@@ -1,4 +1,4 @@
-/* AllGoMath landing visualization engine -- pure canvas-2D, no deps.
+/* AllgoMath landing visualization engine -- pure canvas-2D, no deps.
    Ported behavior-preserving from allgoamth-refactor/viz.js (SP-12). */
 
 import { accent, accentA, bg, bgA, fg } from './theme.js'

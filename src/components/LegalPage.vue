@@ -10,7 +10,7 @@ const page = computed(() => LEGAL[route.path] ?? null)
 <template>
   <article v-if="page" class="legal wrap">
     <header>
-      <RouterLink to="/" class="back">AllGoMath</RouterLink>
+      <RouterLink to="/" class="back">AllgoMath</RouterLink>
       <h1>{{ page.nameKo }}</h1>
       <p class="sub">{{ page.subtitle }}</p>
     </header>

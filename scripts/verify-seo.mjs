@@ -157,7 +157,7 @@ const failList = failed.length
   ? `<table class="wide"><thead><tr><th>라우트</th><th>항목</th><th>실제 값</th></tr></thead><tbody>${failed.map((f) => `<tr><td>${esc(f.route)}</td><td>${esc(f.name)}</td><td>${esc(f.actual)}</td></tr>`).join('')}</tbody></table>`
   : '<p class="pass">실패한 항목이 없습니다.</p>'
 
-const html = `<title>AllGoMath SEO 검증 리포트</title>
+const html = `<title>AllgoMath SEO 검증 리포트</title>
 <style>
 :root{color-scheme:dark}
 body{margin:0;padding:40px 24px 80px;background:#0d0f11;color:#e6e8ea;font:14px/1.7 system-ui,'Malgun Gothic',sans-serif}
@@ -189,7 +189,7 @@ pre{background:#111417;border:1px solid #23282d;border-radius:6px;padding:14px 1
 <b>서버가 반환하는 본문 텍스트: 이전 0자 -&gt; 현재 평균 ${avgBody}자</b>
 <span>이전 0자는 실측값이다. 조치 전 모든 경로가 1473바이트 빈 껍데기였다.</span>
 </div>
-<h1>AllGoMath SEO 검증 리포트</h1>
+<h1>AllgoMath SEO 검증 리포트</h1>
 <p class="meta">
 대상 ${live ? `라이브 (${esc(SITE)})` : '빌드 산출물 (dist/)'} ·
 라우트 ${results.length}개 · 검사 ${total}건 ·

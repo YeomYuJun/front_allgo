@@ -5,10 +5,10 @@ export const LEGAL = {
     key: 'privacy',
     nameEn: 'Privacy Policy',
     nameKo: '개인정보처리방침',
-    title: '개인정보처리방침 | AllGoMath',
+    title: '개인정보처리방침 | AllgoMath',
     description:
-      'AllGoMath가 어떤 정보를 어떤 목적으로 처리하고 얼마 동안 보관하는지, 이용자에게 어떤 권리가 있는지 안내합니다. 회원가입 절차가 없으며 이름, 연락처, 접속 IP를 수집하지 않습니다.',
-    keywords: ['개인정보처리방침', '개인정보 보호', 'AllGoMath'],
+      'AllgoMath가 어떤 정보를 어떤 목적으로 처리하고 얼마 동안 보관하는지, 이용자에게 어떤 권리가 있는지 안내합니다. 회원가입 절차가 없으며 이름, 연락처, 접속 IP를 수집하지 않습니다.',
+    keywords: ['개인정보처리방침', '개인정보 보호', 'AllgoMath'],
     subtitle: '시행일 2026년 8월 4일',
     explain: '',
     complexity: '',
@@ -17,7 +17,7 @@ export const LEGAL = {
     bodyHtml: `
 <h2>1. 개요</h2>
 
-<p>AllGoMath(allgomath.com, 이하 "본 서비스")는 회원가입, 로그인, 개인정보 입력 폼을 두고 있지 않으며 이용자의 개인정보를 직접 수집하거나 저장하지 않습니다. <strong>접속 IP 주소도 기록하지 않습니다.</strong></p>
+<p>AllgoMath(allgomath.com, 이하 "본 서비스")는 회원가입, 로그인, 개인정보 입력 폼을 두고 있지 않으며 이용자의 개인정보를 직접 수집하거나 저장하지 않습니다. <strong>접속 IP 주소도 기록하지 않습니다.</strong></p>
 
 <p>다만 방문자 수 집계를 위해 이용자의 브라우저에 무작위 식별자 하나를 저장합니다. 본 방침은 그 처리 내용과 이용자의 권리를 안내하기 위해 「개인정보 보호법」 제30조에 따라 수립, 공개합니다.</p>
 
@@ -86,7 +86,7 @@ export const LEGAL = {
 <p>개인정보 처리에 관한 문의와 불만 처리는 아래로 연락해 주세요.</p>
 
 <ul>
-  <li>개인정보 보호책임자: AllGoMath 운영자</li>
+  <li>개인정보 보호책임자: AllgoMath 운영자</li>
   <li>이메일: <a href="mailto:yyj2046@gmail.com">yyj2046@gmail.com</a></li>
 </ul>
 

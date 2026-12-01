@@ -1,4 +1,4 @@
-/* AllGoMath base reset. 디자인 토큰은 assets/css/tokens.css가 단일 소스. */
+/* AllgoMath base reset. 디자인 토큰은 assets/css/tokens.css가 단일 소스. */
 *, *::before, *::after { box-sizing: border-box; }
 
 html, body {

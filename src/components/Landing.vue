@@ -177,7 +177,7 @@ onBeforeUnmount(() => {
   <div class="landing" ref="rootRef">
     <nav :class="{ scrolled: navScrolled }">
       <a class="brand" href="#top" @click.prevent="scrollToId('top')">
-        <svg class="lockup" viewBox="0 26 342 48" role="img" aria-label="AllGoMath">
+        <svg class="lockup" viewBox="0 26 342 48" role="img" aria-label="AllgoMath">
           <g class="sym" transform="translate(50,50) scale(.9) translate(-50,-50)">
             <path d="M54.07,43.10 A26,26 0 1 0 54.07,56.90 A3,3 0 0 1 59.60,56.25 A13,13 0 0 0 82.42,56.21 L85.80,50.00 L82.42,43.79 A13,13 0 0 0 59.60,43.75 A3,3 0 0 1 54.07,43.10 Z"/>
             <path d="M89.80,47.60 A4,4 0 1 1 89.80,52.40 L88.00,50.00 Z"/>
@@ -202,7 +202,7 @@ onBeforeUnmount(() => {
             <span class="tag">Interactive visualization lab · v.2026</span>
           </div>
           <h1 class="reveal">Algorithms you can <em>reach into.</em></h1>
-          <p class="lead reveal">AllGoMath renders mathematical algorithms in real time. Adjust the numbers, move the camera, and watch the structure respond — every surface, curve and sample is live.</p>
+          <p class="lead reveal">AllgoMath renders mathematical algorithms in real time. Adjust the numbers, move the camera, and watch the structure respond — every surface, curve and sample is live.</p>
           <div class="hero-actions reveal">
             <a class="btn btn-primary" href="#algorithms" @click.prevent="scrollToId('algorithms')">Explore the index <span class="arrow">→</span></a>
             <a class="btn btn-ghost" href="#about" @click.prevent="scrollToId('about')">How it works</a>
@@ -333,7 +333,7 @@ onBeforeUnmount(() => {
           </div>
         </div>
         <div class="foot-bottom">
-          <span>© 2026 AllGoMath — yyj2046</span>
+          <span>© 2026 AllgoMath — yyj2046</span>
           <span>Built with Three.js · canvas · real-time rendering</span>
         </div>
         <div class="foot-note">

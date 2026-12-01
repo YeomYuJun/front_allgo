@@ -1,5 +1,5 @@
 /* ============================================================
-   AllGoMath - Fractal lab v2. Escape-time explorer.
+   AllgoMath - Fractal lab v2. Escape-time explorer.
    Ported from Allgomath-publish/fractal-lab.js.
    Mandelbrot / Julia / Burning Ship. Deep zoom (wheel /
    double-click), drag to pan, shift+click to zoom out.

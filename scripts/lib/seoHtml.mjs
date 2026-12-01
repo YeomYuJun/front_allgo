@@ -9,9 +9,9 @@ function jsonLd(route, c) {
   const url = `${SITE}${route}`
   if (route === '/') {
     return [
-      { '@context': 'https://schema.org', '@type': 'WebSite', name: 'AllGoMath', url: SITE, description: c.description },
+      { '@context': 'https://schema.org', '@type': 'WebSite', name: 'AllgoMath', url: SITE, description: c.description },
       {
-        '@context': 'https://schema.org', '@type': 'Organization', name: 'AllGoMath', url: SITE,
+        '@context': 'https://schema.org', '@type': 'Organization', name: 'AllgoMath', url: SITE,
         sameAs: ['https://github.com/YeomYuJun/allgomath', 'https://github.com/YeomYuJun/front_allgo'],
       },
     ]
@@ -21,12 +21,12 @@ function jsonLd(route, c) {
       '@context': 'https://schema.org', '@type': 'LearningResource',
       name: c.nameKo, alternateName: c.nameEn, url, description: c.description,
       learningResourceType: 'interactive visualization',
-      inLanguage: 'ko', isPartOf: { '@type': 'WebSite', name: 'AllGoMath', url: SITE },
+      inLanguage: 'ko', isPartOf: { '@type': 'WebSite', name: 'AllgoMath', url: SITE },
     },
     {
       '@context': 'https://schema.org', '@type': 'BreadcrumbList',
       itemListElement: [
-        { '@type': 'ListItem', position: 1, name: 'AllGoMath', item: SITE },
+        { '@type': 'ListItem', position: 1, name: 'AllgoMath', item: SITE },
         { '@type': 'ListItem', position: 2, name: c.nameKo, item: url },
       ],
     },
@@ -47,7 +47,7 @@ export function buildHead(route, c) {
 <meta name="keywords" content="${esc(c.keywords.join(', '))}" />
 <link rel="canonical" href="${url}" />
 <meta property="og:type" content="website" />
-<meta property="og:site_name" content="AllGoMath" />
+<meta property="og:site_name" content="AllgoMath" />
 <meta property="og:title" content="${esc(c.title)}" />
 <meta property="og:description" content="${esc(c.description)}" />
 <meta property="og:url" content="${url}" />
@@ -65,7 +65,7 @@ function landingBody(c, LABS) {
     .join('')
 
   return `<div id="prerender-seo">
-<header><a href="/">AllGoMath</a></header>
+<header><a href="/">AllgoMath</a></header>
 <h1>${esc(c.nameEn)}<span> ${esc(c.nameKo)}</span></h1>
 <p>${esc(c.description)}</p>
 <nav><h2>실험실 목록</h2><ul>${items}</ul></nav>
@@ -83,7 +83,7 @@ export function buildBody(route, c, LABS, cards = []) {
       .map(([r, o]) => `<a href="${r}">${esc(o.nameKo)}</a>`)
       .join(' ')
     return `<div id="prerender-seo">
-<header><a href="/">AllGoMath</a></header>
+<header><a href="/">AllgoMath</a></header>
 <h1>${esc(c.nameKo)}<span> ${esc(c.nameEn)}</span></h1>
 <p>${esc(c.subtitle)}</p>
 ${c.bodyHtml}
@@ -104,7 +104,7 @@ ${c.bodyHtml}
     .filter(Boolean).join('')
 
   return `<div id="prerender-seo">
-<header><a href="/">AllGoMath</a></header>
+<header><a href="/">AllgoMath</a></header>
 <h1>${esc(c.nameKo)}<span> ${esc(c.nameEn)}</span></h1>
 <p>${esc(c.subtitle)}</p>
 <section><p>${esc(c.description)}</p><p>${esc(c.explain)}</p>${meta}</section>

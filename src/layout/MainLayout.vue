@@ -51,8 +51,8 @@ onBeforeUnmount(() => {
 <template>
   <div class="agm-root agm-grid-bg">
     <nav v-if="!isLanding">
-      <RouterLink to="/" class="brand" aria-label="AllGoMath 홈">
-        <svg class="lockup" viewBox="0 26 342 48" role="img" aria-label="AllGoMath">
+      <RouterLink to="/" class="brand" aria-label="AllgoMath 홈">
+        <svg class="lockup" viewBox="0 26 342 48" role="img" aria-label="AllgoMath">
           <g fill="#c8ff00" transform="translate(50,50) scale(.9) translate(-50,-50)">
             <path d="M54.07,43.10 A26,26 0 1 0 54.07,56.90 A3,3 0 0 1 59.60,56.25 A13,13 0 0 0 82.42,56.21 L85.80,50.00 L82.42,43.79 A13,13 0 0 0 59.60,43.75 A3,3 0 0 1 54.07,43.10 Z"/>
             <path d="M89.80,47.60 A4,4 0 1 1 89.80,52.40 L88.00,50.00 Z"/>
@@ -96,7 +96,7 @@ onBeforeUnmount(() => {
     </transition>
     <footer v-if="!isLanding">
       <div class="foot-bottom wrap">
-        <span>AllGoMath</span>
+        <span>AllgoMath</span>
         <span>yyj2046@gmail.com</span>
       </div>
       <div class="foot-note wrap">

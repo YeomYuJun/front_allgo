@@ -1,5 +1,5 @@
 /* ============================================================
-   AllGoMath - Fourier "winding machine" lab (ES module port).
+   AllgoMath - Fourier "winding machine" lab (ES module port).
    Signal components are defined on the FE; the authoritative
    frequency spectrum is injected from the backend DFT via
    setSpectrum(). The winding/COM geometry (com()) remains on
