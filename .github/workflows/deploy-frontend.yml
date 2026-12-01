@@ -71,9 +71,10 @@ jobs:
             --cache-control "public, max-age=31536000, immutable"
 
           # 2) 나머지(프리렌더 HTML 포함)는 짧은 캐시. --delete로 사라진 라우트를 정리한다
+          #    vendor/ 는 Pyodide 자체 호스팅 경로라 dist 에 없어도 지우지 않는다
           aws s3 sync dist/ s3://${{ env.S3_BUCKET }}/ \
             --delete \
-            --exclude "assets/*" --exclude "*.map" \
+            --exclude "assets/*" --exclude "*.map" --exclude "vendor/*" \
             --cache-control "public, max-age=0, must-revalidate"
 
           # 3) 프리렌더 라우트는 확장자가 없어 sync가 octet-stream으로 올린다. Content-Type을 명시해 덮어쓴다.

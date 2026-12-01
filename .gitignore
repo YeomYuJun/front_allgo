@@ -26,3 +26,5 @@ scripts/out/
 *.sw?
 # 빌드 시 scripts/og-images.mjs 가 재생성
 public/og/
+# Pyodide 자체 호스팅 파일. S3 의 /vendor/ 에 따로 올리고 git 에 넣지 않는다
+public/vendor/

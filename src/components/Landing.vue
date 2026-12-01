@@ -1,7 +1,7 @@
 <script setup>
 import { ref, computed, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { useRoute } from 'vue-router'
-import { ALGOS, SORTS } from '../lib/landingAlgorithms.js'
+import { ALGOS, SORTS, AI_LABS } from '../lib/landingAlgorithms.js'
 import { makeSaddle, previews, makeClassicCard } from '../lib/landingViz.js'
 import { prefersReducedMotion } from '../lib/motion.js'
 import { tokenColor } from '../lib/theme.js'
@@ -316,6 +316,27 @@ onBeforeUnmount(() => {
               <i style="animation-delay:.9s"></i>
             </div>
             <div class="tags"><span class="chip" v-for="t in SORTS[0].tags" :key="t">{{ t }}</span></div>
+            <span class="go">↗</span>
+          </div>
+        </RouterLink>
+      </section>
+
+      <section v-if="AI_LABS.length" class="sortings wrap" id="ai-labs">
+        <div class="sec-head reveal">
+          <div class="l">
+            <span class="tag">Index / AI</span>
+            <h2>AI Problem Lab</h2>
+          </div>
+          <p class="desc">{{ AI_LABS[0].desc }}</p>
+        </div>
+        <RouterLink :to="AI_LABS[0].route" class="sort-card reveal">
+          <span class="idx">{{ AI_LABS[0].idx }}</span>
+          <div class="body">
+            <div class="name">{{ AI_LABS[0].name }}</div>
+            <div class="meta">{{ AI_LABS[0].meta }}</div>
+          </div>
+          <div class="end">
+            <div class="tags"><span class="chip" v-for="t in AI_LABS[0].tags" :key="t">{{ t }}</span></div>
             <span class="go">↗</span>
           </div>
         </RouterLink>

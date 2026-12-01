@@ -76,3 +76,13 @@ export const SORTS = [
 ]
 
 export const ALL_LABS = [...ALGOS, ...SORTS]
+
+// AI Problem Lab 은 랩 목록(ALL_LABS)과 프리렌더에 넣지 않는다.
+// 일일 예산과 개인정보처리방침 개정이 정해지기 전에는 개발 서버와 VITE_AI_LAB=on 빌드에서만 라우트와 카드를 낸다.
+export const AI_LAB_ENABLED = !!(import.meta.env && (import.meta.env.DEV || import.meta.env.VITE_AI_LAB === 'on'))
+
+export const AI_LABS = AI_LAB_ENABLED
+  ? [{ key: 'ailab', idx: 'AI', name: 'AI Problem Lab', meta: 'Paste a problem, replay the verified solution step by step',
+      tags: ['trace replay', 'browser sandbox'], route: '/ai-problem-lab',
+      desc: 'A solution is written for the pasted problem, checked against brute force in this browser, then replayed as a trace.' }]
+  : []

@@ -1,7 +1,7 @@
 // src/router/index.js
 import { createRouter, createWebHistory } from 'vue-router';
 import Landing from '../components/Landing.vue';
-import { ALL_LABS } from '../lib/landingAlgorithms.js';
+import { ALL_LABS, AI_LAB_ENABLED } from '../lib/landingAlgorithms.js';
 import { resetTokenCache } from '../lib/theme.js';
 import { sendPageview } from '../services/telemetry.js';
 import { applyPageMeta } from '../composables/usePageMeta.js';
@@ -99,6 +99,13 @@ const routes = [
     component: () => import('../components/ProblemLab.vue'),
     props: true,
   },
+  ...(AI_LAB_ENABLED
+    ? [{
+      path: '/ai-problem-lab',
+      name: 'AiProblemLab',
+      component: () => import('../components/AiProblemLab.vue'),
+    }]
+    : []),
   {
     path: '/privacy',
     name: 'Privacy',

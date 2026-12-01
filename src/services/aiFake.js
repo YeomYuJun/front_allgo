@@ -1,0 +1,239 @@
+// 개발 전용 가짜 /api/ai 서버. allgomath-ai 없이 페이지와 게이트를 끝까지 돌려 보기 위한 것이다.
+// 어떤 지문이 오든 아래 예시 문제(최대 부분합)의 산출물을 돌려준다. 응답 형식은 allgomath-ai README 의 API 절을 따른다.
+// 시나리오(?fake= 값): ok 정상 완료, repair 무작위 입력 불일치 뒤 재질의로 수정, fail 수정 한도 소진으로 검증 불가,
+// trace 첫 추적 삽입이 뷰 일치에 실패한 뒤 수정, none 추적 삽입이 계속 실패해 등급을 내린 끝에 코드만 표시,
+// noarbiter 재질의에서 둘 다 유지하고 중재 모델이 없어(409 NO_ARBITER) 검증 불가.
+
+const SOLUTION = [
+  "const input = require('fs').readFileSync(0, 'utf8').trim().split('\\n');",
+  'const n = Number(input[0]);',
+  "const a = input[1].split(' ').map(Number);",
+  'const dp = new Array(n).fill(0);',
+  'dp[0] = a[0];',
+  'let best = dp[0];',
+  'for (let i = 1; i < n; i++) {',
+  '  dp[i] = Math.max(a[i], dp[i - 1] + a[i]);',
+  '  if (dp[i] > best) {',
+  '    best = dp[i];',
+  '  }',
+  '}',
+  'console.log(String(best));',
+].join('\n')
+
+// 13번째 원소부터 새 구간을 시작하지 않아 긴 입력에서 틀린다(예제는 길이 10 이하라 통과)
+const BUGGY = SOLUTION.replace('  dp[i] = Math.max(a[i], dp[i - 1] + a[i]);', '  dp[i] = i > 12 ? dp[i - 1] + a[i] : Math.max(a[i], dp[i - 1] + a[i]);')
+
+const BRUTE = [
+  "const input = require('fs').readFileSync(0, 'utf8').trim().split('\\n');",
+  'const n = Number(input[0]);',
+  "const a = input[1].split(' ').map(Number);",
+  'let best = -Infinity;',
+  'for (let i = 0; i < n; i++) {',
+  '  let s = 0;',
+  '  for (let j = i; j < n; j++) {',
+  '    s += a[j];',
+  '    if (s > best) {',
+  '      best = s;',
+  '    }',
+  '  }',
+  '}',
+  'console.log(String(best));',
+].join('\n')
+
+const PYTHON = [
+  'import sys',
+  'data = sys.stdin.read().split()',
+  'n = int(data[0])',
+  'a = list(map(int, data[1:1 + n]))',
+  'dp = [0] * n',
+  'dp[0] = a[0]',
+  'best = dp[0]',
+  'for i in range(1, n):',
+  '    dp[i] = max(a[i], dp[i - 1] + a[i])',
+  '    if dp[i] > best:',
+  '        best = dp[i]',
+  'print(best)',
+].join('\n')
+
+export const DEMO = {
+  statement: [
+    'N개의 정수로 이루어진 수열 A가 주어진다. 연속한 한 개 이상의 수를 골라 합을 구할 때 가능한 가장 큰 합을 출력한다.',
+    '',
+    '입력: 첫째 줄에 N(1 <= N <= 100,000), 둘째 줄에 A의 원소 N개(-1,000 이상 1,000 이하)가 공백으로 주어진다.',
+    '출력: 가장 큰 연속 부분합을 출력한다.',
+  ].join('\n'),
+  samples: [
+    { input: '10\n10 -4 3 1 5 6 -35 12 21 -1\n', output: '33\n' },
+    { input: '5\n2 1 -4 3 4\n', output: '7\n' },
+    { input: '3\n-1 -2 -3\n', output: '-1\n' },
+  ],
+  ir: {
+    schema: 'agm-ir/1',
+    screen: { isProblem: true, interactive: false, missingContent: false, reason: '' },
+    limits: { timeMs: 1000, memoryMb: 128 },
+    judge: { type: 'exact', floatAbs: null, floatRel: null, specialRule: null },
+    vars: [
+      { name: 'N', type: 'int', min: 1, max: 100000, charset: null },
+      { name: 'A', type: 'int', min: -1000, max: 1000, charset: null },
+    ],
+    input: [{ line: ['N'] }, { line: [{ array: 'A', len: 'N' }] }],
+    multiTest: null,
+    structure: { kind: 'none', notes: '' },
+    unmodeledConstraints: [],
+    output: { summary: '가장 큰 연속 부분합 하나', lines: '1', maxAbs: '100000000' },
+    restatement: '정수 N개 가운데 이어진 구간 하나를 골라 그 합이 가장 크게 되는 값을 구합니다.',
+    ambiguities: [],
+    difficulty: { tier: 'silver', confidence: 0.8 },
+    tags: ['dp'],
+  },
+  solution: { code: SOLUTION, complexity: 'O(N)', usesBigInt: false, approach: 'i 에서 끝나는 최대 부분합 dp[i] 를 왼쪽부터 채웁니다.' },
+  buggy: { code: BUGGY, complexity: 'O(N)', usesBigInt: false, approach: 'i 에서 끝나는 최대 부분합 dp[i] 를 왼쪽부터 채웁니다.' },
+  brute: { code: BRUTE, checker: null },
+  plan: {
+    grade: 'FULL',
+    reasons: [],
+    views: [
+      { id: 'dp', type: 'array1d', bind: 'dp', bindScope: 'top', why: 'i 에서 끝나는 최대 부분합 표' },
+      { id: 'v', type: 'scalars', bind: null, bindScope: 'top', why: '현재 위치와 지금까지의 최댓값' },
+    ],
+    notShown: [],
+    focusSample: 1,
+    expectedFrames: 40,
+    keyMoments: ['dp[i] 를 정하는 줄'],
+  },
+  insertions: {
+    insertions: [
+      { afterLine: 4, call: "__t.view('dp', 'array1d', { size: n, fill: 0, title: 'dp[i]' })" },
+      { afterLine: 4, call: "__t.view('v', 'scalars', { title: 'variables' })" },
+      { afterLine: 5, call: "__t.set('dp', 0, dp[0])" },
+      { afterLine: 6, call: "__t.set('v', 'best', best)" },
+      { afterLine: 8, call: '__t.begin()' },
+      { afterLine: 8, call: "__t.mark('dp', i - 1, 'done')" },
+      { afterLine: 8, call: "__t.set('dp', i, dp[i])" },
+      { afterLine: 8, call: "__t.mark('dp', i, 'active')" },
+      { afterLine: 8, call: "__t.set('v', 'i', i)" },
+      { afterLine: 8, call: '__t.end()' },
+      { afterLine: 10, call: "__t.set('v', 'best', best)" },
+      { afterLine: 12, call: "__t.mark('dp', n - 1, 'path')" },
+    ],
+    notes: [{ afterLine: 8, text: 'dp[i] 는 a[i] 혼자이거나 dp[i-1] 에 a[i] 를 더한 값 중 큰 쪽입니다.' }],
+  },
+  translation: { language: 'python', code: PYTHON, lineMap: [[1, 1], [2, 3], [3, 4], [4, 5], [5, 6], [6, 7], [7, 8], [8, 9], [9, 10], [10, 11], [13, 12]], notes: [] },
+}
+
+function hexHash(s) {
+  let h = 0x811c9dc5
+  let out = ''
+  for (let round = 0; round < 8; round++) {
+    for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i) + round; h = Math.imul(h, 0x01000193) >>> 0 }
+    out += h.toString(16).padStart(8, '0')
+  }
+  return out
+}
+
+function uuid() {
+  return typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `00000000-0000-4000-8000-${String(Date.now()).padStart(12, '0').slice(-12)}`
+}
+
+/* axios 와 같은 모양({ data, status })을 돌려주는 가짜 http. delayMs 는 작업이 끝나기까지의 시간 */
+export function createFakeAiHttp({ scenario = 'ok', delayMs = 900 } = {}) {
+  const jobs = new Map()
+  const versions = {}
+  const runId = uuid()
+  let hash = null
+
+  function reject(status, error, reason) {
+    return Object.assign(new Error(error), { response: { status, data: reason ? { error, reason } : { error }, headers: {} } })
+  }
+
+  // spec: { stage, task, artifactStage?, data }. 산출물 단계면 봉투로, 아니면 작업 data 로 돌려준다
+  function enqueue(specs) {
+    const out = []
+    for (const sp of specs) {
+      const id = uuid()
+      let artifact = null
+      if (sp.artifactStage) {
+        versions[sp.artifactStage] = (versions[sp.artifactStage] || 0) + 1
+        artifact = { stage: sp.artifactStage, ver: versions[sp.artifactStage], model: 'fake', alias: 'fake', promptVersion: 'fake', createdAt: new Date().toISOString(), data: sp.data }
+      }
+      jobs.set(id, { id, stage: sp.stage, task: sp.task, doneAt: Date.now() + delayMs, artifact, data: sp.artifactStage ? null : sp.data })
+      out.push({ jobId: id, task: sp.task, model: 'fake' })
+    }
+    return { status: 202, data: { runId, jobs: out } }
+  }
+
+  function solveSpecs(mode, failure) {
+    const buggyFirst = scenario === 'repair' || scenario === 'fail' || scenario === 'noarbiter'
+    if (mode === 'first' || mode === 'regenerate') {
+      return [
+        { stage: 'solve', task: 'solution', artifactStage: 'solution', data: buggyFirst ? DEMO.buggy : DEMO.solution },
+        { stage: 'solve', task: 'brute', artifactStage: 'brute', data: DEMO.brute },
+      ]
+    }
+    if (mode === 'requery') {
+      return [
+        scenario === 'repair'
+          ? { stage: 'solve', task: 'requerySolution', artifactStage: 'solution', data: DEMO.solution }
+          : { stage: 'solve', task: 'requerySolution', data: { decision: 'keep', reason: '출력이 맞습니다.' } },
+        { stage: 'solve', task: 'requeryBrute', data: { decision: 'keep', reason: '정의대로 열거했습니다.' } },
+      ]
+    }
+    if (mode === 'arbitrate') {
+      if (scenario === 'noarbiter') throw reject(409, 'NO_ARBITER')
+      const input = failure && failure.input
+      return [{ stage: 'solve', task: 'arbitrate', data: { expectedOutput: input ? bruteOutput(input) : '', reasoning: '정의대로 계산했습니다.' } }]
+    }
+    return [{ stage: 'solve', task: 'solutionRepair', artifactStage: 'solution', data: scenario === 'fail' ? DEMO.buggy : DEMO.solution }]
+  }
+
+  async function post(url, body = {}) {
+    if (url === '/fetch') throw reject(422, 'UNSUPPORTED_SITE', '가져오기 허용 목록이 비어 있습니다.')
+    if (url === '/problems') {
+      hash = hexHash(body.statement || '')
+      const r = enqueue([{ stage: 'analyze', task: 'analyze', artifactStage: 'ir', data: DEMO.ir }])
+      return { status: 202, data: { problemHash: hash, cache: 'miss', artifacts: {}, jobId: r.data.jobs[0].jobId, runId } }
+    }
+    const m = /^\/problems\/([0-9a-f]{64})\/(stages\/(\w+)|signals|feedback)$/.exec(url)
+    if (!m) throw reject(404, 'NOT_FOUND')
+    if (m[2] === 'signals' || m[2] === 'feedback') return { status: 204, data: '' }
+    const stage = m[3]
+    const mode = body.mode
+    if (stage === 'analyze') return enqueue([{ stage, task: mode === 'first' ? 'analyze' : 'reanalyze', artifactStage: 'ir', data: DEMO.ir }])
+    if (stage === 'solve') return enqueue(solveSpecs(mode, body.failure))
+    if (stage === 'plan') {
+      const down = { ...DEMO.plan, grade: 'PARTIAL', reasons: [{ code: 'FRAMES', detail: '기록을 줄였습니다.' }], notShown: ['구간 시작 위치'] }
+      return enqueue([{ stage, task: mode === 'downgrade' ? 'planDowngrade' : 'plan', artifactStage: 'plan', data: mode === 'downgrade' ? down : DEMO.plan }])
+    }
+    if (stage === 'instrument') {
+      // dp[0] 기록을 빼면 최종 dp 뷰가 실제 배열과 달라 뷰 일치 검사에 걸린다
+      const bad = { insertions: DEMO.insertions.insertions.filter((x) => x.afterLine !== 5), notes: [] }
+      const useBad = scenario === 'none' || (scenario === 'trace' && mode !== 'repair')
+      return enqueue([{ stage, task: mode === 'repair' ? 'instrumentRepair' : 'instrument', artifactStage: 'insertions', data: useBad ? bad : DEMO.insertions }])
+    }
+    if (stage === 'translate') return enqueue([{ stage, task: 'translatePython', artifactStage: 'translation-python', data: DEMO.translation }])
+    throw reject(400, 'INVALID_REQUEST')
+  }
+
+  async function get(url) {
+    const m = /^\/jobs\/(.+)$/.exec(url)
+    const j = m && jobs.get(m[1])
+    if (!j) throw reject(404, 'JOB_NOT_FOUND')
+    const base = { jobId: j.id, runId, problemHash: hash, stage: j.stage, task: j.task, model: 'fake', error: null }
+    if (Date.now() < j.doneAt) return { status: 200, data: { ...base, status: 'running', result: null } }
+    return { status: 200, data: { ...base, status: 'done', result: { artifact: j.artifact, data: j.data } } }
+  }
+
+  return { post, get }
+}
+
+function bruteOutput(input) {
+  const lines = input.trim().split('\n')
+  const n = Number(lines[0])
+  const a = lines[1].split(' ').map(Number)
+  let best = -Infinity
+  for (let i = 0; i < n; i++) {
+    let s = 0
+    for (let j = i; j < n; j++) { s += a[j]; if (s > best) best = s }
+  }
+  return `${best}\n`
+}

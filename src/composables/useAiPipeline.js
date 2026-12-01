@@ -1,0 +1,585 @@
+import { reactive } from 'vue'
+import { aiApi, pollJob, gateSignals, AiApiError } from '../services/aiApi.js'
+import { createSandboxRunner, consumeAbnormalExit } from '../lib/sandbox/host.js'
+import { runFormatGate } from '../lib/gates/formatGate.js'
+import { runSolutionGate, parseJs, compareOutput } from '../lib/gates/solutionGate.js'
+import { runTraceGate } from '../lib/gates/traceGate.js'
+import { runTranslationGate } from '../lib/gates/translationGate.js'
+
+// AI Problem Lab 단계 상태기(docs/10 2절). 서버에는 단계 요청과 작업 조회만 하고,
+// 게이트 A~D 는 브라우저 sandbox 에서 돌린다. 화면은 state 만 읽는다.
+
+export const MAX_REPAIRS = 2
+const STRESS_FRESH = 200
+const STRESS_CACHED = 50
+
+class Cancelled extends Error {}
+
+class StageFailed extends Error {
+  constructor(code, reason, retryAfterSec) {
+    super(reason || code)
+    this.code = code
+    this.retryAfterSec = retryAfterSec == null ? null : retryAfterSec
+  }
+}
+
+class Ended extends Error {
+  constructor(end) {
+    super(end.title)
+    this.end = end
+  }
+}
+
+// 페이지뷰 비컨과 같은 agm_cid 를 쓴다(없으면 만든다)
+function clientId() {
+  try {
+    let id = localStorage.getItem('agm_cid')
+    if (!id && typeof crypto !== 'undefined' && crypto.randomUUID) {
+      id = crypto.randomUUID()
+      localStorage.setItem('agm_cid', id)
+    }
+    return /^[0-9a-f-]{36}$/i.test(id || '') ? id : null
+  } catch {
+    return null
+  }
+}
+
+const LOOPS = new Set(['ForStatement', 'ForInStatement', 'ForOfStatement', 'WhileStatement', 'DoWhileStatement'])
+
+/* 규칙 선판정(docs/10 6.3절 1): 반복문과 자기 호출이 모두 없으면 NO_STATE 후보 */
+export function preVerdict(code) {
+  let loops = false, recursion = false
+  try {
+    const prog = parseJs(code)
+    const visit = (node, fnName) => {
+      if (!node || typeof node.type !== 'string') return
+      if (LOOPS.has(node.type)) loops = true
+      let name = fnName
+      if (node.type === 'FunctionDeclaration' && node.id) name = node.id.name
+      if (node.type === 'CallExpression' && node.callee.type === 'Identifier' && node.callee.name === fnName) recursion = true
+      for (const k of Object.keys(node)) {
+        if (k === 'loc') continue
+        const v = node[k]
+        if (Array.isArray(v)) v.forEach((c) => visit(c, name))
+        else if (v && typeof v.type === 'string') visit(v, name)
+      }
+    }
+    visit(prog, null)
+  } catch {
+    return { noState: false, scale: false }
+  }
+  return { noState: !loops && !recursion, scale: false }
+}
+
+function clip(s, n = 2000) {
+  if (s == null) return undefined
+  const t = String(s)
+  return t.length > n ? t.slice(0, n) : t
+}
+
+function failureOf(kind, f = {}) {
+  const out = { kind: String(kind).slice(0, 60) }
+  for (const k of ['input', 'expected', 'actual', 'detail']) if (f[k] != null && f[k] !== '') out[k] = clip(f[k])
+  return out
+}
+
+// 서버 거절 코드별 종료 문구(allgomath-ai README 의 API 절)
+const API_ERRORS = {
+  DISABLED: ['지금은 이 기능을 쓸 수 없습니다', '서비스가 꺼져 있습니다.'],
+  PAUSED: ['잠시 이 기능을 멈췄습니다', '오늘 쓸 수 있는 전체 예산을 다 썼거나 운영자가 멈췄습니다.'],
+  ORIGIN: ['요청 출처를 확인하지 못했습니다', '허용된 주소에서 다시 열어 주세요.'],
+  INVALID_REQUEST: ['요청 형식이 맞지 않습니다', '입력 길이와 예제 수를 확인해 주세요.'],
+  TOO_LARGE: ['요청이 너무 큽니다', '문제와 예제의 길이를 줄여 주세요.'],
+  RATE_LIMITED: ['요청이 너무 잦습니다', '잠시 뒤 다시 시도해 주세요.'],
+  NEW_PROBLEM_LIMIT: ['오늘 새 문제 한도를 다 썼습니다', '한국 시간 자정에 초기화됩니다. 이미 만든 문제는 다시 볼 수 있습니다.'],
+  RUN_ACTIVE: ['다른 실행이 진행 중입니다', '진행 중인 실행이 끝난 뒤 시작해 주세요.'],
+  QUEUE_FULL: ['요청이 몰려 대기열이 찼습니다', '잠시 뒤 다시 시도해 주세요.'],
+  IP_BUDGET: ['오늘 쓸 수 있는 금액을 넘었습니다', '한국 시간 자정에 초기화됩니다.'],
+  RUN_BUDGET: ['이 실행의 비용 상한에 도달했습니다', '같은 문제를 다시 시작하면 저장된 단계부터 이어집니다.'],
+  REPAIR_LIMIT: ['오늘 이 문제의 수정 한도가 소진됐습니다', '한국 시간 자정에 초기화됩니다.'],
+  STAGE_LIMIT: ['이 단계의 요청 한도에 도달했습니다', '같은 문제를 다시 시작해 주세요.'],
+  DOWNGRADE_LIMIT: ['기록 범위를 더 줄일 수 없습니다', '같은 문제를 다시 시작해 주세요.'],
+  REFUSED_RECENTLY: ['이 문제는 최근 처리를 거절했습니다', '잠시 뒤 다시 시도해 주세요.'],
+  NOT_A_PROBLEM: ['알고리즘 문제로 읽히지 않습니다', '입력한 글에서 입력과 출력이 정해진 문제를 찾지 못했습니다.'],
+  HASH_MISMATCH: ['문제 내용이 접수한 것과 다릅니다', '처음부터 다시 시작해 주세요.'],
+  RUN_NOT_FOUND: ['실행 기록이 만료됐습니다', '처음부터 다시 시작해 주세요.'],
+  JOB_NOT_FOUND: ['작업 기록이 만료됐습니다', '처음부터 다시 시작해 주세요.'],
+  STAGE_PREREQUISITE: ['앞 단계 결과가 서버에 없습니다', '처음부터 다시 시작해 주세요.'],
+}
+
+function initial() {
+  return {
+    phase: 'input', // input | running | done | ended
+    stage: null, // intake | analyze | solve | visualize
+    activity: '',
+    progress: null,
+    startedAt: 0,
+    finishedAt: 0,
+    notice: null,
+    problem: null,
+    hash: null,
+    runId: null,
+    cache: null,
+    versions: {},
+    ir: null,
+    solution: null,
+    brute: null,
+    plan: null,
+    grade: null,
+    reasons: [],
+    notShown: [],
+    gates: { A: null, B: null, C: null },
+    repairs: { analyze: 0, solve: 0, instrument: 0 },
+    downgraded: false,
+    envelopes: [],
+    notes: [],
+    unverifiedViews: [],
+    warnings: [],
+    end: null,
+    python: { state: 'idle', code: null, lineMap: [], notes: [], counts: null, mismatch: null, suspect: false },
+  }
+}
+
+export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500 } = {}) {
+  const state = reactive(initial())
+  let gen = 0
+  let sandbox = runner
+  let cached = {}
+  let replayReported = false
+
+  state.notice = consumeAbnormalExit()
+
+  const run = (lang, req) => {
+    if (!sandbox) sandbox = createSandboxRunner()
+    return sandbox.run(lang, req)
+  }
+
+  function check(my) { if (my !== gen) throw new Cancelled() }
+
+  function setActivity(text, progress = null) {
+    state.activity = text
+    state.progress = progress
+  }
+
+  function report(gate, checks) {
+    if (!state.hash) return
+    const gates = gateSignals(gate, checks)
+    if (gates.length) api.sendSignals(state.hash, { gates }).catch(() => {})
+  }
+
+  function basedOn() {
+    const out = {}
+    for (const k of ['ir', 'solution', 'brute', 'plan', 'insertions', 'translation-python']) {
+      if (Number.isInteger(state.versions[k])) out[k] = state.versions[k]
+    }
+    return Object.keys(out).length ? out : undefined
+  }
+
+  // 작업 하나가 끝날 때까지 기다린다. 산출물로 저장된 작업은 그 버전을 기록한다
+  async function waitJob(my, jobId) {
+    const job = await pollJob(api, jobId, { intervalMs: pollMs, isCancelled: () => my !== gen })
+    check(my)
+    if (job.status === 'failed') {
+      const e = job.error || {}
+      throw new StageFailed(e.code || 'FAILED', e.reason || null, e.retryAfterSec)
+    }
+    if (job.artifact && job.artifact.stage) state.versions[job.artifact.stage] = job.artifact.ver
+    return job
+  }
+
+  // 작업의 결과: 산출물 봉투가 있으면 그 data, 없으면 작업의 data(재질의 요약, 중재 결과)
+  function output(job) { return job && job.artifact ? job.artifact.data : job ? job.data : null }
+
+  async function wait(my, jobId) { return output(await waitJob(my, jobId)) }
+
+  // 단계 요청 후 그 단계의 작업 전부를 기다린다. 반환: { [task]: job }
+  // 지문이 필요한 단계(analyze, solve)는 지문과 예제를 다시 보낸다
+  async function stageJobs(my, name, body = {}) {
+    const withText = name === 'analyze' || name === 'solve'
+    const b = { runId: state.runId, ...body }
+    if (withText) { b.statement = state.problem.statement; b.samples = state.problem.samples; b.cid = clientId() }
+    const on = basedOn()
+    if (on) b.basedOn = on
+    const r = await api.requestStage(state.hash, name, b)
+    check(my)
+    if (r.runId) state.runId = r.runId
+    const jobs = await Promise.all(r.jobs.map((j) => waitJob(my, j.jobId)))
+    const byTask = {}
+    r.jobs.forEach((j, i) => { byTask[j.task] = jobs[i] })
+    return byTask
+  }
+
+  // 작업이 하나인 단계의 결과
+  async function stage(my, name, body = {}) {
+    const byTask = await stageJobs(my, name, body)
+    return output(Object.values(byTask)[0])
+  }
+
+  function latest(key) {
+    const list = cached[key]
+    return Array.isArray(list) ? list.filter((x) => x && x.data != null) : []
+  }
+
+  function endWith(kind, title, message, extra = {}) {
+    throw new Ended({ kind, title, message, ...extra })
+  }
+
+  // ---------- 단계 1: 문제 분석과 게이트 A ----------
+  async function analyze(my, firstJobId, correction) {
+    state.stage = 'analyze'
+    const examples = state.problem.samples
+    let ir = null
+    let gate = null
+    if (!correction) {
+      for (const cand of latest('ir')) {
+        const g = runFormatGate(cand.data, examples)
+        if (g.ok) { ir = cand.data; gate = g; state.versions.ir = cand.ver; break }
+      }
+    }
+    if (!ir) {
+      setActivity('문제를 분석하고 있습니다')
+      ir = correction
+        ? await stage(my, 'analyze', { mode: 'correction', correction })
+        : firstJobId ? await wait(my, firstJobId) : await stage(my, 'analyze', { mode: 'first' })
+      gate = ir && ir.screen && (!ir.screen.isProblem || ir.screen.interactive) ? null : runFormatGate(ir, examples)
+      if (gate && !gate.ok && state.repairs.analyze < 1) {
+        state.repairs.analyze++
+        report('A', gate.checks)
+        setActivity('입력 형식을 다시 분석하고 있습니다')
+        ir = await stage(my, 'analyze', { mode: 'repair', failure: failureOf(gate.failed, { detail: JSON.stringify(gate.repair) }) })
+        gate = runFormatGate(ir, examples)
+      }
+    }
+    if (ir && ir.screen && !ir.screen.isProblem) endWith('not-problem', '알고리즘 문제로 읽히지 않습니다', ir.screen.reason || '입력한 글에서 입력과 출력이 정해진 문제를 찾지 못했습니다.')
+    if (ir && ir.screen && ir.screen.interactive) endWith('interactive', '인터랙티브 문제는 지원하지 않습니다', '채점기와 주고받는 실행은 브라우저에서 재현하지 않습니다.')
+    state.gates.A = gate
+    report('A', gate.checks)
+    if (!gate.ok) endWith('format', '입력 형식을 구조화하지 못했습니다', '예제 입력을 문제 분석 결과의 입력 형식으로 읽지 못했습니다. 예제가 원문과 같은지 확인해 주세요.', { gate: 'A' })
+    if (ir.screen && ir.screen.missingContent) state.warnings.push({ kind: 'missing-content' })
+    if (examples.length === 1) state.warnings.push({ kind: 'single-example' })
+    state.ir = ir
+  }
+
+  // ---------- 단계 2: 풀이 작성과 게이트 B ----------
+  async function gateB(my, solution, brute, stressCount) {
+    const g = await runSolutionGate({
+      ir: state.ir, solution, brute, examples: state.problem.samples, run, stressCount,
+      seed: `${state.hash}:B`,
+      onProgress: (p) => {
+        if (my !== gen) return
+        if (p.phase === 'stress') setActivity('무작위 입력으로 완전탐색과 대조하고 있습니다', { done: p.done, total: p.total })
+        else if (p.phase === 'examples') setActivity('예제를 실행하고 있습니다', { done: p.done, total: p.total })
+        else if (p.phase === 'max') setActivity('최대 크기 입력으로 실행하고 있습니다')
+      },
+    })
+    check(my)
+    report('B', g.checks)
+    return g
+  }
+
+  function takeSolve(data, prev) {
+    if (!data) return prev
+    const solution = data.solution && data.solution.code ? data.solution : data.code ? data : prev.solution
+    const brute = data.brute && data.brute.code ? data.brute : prev.brute
+    return { solution, brute }
+  }
+
+  async function solve(my) {
+    state.stage = 'solve'
+    let pair = null
+    let g = null
+    const sols = latest('solution'), brs = latest('brute')
+    if (sols.length && brs.length) {
+      for (const s of sols) {
+        setActivity('저장된 풀이를 다시 검사하고 있습니다')
+        const cand = { solution: s.data, brute: brs[0].data }
+        const r = await gateB(my, cand.solution, cand.brute, STRESS_CACHED)
+        if (r.ok) { pair = cand; g = r; state.versions.solution = s.ver; state.versions.brute = brs[0].ver; break }
+        pair = cand; g = r
+      }
+    }
+    if (!pair) {
+      setActivity('풀이와 확인용 완전탐색 코드를 작성하고 있습니다')
+      const t = await stageJobs(my, 'solve', { mode: 'first' })
+      pair = { solution: output(t.solution), brute: output(t.brute) }
+      g = await gateB(my, pair.solution, pair.brute, STRESS_FRESH)
+    }
+    while (!g.ok) {
+      const cex = g.counterexample || {}
+      if (state.repairs.solve >= MAX_REPAIRS) {
+        state.gates.B = g
+        endWith('unverified', '풀이를 검증하지 못했습니다', unverifiedText(g), { gate: 'B', counterexample: cex, code: pair.solution && pair.solution.code })
+      }
+      state.repairs.solve++
+      if (g.failed === 'stress' && pair.brute) {
+        setActivity('두 코드에 다른 답이 나온 입력을 다시 확인하고 있습니다')
+        // 재질의: 고친 쪽은 새 산출물 봉투(전체 코드)를, 유지한 쪽은 요약만 돌려준다
+        const rq = await stageJobs(my, 'solve', { mode: 'requery', failure: failureOf('stress', { input: cex.input, expected: cex.brute, actual: cex.solution }) })
+        let changed = false
+        if (rq.requerySolution && rq.requerySolution.artifact) { pair = { ...pair, solution: rq.requerySolution.artifact.data }; changed = true }
+        if (rq.requeryBrute && rq.requeryBrute.artifact) { pair = { ...pair, brute: rq.requeryBrute.artifact.data }; changed = true }
+        if (!changed) {
+          setActivity('어느 쪽 답이 맞는지 따로 계산하고 있습니다')
+          let arb
+          try {
+            arb = await stage(my, 'solve', { mode: 'arbitrate', failure: failureOf('stress', { input: cex.input }) })
+          } catch (e) {
+            if (!(e instanceof AiApiError && e.code === 'NO_ARBITER')) throw e
+            state.gates.B = g
+            endWith('unverified', '풀이를 검증하지 못했습니다', '풀이와 완전탐색이 다른 답을 냈고, 둘 다 자기 답을 유지했습니다. 어느 쪽이 맞는지 따로 계산할 모델이 설정되어 있지 않아 여기서 끝냅니다.', { gate: 'B', counterexample: cex, code: pair.solution && pair.solution.code })
+          }
+          const expected = arb && arb.expectedOutput != null ? String(arb.expectedOutput) : null
+          const judge = state.ir.judge
+          const solOk = expected != null && compareOutput(judge, expected, cex.solution)
+          const bruteOk = expected != null && compareOutput(judge, expected, cex.brute)
+          if (!(bruteOk && !solOk)) {
+            state.gates.B = g
+            endWith('unverified', '풀이를 검증하지 못했습니다', '풀이와 완전탐색이 다른 답을 냈고, 따로 계산한 답으로도 어느 쪽이 틀렸는지 정하지 못했습니다.', { gate: 'B', counterexample: cex, code: pair.solution && pair.solution.code })
+          }
+          setActivity('따로 계산한 답과 다른 풀이를 고치고 있습니다')
+          pair = takeSolve(await stage(my, 'solve', { mode: 'repair', failure: failureOf('stress', { input: cex.input, expected, actual: cex.solution }) }), pair)
+        }
+      } else {
+        const kind = cex.status === 'recursion' ? 'recursion' : g.failed
+        setActivity('검사에 실패한 입력을 붙여 풀이를 고치고 있습니다')
+        pair = takeSolve(await stage(my, 'solve', {
+          mode: 'repair',
+          failure: failureOf(kind, { input: cex.input, expected: cex.expected, actual: cex.actual, detail: cex.error ? `${cex.error.name || ''}: ${cex.error.message || ''}` : g.failed }),
+        }), pair)
+      }
+      g = await gateB(my, pair.solution, pair.brute, STRESS_FRESH)
+    }
+    state.solution = pair.solution
+    state.brute = pair.brute
+    state.gates.B = g
+    for (const w of g.warnings) state.warnings.push(w)
+  }
+
+  function unverifiedText(g) {
+    if (g.failed === 'examples') return '풀이가 예제를 통과하지 못했고, 두 번 고쳐도 맞지 않았습니다. 예제 입출력이 원문과 같은지 확인해 주세요. 검증되지 않은 코드로는 재생 기록을 만들지 않습니다.'
+    if (g.failed === 'stress') return '풀이 코드와 확인용 완전탐색 코드가 아래 입력에서 다른 답을 냈고, 두 번 고쳐도 맞지 않았습니다. 검증되지 않은 코드로는 재생 기록을 만들지 않습니다.'
+    if (g.failed === 'maxInput') return '최대 크기 입력에서 시간 안에 끝나지 않거나 재귀 한도를 넘었고, 두 번 고쳐도 해결되지 않았습니다.'
+    return '풀이 코드가 검사를 통과하지 못했고, 두 번 고쳐도 해결되지 않았습니다.'
+  }
+
+  // ---------- 단계 3, 4: 추적 계획, 계측, 게이트 C ----------
+  async function visualize(my) {
+    state.stage = 'visualize'
+    let plan = latest('plan')[0] ? latest('plan')[0].data : null
+    if (!plan) {
+      setActivity('무엇을 그릴지 정하고 있습니다')
+      plan = await stage(my, 'plan', { mode: 'first', preVerdict: preVerdict(state.solution.code) })
+    }
+    applyPlan(plan)
+    if (plan.grade === 'NONE') return
+    let ins = latest('insertions')[0] ? latest('insertions')[0].data : null
+    if (!ins) {
+      setActivity('추적 호출을 넣을 자리를 정하고 있습니다')
+      ins = await stage(my, 'instrument', { mode: 'first' })
+    }
+    for (;;) {
+      setActivity('계측한 코드로 실행 기록을 만들고 있습니다')
+      const g = await runTraceGate({
+        solutionCode: state.solution.code, plan: state.plan, insertions: ins, examples: state.problem.samples, run,
+        seed: `${state.hash}:C`,
+        onProgress: (p) => { if (my === gen) setActivity('계측한 코드로 실행 기록을 만들고 있습니다', { done: p.done, total: p.total }) },
+      })
+      check(my)
+      report('C', g.checks)
+      state.gates.C = g
+      if (g.ok) {
+        state.envelopes = g.envelopes
+        state.notes = Array.isArray(ins.notes) ? ins.notes : []
+        state.unverifiedViews = g.unverifiedViews
+        for (const w of g.warnings) state.warnings.push(w)
+        return
+      }
+      const failure = failureOf(g.failed, { detail: JSON.stringify(g.repair ? g.repair.detail : null) })
+      if (state.repairs.instrument < MAX_REPAIRS) {
+        state.repairs.instrument++
+        setActivity('추적 호출을 고치고 있습니다')
+        ins = await stage(my, 'instrument', { mode: 'repair', failure })
+        continue
+      }
+      if (state.grade === 'FULL' && !state.downgraded) {
+        state.downgraded = true
+        setActivity('기록할 범위를 줄여 다시 계획하고 있습니다')
+        applyPlan(await stage(my, 'plan', { mode: 'downgrade', failure }))
+        if (state.grade === 'NONE') return
+        state.repairs.instrument = 0
+        ins = await stage(my, 'instrument', { mode: 'first' })
+        continue
+      }
+      applyPlan({ grade: 'NONE', reasons: [{ code: 'FRAMES', detail: '검사를 통과하는 실행 기록을 만들지 못했습니다.' }], views: [], notShown: state.notShown })
+      return
+    }
+  }
+
+  function applyPlan(plan) {
+    state.plan = plan
+    state.grade = plan.grade
+    state.reasons = Array.isArray(plan.reasons) ? plan.reasons : []
+    state.notShown = Array.isArray(plan.notShown) ? plan.notShown : []
+  }
+
+  // ---------- 실행 ----------
+  async function pipeline(my, { firstJobId = null, correction = null } = {}) {
+    try {
+      await analyze(my, firstJobId, correction)
+      await solve(my)
+      await visualize(my)
+      check(my)
+      state.phase = 'done'
+      state.finishedAt = Date.now()
+      setActivity('')
+      if (state.gates.B && state.gates.B.requiresGateD) requestPython()
+    } catch (e) {
+      if (e instanceof Cancelled || my !== gen) return
+      state.phase = 'ended'
+      state.finishedAt = Date.now()
+      setActivity('')
+      state.end = e instanceof Ended ? e.end : errorEnd(e)
+    }
+  }
+
+  function errorEnd(e) {
+    const later = (sec) => (sec ? ` ${sec}초 뒤 다시 시도해 주세요.` : '')
+    if (e instanceof StageFailed) {
+      if (e.code === 'REFUSAL') return { kind: 'error', title: '이 문제는 처리하지 않았습니다', message: '모델이 응답을 거절했습니다.' }
+      if (e.code === 'TRUNCATED') return { kind: 'error', title: '응답이 너무 길어 끝까지 받지 못했습니다', message: '같은 문제를 다시 시작하면 저장된 단계부터 이어집니다.' }
+      if (e.code === 'INVALID_OUTPUT') return { kind: 'error', title: '모델 응답의 형식이 맞지 않았습니다', message: '같은 문제를 다시 시작해 주세요.' }
+      if (e.retryAfterSec) return { kind: 'limit', title: '모델 호출 한도에 걸렸습니다', message: later(e.retryAfterSec).trim() }
+      return { kind: 'error', title: '단계를 끝내지 못했습니다', message: e.message || e.code }
+    }
+    if (e instanceof AiApiError) {
+      const known = API_ERRORS[e.code]
+      if (known) return { kind: e.status === 429 ? 'limit' : 'error', title: known[0], message: `${known[1]}${later(e.retryAfterSec)}` }
+      if (e.status === 0) return { kind: 'error', title: 'AI 서버에 연결하지 못했습니다', message: '잠시 뒤 다시 시도해 주세요.' }
+      if (e.status === 429) return { kind: 'limit', title: '요청 한도에 도달했습니다', message: later(e.retryAfterSec).trim() || '한국 시간 자정에 초기화됩니다.' }
+      return { kind: 'error', title: '요청을 처리하지 못했습니다', message: e.reason || e.code || `HTTP ${e.status}` }
+    }
+    return { kind: 'error', title: '예상하지 못한 오류로 멈췄습니다', message: e && e.message ? e.message : String(e) }
+  }
+
+  function resetRun(problem) {
+    const notice = state.notice
+    Object.assign(state, initial())
+    state.notice = notice
+    state.problem = problem
+    state.phase = 'running'
+    state.stage = 'intake'
+    state.startedAt = Date.now()
+    cached = {}
+    replayReported = false
+  }
+
+  /* problem: { statement, samples: [{ input, output }], site?, number?, title? } */
+  async function start(problem) {
+    const my = ++gen
+    resetRun({ ...problem, samples: problem.samples.map((s) => ({ input: s.input, output: s.output })) })
+    setActivity('문제를 접수하고 있습니다')
+    let r
+    try {
+      r = await api.intake({ statement: problem.statement, samples: state.problem.samples, cid: clientId() })
+    } catch (e) {
+      if (my !== gen) return
+      state.phase = 'ended'
+      state.finishedAt = Date.now()
+      state.end = errorEnd(e)
+      return
+    }
+    if (my !== gen) return
+    state.hash = r.problemHash
+    if (r.runId) state.runId = r.runId
+    state.cache = r.cache
+    cached = r.artifacts || {}
+    await pipeline(my, { firstJobId: r.jobId })
+  }
+
+  /* "이해한 내용 바로잡기": 진행 중인 작업을 버리고 정정문을 붙여 단계 1 부터 다시 */
+  async function correct(text) {
+    if (!state.hash || !text || !text.trim()) return
+    const my = ++gen
+    const { problem, hash, runId } = state
+    resetRun(problem)
+    state.hash = hash
+    state.runId = runId
+    await pipeline(my, { correction: text.trim().slice(0, 500) })
+  }
+
+  function cancel() {
+    gen++
+    Object.assign(state, { ...initial(), notice: state.notice })
+  }
+
+  // ---------- 언어 탭: Python 번역과 게이트 D ----------
+  async function requestPython() {
+    const py = state.python
+    if (py.state === 'loading' || py.state === 'ok' || !state.solution || !state.hash) return
+    const my = gen
+    py.state = 'loading'
+    try {
+      let tr = latest('translation-python')[0] ? latest('translation-python')[0].data : null
+      if (!tr) tr = await stage(my, 'translate', { mode: 'first', language: 'python' })
+      let g = await gateD(my, tr.code)
+      if (!g.ok && g.failed !== 'runtime') {
+        const m = g.mismatch || {}
+        const detail = m.status === 'recursion' ? 'RecursionError: the recursion limit is 1000 per run. Call sys.setrecursionlimit or rewrite iteratively.' : m.why || m.status
+        tr = await stage(my, 'translate', { mode: 'repair', language: 'python', failure: failureOf(g.failed, { input: m.input, expected: m.js, actual: m.py, detail }) })
+        g = await gateD(my, tr.code)
+      }
+      check(my)
+      report('D', g.checks)
+      if (g.failed === 'runtime') { py.state = 'unavailable'; return }
+      py.counts = g.counts
+      py.lineMap = Array.isArray(tr.lineMap) ? tr.lineMap : []
+      py.notes = Array.isArray(tr.notes) ? tr.notes : []
+      if (g.ok) {
+        py.state = 'ok'
+        py.code = tr.code
+        py.warnings = g.warnings
+      } else {
+        py.state = 'fail'
+        py.code = null
+        py.mismatch = g.mismatch
+        py.suspect = g.suspectIntegerRange
+      }
+    } catch (e) {
+      if (e instanceof Cancelled || my !== gen) return
+      py.state = 'fail'
+      py.error = errorEnd(e).title
+    }
+  }
+
+  async function gateD(my, pyCode) {
+    const g = await runTranslationGate({
+      ir: state.ir, jsCode: state.solution.code, pyCode, examples: state.problem.samples, run,
+      checker: state.brute && state.brute.checker ? state.brute.checker : null,
+      seed: `${state.hash}:D`,
+      requiredByIntegerRange: !!(state.gates.B && state.gates.B.requiresGateD),
+    })
+    check(my)
+    return g
+  }
+
+  function reportReplay(kind) {
+    if (!state.hash) return
+    if (kind === 'completed') {
+      if (replayReported) return
+      replayReported = true
+    }
+    api.sendSignals(state.hash, { replay: kind }).catch(() => {})
+  }
+
+  function sendFeedback(payload) {
+    return api.sendFeedback(state.hash, payload)
+  }
+
+  function dispose() {
+    gen++
+    if (sandbox) sandbox.dispose()
+    sandbox = null
+  }
+
+  return { state, start, correct, cancel, requestPython, reportReplay, sendFeedback, dispose }
+}

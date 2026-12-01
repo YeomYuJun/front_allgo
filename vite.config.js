@@ -47,6 +47,14 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
+      // AI Problem Lab 서버(allgomath-ai). /api 규칙보다 먼저 와야 한다.
+      // 서버가 요구하는 출처 비밀 헤더는 셸 환경 변수 ALLGOMATH_AI_ORIGIN_SECRET 에서 읽는다(VITE_ 접두어가 없어 번들에 들어가지 않는다)
+      '/api/ai': {
+        target: 'http://localhost:8081',
+        changeOrigin: true,
+        secure: false,
+        headers: process.env.ALLGOMATH_AI_ORIGIN_SECRET ? { 'x-allgomath-origin-secret': process.env.ALLGOMATH_AI_ORIGIN_SECRET } : {},
+      },
       // API 요청을 Spring Boot로 프록시
       '/api': {
         target: 'http://localhost:8080',
