@@ -46,6 +46,20 @@ export function whenVisible(doc = typeof document !== 'undefined' ? document : n
   })
 }
 
+export const PYODIDE_FILES = ['pyodide.js', 'pyodide.asm.mjs', 'pyodide.asm.wasm', 'python_stdlib.zip', 'pyodide-lock.json']
+
+// 일반 출처의 부모가 Pyodide 파일을 받는다. 출처 없는 iframe 은 HTTP 캐시를 다시 쓰지 못하므로 여기서 받아 넘긴다.
+export async function fetchPyodideFiles(version, fetchImpl = fetch) {
+  const base = '/vendor/pyodide/' + version + '/'
+  const files = {}
+  await Promise.all(PYODIDE_FILES.map(async (name) => {
+    const res = await fetchImpl(base + name)
+    if (!res.ok) throw new Error(name + ' ' + res.status)
+    files[name] = await res.arrayBuffer()
+  }))
+  return files
+}
+
 function failure(status, message) {
   return { status, stdout: '', stderr: '', error: message ? { name: 'Host', message, line: null } : null, timeMs: 0, extra: null }
 }
@@ -59,6 +73,7 @@ export function createSandboxHost({ lang = 'js', pyodideVersion = PYODIDE_VERSIO
   let chain = Promise.resolve()
   let disposed = false
   let booted = lang !== 'py'
+  let filesSent = false
   const pending = new Map()
 
   function onMessage(ev) {
@@ -86,6 +101,7 @@ export function createSandboxHost({ lang = 'js', pyodideVersion = PYODIDE_VERSIO
     iframe = null
     ready = null
     booted = lang !== 'py'
+    filesSent = false
   }
 
   function ensureFrame() {
@@ -109,6 +125,12 @@ export function createSandboxHost({ lang = 'js', pyodideVersion = PYODIDE_VERSIO
     const id = ++seq
     const timeoutMs = Math.max(1, Number(req.timeoutMs) || 2000)
     const bootMs = lang === 'py' && !booted ? PY_BOOT_MS : JS_BOOT_MS
+    // iframe 하나에 한 번 파일을 넘긴다. 받지 못하면 iframe 이 직접 받는 경로로 간다.
+    let files = null
+    if (lang === 'py' && !filesSent) {
+      try { files = await fetchPyodideFiles(pyodideVersion) } catch { files = null }
+      filesSent = true
+    }
     markRunning(lang)
     const res = await new Promise((resolve) => {
       // iframe 이 응답하지 않으면(메모리 고갈 등) iframe 을 버리고 다음 실행에서 새로 만든다.
@@ -137,7 +159,8 @@ export function createSandboxHost({ lang = 'js', pyodideVersion = PYODIDE_VERSIO
         seed: req.seed == null ? 0 : req.seed,
         prelude: req.prelude || null,
         pyodideVersion: lang === 'py' ? pyodideVersion : undefined,
-      }, '*')
+        files,
+      }, '*', files ? Object.values(files) : [])
     })
     clearRunning()
     if (lang === 'py' && res.status !== 'unavailable' && res.status !== 'crashed') booted = true

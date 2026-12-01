@@ -105,10 +105,30 @@ def __agm_run(code, data, seed):
     try { if (name in self) self[name] = undefined } catch (e) {}
   }
 
+  const MIME = { 'pyodide-lock.json': 'application/json', 'pyodide.asm.wasm': 'application/wasm', 'python_stdlib.zip': 'application/zip' }
+
+  // 부모가 넘긴 파일로 부팅한다. 부팅 중 fetch 는 그 파일만 돌려주고 네트워크로 나가지 않는다.
+  async function bootFromFiles(d) {
+    const f = d.files
+    const blobUrl = (name) => URL.createObjectURL(new Blob([f[name]], { type: 'text/javascript' }))
+    self.fetch = async (input) => {
+      const name = String(input && input.url ? input.url : input).split('?')[0].split('/').pop()
+      if (!MIME[name] || !f[name]) throw new TypeError('not available in sandbox: ' + name)
+      return new Response(f[name], { status: 200, headers: { 'Content-Type': MIME[name] } })
+    }
+    importScripts(blobUrl('pyodide.js'))
+    const asm = await import(blobUrl('pyodide.asm.mjs'))
+    return self.loadPyodide({ indexURL: d.base, createPyodideModule: asm.default })
+  }
+
   async function boot(d) {
     const t0 = realNow()
-    importScripts(d.base + 'pyodide.js')
-    py = await self.loadPyodide({ indexURL: d.base })
+    if (d.files) {
+      py = await bootFromFiles(d)
+    } else {
+      importScripts(d.base + 'pyodide.js')
+      py = await self.loadPyodide({ indexURL: d.base })
+    }
     py.runPython(d.runnerSrc)
     run = py.globals.get('__agm_run')
     // Pyodide 로딩이 끝난 뒤 통신 수단을 지운다. Python 의 js 모듈로도 닿지 않게 한다.
@@ -167,6 +187,17 @@ def __agm_run(code, data, seed):
   let tk = null
   let booted = null
   let busy = false
+  // 부모가 넘긴 Pyodide 파일. Worker 를 다시 띄울 때도 이것을 복사해 쓴다. 없으면 Worker 가 직접 받는다.
+  let stored = null
+  const FILE_NAMES = ['pyodide.js', 'pyodide.asm.mjs', 'pyodide.asm.wasm', 'python_stdlib.zip', 'pyodide-lock.json']
+
+  function acceptFiles(version, files) {
+    if (!files || typeof files !== 'object') return
+    for (const n of FILE_NAMES) if (!(files[n] instanceof ArrayBuffer) || files[n].byteLength === 0) return
+    const picked = {}
+    for (const n of FILE_NAMES) picked[n] = files[n]
+    stored = { version, files: picked }
+  }
 
   function token() {
     const a = new Uint32Array(4)
@@ -197,7 +228,8 @@ def __agm_run(code, data, seed):
       }
       w.onerror = (ev) => { ev.preventDefault(); clearTimeout(timer); kill(); reject(new Error(ev.message || 'worker error')) }
     })
-    w.postMessage({ type: 'boot', token: tk, base, runnerSrc })
+    const files = stored && stored.version === version ? stored.files : null
+    w.postMessage({ type: 'boot', token: tk, base, runnerSrc, files })
     return booted
   }
 
@@ -254,6 +286,7 @@ def __agm_run(code, data, seed):
       reply({ type: 'result', id: req.id, status: 'error', stdout: '', stderr: '', error: { name: 'Busy', message: 'sandbox busy', line: null }, timeMs: 0, extra: null })
       return
     }
+    if (req.files) acceptFiles(String(req.pyodideVersion), req.files)
     busy = true
     runOnce(req, reply)
   })
