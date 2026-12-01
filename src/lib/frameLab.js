@@ -56,7 +56,11 @@ export function createFrameLab(canvas, opts = {}) {
   function draw() { ctx.clearRect(0, 0, W, H); renderer.draw(ctx, view()) }
   function loop() { if (!alive) return; tick(); draw(); raf = requestAnimationFrame(loop) }
 
-  window.addEventListener('resize', resize)
+  // 캔버스 호스트 크기 변화(창 크기, 열 폭 변화 모두)에 맞춰 버퍼를 다시 잡는다
+  const host = canvas.parentElement || canvas
+  const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(resize) : null
+  if (ro) ro.observe(host)
+  else window.addEventListener('resize', resize)
   resize(); alive = true; emit(); loop()
 
   return {
@@ -78,7 +82,8 @@ export function createFrameLab(canvas, opts = {}) {
     dispose() {
       alive = false
       if (raf) cancelAnimationFrame(raf)
-      window.removeEventListener('resize', resize)
+      if (ro) ro.disconnect()
+      else window.removeEventListener('resize', resize)
     },
   }
 }

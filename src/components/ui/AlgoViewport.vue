@@ -40,13 +40,15 @@ defineExpose({ canvasHost })
     </div>
     <div ref="canvasHost" class="vp-canvas grab" :class="{ tall: size === 'tall' }" role="img" :aria-label="ariaLabel" @pointerdown.capture="dismissHint">
       <slot />
-      <div class="vp-status"><slot name="status" /></div>
-      <div class="vp-legend"><slot name="legend" /></div>
       <transition name="hintfade">
         <div v-if="showHint" class="vp-hint-overlay" aria-hidden="true">
           <span class="pill">{{ hint }}</span>
         </div>
       </transition>
+    </div>
+    <div v-if="$slots.status || $slots.legend" class="vp-foot">
+      <div class="vp-status"><slot name="status" /></div>
+      <div class="vp-legend"><slot name="legend" /></div>
     </div>
   </div>
 </template>
@@ -60,10 +62,11 @@ defineExpose({ canvasHost })
 .vp-canvas.grab{cursor:grab;}
 .vp-canvas.grab:active{cursor:grabbing;}
 .vp-canvas :deep(canvas){position:absolute;inset:0;width:100%;height:100%;}
-.vp-status{position:absolute;left:16px;bottom:14px;z-index:2;font-family:var(--mono);font-size:11.5px;color:var(--fg-dim);letter-spacing:.03em;display:grid;gap:4px;pointer-events:none;}
-.vp-legend{position:absolute;right:16px;bottom:14px;z-index:2;display:flex;flex-direction:column;gap:7px;align-items:flex-end;pointer-events:none;}
+.vp-foot{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px 18px;padding:11px 18px;border-top:1px solid var(--line);}
+.vp-status{font-family:var(--mono);font-size:11.5px;color:var(--fg-dim);letter-spacing:.03em;display:grid;gap:4px;min-width:0;}
+.vp-legend{display:flex;flex-wrap:wrap;gap:7px 14px;align-items:center;}
 .vp-hint-overlay{position:absolute;inset:0;z-index:3;display:grid;place-items:center;pointer-events:none;}
-.vp-hint-overlay .pill{font-family:var(--mono);font-size:12px;letter-spacing:.04em;color:var(--fg);background:rgba(10,11,12,.82);border:1px solid color-mix(in srgb,var(--acc) 35%,transparent);border-radius:30px;padding:11px 20px;backdrop-filter:blur(6px);box-shadow:0 8px 30px rgba(0,0,0,.4);}
+.vp-hint-overlay .pill{font-family:var(--sans);font-size:12px;letter-spacing:.04em;color:var(--fg);background:var(--glass-strong);border:1px solid color-mix(in srgb,var(--acc) 35%,transparent);border-radius:30px;padding:11px 20px;backdrop-filter:blur(6px);box-shadow:0 8px 30px rgba(0,0,0,.4);}
 .hintfade-enter-active,.hintfade-leave-active{transition:opacity .35s;}
 .hintfade-enter-from,.hintfade-leave-to{opacity:0;}
 @media (max-width:760px){ .vp-canvas{height:420px;} }
