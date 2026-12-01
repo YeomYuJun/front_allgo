@@ -16,18 +16,18 @@ export function tokenColor(name, fallback) {
 
 export function resetTokenCache() { cache.clear() }
 
-export function accent() { return tokenColor('--acc', '#c8ff00') }
+export function accent() { return tokenColor('--acc', '#b6e33a') }
 export function warn() { return tokenColor('--warn', '#ffb224') }
 
 /* accent의 알파 변형 rgba 문자열 (draw 루프에서 호출해도 tokenColor 캐시로 저렴) */
 export function accentA(alpha) {
   const hex = accent()
-  const n = /^#[0-9a-fA-F]{6}$/.test(hex) ? parseInt(hex.slice(1), 16) : 0xc8ff00
+  const n = /^#[0-9a-fA-F]{6}$/.test(hex) ? parseInt(hex.slice(1), 16) : 0xb6e33a
   return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${alpha})`
 }
 
 /* Three.js용 숫자 컬러 (0xRRGGBB) */
 export function accentHex() {
   const hex = accent()
-  return /^#[0-9a-fA-F]{6}$/.test(hex) ? parseInt(hex.slice(1), 16) : 0xc8ff00
+  return /^#[0-9a-fA-F]{6}$/.test(hex) ? parseInt(hex.slice(1), 16) : 0xb6e33a
 }
