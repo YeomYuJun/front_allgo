@@ -125,11 +125,11 @@ function randomItems(count) {
 
 export default {
   id: 'knapsack',
-  index: 'P1',
-  title: 'Knapsack',
+  index: LABS['/problems/knapsack'].index,
+  title: LABS['/problems/knapsack'].heading,
   subtitle: LABS['/problems/knapsack'].subtitle,
-  tags: ['DP', 'knapsack', 'BOJ 12865', 'interactive'],
-  eq: 'dp[i][w] = max(dp[i-1][w], dp[i-1][w-wᵢ]+vᵢ)',
+  tags: LABS['/problems/knapsack'].tags,
+  eq: LABS['/problems/knapsack'].eq,
   parent: { route: '/dynamic-programming', label: 'Dynamic Programming' },
   viewportHint: '아이템 행을 클릭하면 무게(왼쪽)/가치(오른쪽)가 바뀝니다',
   explain: LABS['/problems/knapsack'].explain,

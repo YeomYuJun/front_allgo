@@ -11,6 +11,7 @@ import ToggleControl from './ui/ToggleControl.vue'
 import Readout from './ui/Readout.vue'
 import ApplicationCards from './ui/ApplicationCards.vue'
 import { useThreeViewport } from '../composables/useThreeViewport.js'
+import { useLabHotkeys } from '../composables/useLabHotkeys.js'
 import { series } from '../services/fourierApi.js'
 import { idealWave } from '../lib/fourier.js'
 import APP_CARDS from '../content/applications/fourier.js'
@@ -145,6 +146,11 @@ function update() {
   connectorLine.geometry.setFromPoints([new THREE.Vector3(x, y, 0), new THREE.Vector3(WAVE_X0, waveBuf[0], 0)])
 }
 
+// R: 위상과 그려 둔 파형을 처음으로 되돌린다. 재생 상태가 없어 Space 는 넘기지 않는다.
+useLabHotkeys({
+  onReset: () => { t = 0; waveBuf = [] },
+})
+
 watch([wave, N], () => rebuild())
 watch(epicyclesOn, (v) => { if (epiGroup) epiGroup.visible = v })
 watch(targetOn, (v) => { if (targetLine) targetLine.visible = v })
@@ -164,9 +170,9 @@ function applyPreset(p) {
 
 <template>
   <AlgorithmLayout
-    index="02" title="Fourier Transform"
+    :index="content.index" :title="content.heading"
     :subtitle="content.subtitle"
-    :tags="['signal', 'harmonics', 'epicycles']" eq="ƒ(t) = Σ aₙ sin(nωt)">
+    :tags="content.tags" :eq="content.eq">
     <template #viewport>
       <AlgoViewport>
         <template #expr>{{ termsText }} harmonics</template>

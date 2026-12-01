@@ -226,9 +226,9 @@ function applyPreset(p) {
 
 <template>
   <AlgorithmLayout
-    index="05" title="Bézier Curves"
+    :index="content.index" :title="content.heading"
     :subtitle="content.subtitle"
-    :tags="['parametric', 'spline', 'de Casteljau', 'interactive']" eq="B(t) = Σ bᵢ,ₙ(t) Pᵢ">
+    :tags="content.tags" :eq="content.eq">
     <template #viewport>
       <AlgoViewport hint="제어점을 드래그해 곡선을 바꿔 보세요">
         <template #expr>degree {{ degreeText }}</template>

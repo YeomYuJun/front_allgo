@@ -195,9 +195,9 @@ function applyPreset(p) {
 
 <template>
   <AlgorithmLayout
-    index="07" title="Cellular Automata"
+    :index="content.index" :title="content.heading"
     :subtitle="content.subtitle"
-    :tags="['automata', 'emergence', 'rule editor']" :eq="ruleString">
+    :tags="content.tags" :eq="ruleString">
     <template #viewport>
       <AlgoViewport hint="클릭/드래그로 셀을 그려 보세요">
         <template #expr>{{ currentPreset === 'life' ? "Conway's Game of Life" : ruleString }}</template>

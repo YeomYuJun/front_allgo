@@ -72,9 +72,9 @@ function applyPreset(p) {
 
 <template>
   <AlgorithmLayout
-    index="C2" title="Dynamic Programming"
+    :index="content.index" :title="content.heading"
     :subtitle="content.subtitle"
-    :tags="['DP', 'optimization', 'grid', 'interactive']" eq="dp[r][c] = a[r][c] + best(↑,←)">
+    :tags="content.tags" :eq="content.eq">
     <template #viewport>
       <AlgoViewport hint="셀을 클릭해 값을 바꿔 보세요">
         <template #expr>{{ stat.mode === 'max' ? 'maximize' : 'minimize' }}</template>

@@ -103,9 +103,9 @@ function applyPreset(p) {
 
 <template>
   <AlgorithmLayout
-    index="C1" title="Breadth-First Search"
+    :index="content.index" :title="content.heading"
     :subtitle="content.subtitle"
-    :tags="['graph', 'pathfinding', 'BFS', 'interactive']" eq="dist(v) = dist(u) + 1">
+    :tags="content.tags" :eq="content.eq">
     <template #viewport>
       <AlgoViewport hint="드래그로 벽을 그리고, Start/Goal 툴로 끝점을 옮겨 보세요">
         <template #expr>{{ diag ? '8-neighbour' : '4-neighbour' }}</template>

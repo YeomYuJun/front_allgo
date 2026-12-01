@@ -132,11 +132,11 @@ function randomLectures(count) {
 
 export default {
   id: 'classroom',
-  index: 'P2',
-  title: 'Classroom Assignment',
+  index: LABS['/problems/classroom'].index,
+  title: LABS['/problems/classroom'].heading,
   subtitle: LABS['/problems/classroom'].subtitle,
-  tags: ['greedy', 'min-heap', 'BOJ 11000', 'interactive'],
-  eq: 'reuse if min(roomEnd) ≤ start, else open new room',
+  tags: LABS['/problems/classroom'].tags,
+  eq: LABS['/problems/classroom'].eq,
   parent: { route: '/greedy', label: 'Greedy Scheduling' },
   viewportHint: '강의 막대를 좌우로 드래그해 시간을 옮겨 보세요',
   explain: LABS['/problems/classroom'].explain,

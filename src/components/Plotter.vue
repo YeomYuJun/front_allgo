@@ -309,9 +309,9 @@ const readoutItems = computed(() => [
 
 <template>
   <AlgorithmLayout
-    index="01" title="3D Function Plotter"
+    :index="content.index" :title="content.heading"
     :subtitle="content.subtitle"
-    :tags="['3D', 'real-time', 'gradient descent']" eq="xₖ₊₁ = xₖ − α∇ƒ(xₖ)">
+    :tags="content.tags" :eq="content.eq">
     <template #viewport>
       <AlgoViewport hint="표면을 클릭하면 경사하강 시작점이 이동합니다 · 드래그로 회전">
         <template #expr>{{ fnMeta(fn).expr }}</template>

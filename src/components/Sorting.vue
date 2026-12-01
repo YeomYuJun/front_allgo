@@ -127,9 +127,9 @@ const readoutItems = computed(() => [
 
 <template>
   <AlgorithmLayout
-    index="S-01" title="Sorting"
+    :index="content.index" :title="content.heading"
     :subtitle="content.subtitle"
-    :tags="['sorting', 'comparisons', 'divide & conquer', 'interactive']" :eq="algoMeta.eq">
+    :tags="content.tags" :eq="algoMeta.eq">
     <template #viewport>
       <AlgoViewport>
         <template #expr>{{ algoMeta.label }} sort · {{ algoMeta.eq }}</template>

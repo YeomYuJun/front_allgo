@@ -1,5 +1,5 @@
-// 랩별 SEO 메타와 설명 텍스트의 단일 진실 소스.
-// 컴포넌트와 scripts/prerender.mjs 가 같은 데이터를 읽는다.
+// 랩별 SEO 메타, 설명 텍스트, 랩 머리(index, heading, tags, eq)의 단일 진실 소스.
+// 컴포넌트와 scripts/prerender.mjs 가 같은 데이터를 읽는다. title 은 브라우저 제목, heading 은 화면 제목이다.
 // 순환 import 를 피하려고 landingAlgorithms 값은 복사해 두었다.
 export const LABS = {
   '/': {
@@ -27,6 +27,10 @@ export const LABS = {
     complexity: 'O(W * H * maxIter)',
     formula: 'z_{n+1} = z_n^2 + c',
     accent: '#c8ff00',
+    index: '03',
+    heading: 'Fractal',
+    tags: ['fractal', 'escape-time', 'complex', 'interactive'],
+    eq: 'z ↦ z² + c',
   },
   '/monte-carlo': {
     key: 'montecarlo',
@@ -40,6 +44,10 @@ export const LABS = {
     complexity: 'O(N), error O(1 / sqrt(N))',
     formula: 'I ~= (b - a) * (1/N) * sum f(x_i)',
     accent: '#fbbf24',
+    index: '04',
+    heading: 'Monte Carlo',
+    tags: ['probability', 'sampling'],
+    eq: 'π ≈ 4·(inside/total)',
   },
   '/bezier': {
     key: 'bezier',
@@ -53,6 +61,10 @@ export const LABS = {
     complexity: 'O(n^2) (n = degree)',
     formula: 'B(t) = sum_{i=0..n} C(n,i) * (1-t)^(n-i) * t^i * P_i',
     accent: '#c8ff00',
+    index: '05',
+    heading: 'Bézier Curves',
+    tags: ['parametric', 'spline', 'de Casteljau', 'interactive'],
+    eq: 'B(t) = Σ bᵢ,ₙ(t) Pᵢ',
   },
   '/cellular-automata': {
     key: 'life',
@@ -66,6 +78,9 @@ export const LABS = {
     complexity: 'O(W * H) per generation',
     formula: 'next = born(B, n) or (alive and survive(S, n))',
     accent: '#c8ff00',
+    index: '07',
+    heading: 'Cellular Automata',
+    tags: ['automata', 'emergence', 'rule editor'],
   },
   '/double-pendulum': {
     key: 'pendulum',
@@ -79,6 +94,10 @@ export const LABS = {
     complexity: 'O(steps) (RK4)',
     formula: 'd2(theta_i)/dt2 = f(theta1, theta2, w1, w2)',
     accent: '#c8ff00',
+    index: '09',
+    heading: 'Double Pendulum',
+    tags: ['chaos', 'dynamics', 'sensitivity'],
+    eq: 'θ̈ = ƒ(θ₁, θ₂, ω)',
   },
   '/lissajous': {
     key: 'lissajous',
@@ -92,6 +111,10 @@ export const LABS = {
     complexity: 'O(samples)',
     formula: 'x = A * sin(a * t + d),  y = B * sin(b * t)',
     accent: '#c8ff00',
+    index: '08',
+    heading: 'Lissajous Figures',
+    tags: ['parametric', 'harmonic', 'oscilloscope'],
+    eq: 'x = sin(at+δ), y = sin(bt)',
   },
   '/flow': {
     key: 'flowfield',
@@ -105,6 +128,10 @@ export const LABS = {
     complexity: 'O(particles) per frame',
     formula: 'theta(x, y) = noise(x, y) * 2 * pi',
     accent: '#c8ff00',
+    index: '06',
+    heading: 'Perlin Flow Field',
+    tags: ['noise', 'procedural', 'vector field', 'particles'],
+    eq: 'θ(x,y) = noise(x,y)·2π',
   },
   '/voronoi': {
     key: 'voronoi',
@@ -118,6 +145,10 @@ export const LABS = {
     complexity: 'O(n log n) (Fortune)',
     formula: 'V(p_i) = { x : dist(x, p_i) <= dist(x, p_j) for all j }',
     accent: '#c8ff00',
+    index: '10',
+    heading: 'Voronoi Diagram',
+    tags: ['geometry', 'spatial', 'Delaunay', 'interactive'],
+    eq: 'V(pᵢ) = { x : |x−pᵢ| ≤ |x−pⱼ| }',
   },
   '/fourier': {
     key: 'fourier',
@@ -131,6 +162,10 @@ export const LABS = {
     complexity: 'O(n) (n = terms)',
     formula: 'f(t) = sum_{n=1..N} a_n * sin(n * w * t + p_n)',
     accent: '#c8ff00',
+    index: '02',
+    heading: 'Fourier Series',
+    tags: ['signal', 'harmonics', 'epicycles'],
+    eq: 'ƒ(t) = Σ aₙ sin(nωt)',
   },
   '/plotter': {
     key: 'plotter',
@@ -144,6 +179,10 @@ export const LABS = {
     complexity: 'O(n^2) sampling + O(k) steps',
     formula: 'x_{k+1} = x_k - a * grad f(x_k)',
     accent: '#c8ff00',
+    index: '01',
+    heading: '3D Function Plotter',
+    tags: ['3D', 'real-time', 'gradient descent'],
+    eq: 'xₖ₊₁ = xₖ − α∇ƒ(xₖ)',
   },
   '/breadth-first-search': {
     key: 'bfs',
@@ -157,6 +196,10 @@ export const LABS = {
     complexity: 'O(V + E)',
     formula: 'dist(v) = dist(u) + 1',
     accent: '#22d3ee',
+    index: 'C1',
+    heading: 'Breadth-First Search',
+    tags: ['graph', 'pathfinding', 'BFS', 'interactive'],
+    eq: 'dist(v) = dist(u) + 1',
   },
   '/dynamic-programming': {
     key: 'dp',
@@ -170,6 +213,10 @@ export const LABS = {
     complexity: 'O(R * C)',
     formula: 'dp[r][c] = a[r][c] + max(dp[r-1][c], dp[r][c-1])',
     accent: '#22d3ee',
+    index: 'C2',
+    heading: 'Dynamic Programming',
+    tags: ['DP', 'optimization', 'grid', 'interactive'],
+    eq: 'dp[r][c] = a[r][c] + best(↑,←)',
   },
   '/depth-first-search': {
     key: 'dfs',
@@ -183,6 +230,10 @@ export const LABS = {
     complexity: 'O(V + E)',
     formula: 'push(neighbors) -> pop -> backtrack on dead end',
     accent: '#22d3ee',
+    index: 'C3',
+    heading: 'Depth-First Search',
+    tags: ['DFS', 'backtracking', 'graph', 'interactive'],
+    eq: 'explore deep · backtrack on dead end',
   },
   '/greedy': {
     key: 'greedy',
@@ -196,6 +247,10 @@ export const LABS = {
     complexity: 'O(n log n)',
     formula: 'sort by end; keep task if start >= last_end',
     accent: '#22d3ee',
+    index: 'C4',
+    heading: 'Greedy Scheduling',
+    tags: ['greedy', 'scheduling', 'optimization', 'interactive'],
+    eq: 'keep if start ≥ last end',
   },
   '/fourier-transform': {
     key: 'fouriertransform',
@@ -209,6 +264,10 @@ export const LABS = {
     complexity: 'O(N log N) (FFT)',
     formula: 'X(k) = sum_{n=0..N-1} x_n * e^(-2 * pi * i * k * n / N)',
     accent: '#c8ff00',
+    index: '02-1',
+    heading: 'Fourier Transform',
+    tags: ['signal', 'spectrum', 'DFT', 'interactive'],
+    eq: 'X(f) = Σ g(t)·e^(-2πift)',
   },
   '/sorting': {
     key: 'sorting',
@@ -222,6 +281,9 @@ export const LABS = {
     complexity: 'O(n^2) vs O(n log n)',
     formula: 'merge sort: T(n) = 2 * T(n/2) + O(n)',
     accent: '#fbbf24',
+    index: 'S-01',
+    heading: 'Sorting',
+    tags: ['sorting', 'comparisons', 'divide & conquer', 'interactive'],
   },
   '/problems/knapsack': {
     key: 'knapsack',
@@ -235,6 +297,10 @@ export const LABS = {
     complexity: 'O(N * W)',
     formula: 'dp[i][w] = max(dp[i-1][w], dp[i-1][w - w_i] + v_i)',
     accent: '#22d3ee',
+    index: 'P1',
+    heading: 'Knapsack',
+    tags: ['DP', 'knapsack', 'BOJ 12865', 'interactive'],
+    eq: 'dp[i][w] = max(dp[i-1][w], dp[i-1][w-wᵢ]+vᵢ)',
   },
   '/problems/classroom': {
     key: 'classroom',
@@ -248,6 +314,10 @@ export const LABS = {
     complexity: 'O(n log n)',
     formula: 'if min_heap.top() <= start: reuse room; else open new room',
     accent: '#22d3ee',
+    index: 'P2',
+    heading: 'Classroom Assignment',
+    tags: ['greedy', 'min-heap', 'BOJ 11000', 'interactive'],
+    eq: 'reuse if min(roomEnd) ≤ start, else open new room',
   },
 }
 

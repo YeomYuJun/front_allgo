@@ -74,9 +74,9 @@ function applyPreset(p) {
 
 <template>
   <AlgorithmLayout
-    index="02-1" title="Fourier Transform"
+    :index="content.index" :title="content.heading"
     :subtitle="content.subtitle"
-    :tags="['signal', 'spectrum', 'DFT', 'interactive']" eq="X(f) = Σ g(t)·e^(-2πift)">
+    :tags="content.tags" :eq="content.eq">
     <template #viewport>
       <AlgoViewport>
         <template #expr>winding machine + DFT</template>

@@ -207,9 +207,9 @@ function applyPreset(p) {
 
 <template>
   <AlgorithmLayout
-    index="09" title="Double Pendulum"
+    :index="content.index" :title="content.heading"
     :subtitle="content.subtitle"
-    :tags="['chaos', 'dynamics', 'sensitivity']" eq="θ̈ = ƒ(θ₁, θ₂, ω)">
+    :tags="content.tags" :eq="content.eq">
     <template #viewport>
       <AlgoViewport>
         <template #expr>double pendulum</template>

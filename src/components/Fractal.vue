@@ -142,9 +142,9 @@ const readoutItems = computed(() => [
 
 <template>
   <AlgorithmLayout
-    index="03" title="Fractal"
+    :index="content.index" :title="content.heading"
     :subtitle="content.subtitle"
-    :tags="['fractal', 'escape-time', 'complex', 'interactive']" eq="z -> z^2 + c">
+    :tags="content.tags" :eq="content.eq">
     <template #viewport>
       <AlgoViewport hint="드래그로 이동 · 스크롤로 딥 줌 · 더블클릭 줌인">
         <template #expr>{{ type }} · {{ maxIter }} iter</template>

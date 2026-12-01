@@ -177,9 +177,9 @@ const readoutItems = computed(() => {
 
 <template>
   <AlgorithmLayout
-    index="04" title="Monte Carlo"
+    :index="content.index" :title="content.heading"
     :subtitle="content.subtitle"
-    :tags="['probability', 'sampling']" eq="π ≈ 4·(inside/total)">
+    :tags="content.tags" :eq="content.eq">
     <template #viewport>
       <AlgoViewport>
         <template #expr>∫∫_R f(x,y) dA</template>

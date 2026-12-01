@@ -74,9 +74,9 @@ function applyPreset(p) {
 
 <template>
   <AlgorithmLayout
-    index="C4" title="Greedy Scheduling"
+    :index="content.index" :title="content.heading"
     :subtitle="content.subtitle"
-    :tags="['greedy', 'scheduling', 'optimization', 'interactive']" eq="keep if start ≥ last end">
+    :tags="content.tags" :eq="content.eq">
     <template #viewport>
       <AlgoViewport hint="일시정지 상태에서 캔버스를 클릭하면 한 스텝씩 진행합니다">
         <template #expr>{{ stat.strategy }}</template>

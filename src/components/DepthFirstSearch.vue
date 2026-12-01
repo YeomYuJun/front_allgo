@@ -96,9 +96,9 @@ function applyPreset(p) {
 
 <template>
   <AlgorithmLayout
-    index="C3" title="Depth-First Search"
+    :index="content.index" :title="content.heading"
     :subtitle="content.subtitle"
-    :tags="['DFS', 'backtracking', 'graph', 'interactive']" eq="explore deep · backtrack on dead end">
+    :tags="content.tags" :eq="content.eq">
     <template #viewport>
       <AlgoViewport hint="드래그로 벽을 그리고, Start/Goal 툴로 끝점을 옮겨 보세요">
         <template #expr>stack-based DFS</template>

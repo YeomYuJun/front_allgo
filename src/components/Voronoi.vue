@@ -208,9 +208,9 @@ useLabHotkeys({
 
 <template>
   <AlgorithmLayout
-    index="10" title="Voronoi Diagram"
+    :index="content.index" :title="content.heading"
     :subtitle="content.subtitle"
-    :tags="['geometry', 'spatial', 'Delaunay', 'interactive']" eq="V(pᵢ) = { x : |x−pᵢ| ≤ |x−pⱼ| }">
+    :tags="content.tags" :eq="content.eq">
     <template #viewport>
       <AlgoViewport size="tall" hint="빈 곳을 클릭해 사이트를 추가하고, 드래그로 옮겨 보세요">
         <template #expr>{{ metric === 'euclid' ? 'Euclidean' : 'Manhattan' }} · {{ siteCountText }} sites</template>

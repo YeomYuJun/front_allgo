@@ -196,9 +196,9 @@ const readoutItems = computed(() => [{ k: 'particles', v: count.value, acc: true
 
 <template>
   <AlgorithmLayout
-    index="06" title="Perlin Flow Field"
+    :index="content.index" :title="content.heading"
     :subtitle="content.subtitle"
-    :tags="['noise', 'procedural', 'vector field', 'particles']" eq="θ(x,y) = noise(x,y)·2π">
+    :tags="content.tags" :eq="content.eq">
     <template #viewport>
       <AlgoViewport size="tall" hint="드래그로 바람을 일으켜 입자를 밀어 보세요">
         <template #expr>flow field · {{ count }} particles</template>

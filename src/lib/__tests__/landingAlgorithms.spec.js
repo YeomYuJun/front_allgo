@@ -19,7 +19,7 @@ describe('landingAlgorithms', () => {
     expect(ALGOS[ALGOS.indexOf(dft) - 1].key).toBe('fourier')
   })
 
-  it('applies domain themes: classic four cyan, montecarlo and sorting amber, rest lime fallback', () => {
+  it('applies domain themes: classic four and fourier/dft/lissajous cyan, montecarlo and sorting amber, rest lime fallback', () => {
     const classics = ALGOS.filter((a) => a.classic)
     expect(classics.map((a) => a.key)).toEqual(['bfs', 'dp', 'dfs', 'greedy'])
     for (const a of classics) {
@@ -29,7 +29,9 @@ describe('landingAlgorithms', () => {
     }
     expect(ALGOS.find((a) => a.key === 'montecarlo').theme).toBe('amber')
     expect(SORTS[0].theme).toBe('amber')
-    for (const a of ALGOS.filter((x) => !x.classic && x.key !== 'montecarlo')) {
+    const waves = ['fourier', 'fouriertransform', 'lissajous']
+    for (const k of waves) expect(ALGOS.find((a) => a.key === k).theme).toBe('cyan')
+    for (const a of ALGOS.filter((x) => !x.classic && x.key !== 'montecarlo' && !waves.includes(x.key))) {
       expect(a.theme).toBeUndefined()
     }
   })

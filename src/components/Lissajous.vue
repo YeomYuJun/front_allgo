@@ -199,9 +199,9 @@ const readoutItems = computed(() => [
 
 <template>
   <AlgorithmLayout
-    index="08" title="Lissajous Figures"
+    :index="content.index" :title="content.heading"
     :subtitle="content.subtitle"
-    :tags="['parametric', 'harmonic', 'oscilloscope']" eq="x = sin(at+δ), y = sin(bt)">
+    :tags="content.tags" :eq="content.eq">
     <template #viewport>
       <AlgoViewport size="tall">
         <template #expr>x-osc × y-osc</template>
