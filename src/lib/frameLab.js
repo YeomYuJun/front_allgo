@@ -78,6 +78,14 @@ export function createFrameLab(canvas, opts = {}) {
       emit()
     },
     reset() { playing = false; head = 0; phase = 'idle'; emit() },
+    // 재생 위치를 n 프레임 적용 상태로 옮기고 멈춘다. 0 이면 idle, 끝이면 done
+    seek(n) {
+      playing = false
+      const to = Math.max(0, Math.min(frames.length, Math.trunc(Number(n)) || 0))
+      head = to
+      phase = to === 0 ? 'idle' : to >= frames.length ? 'done' : 'run'
+      emit()
+    },
     setSpeed(v) { st.speed = v },
     dispose() {
       alive = false

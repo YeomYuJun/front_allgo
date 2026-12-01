@@ -1,0 +1,408 @@
+// 추적 뷰 어휘(1차 11종)의 동사, 인자 이름, shape 키와 그 검사.
+// runtime.js(기록 시점)와 게이트 C(기록 전체 검사)가 같은 validateFrame 을 쓴다.
+// Worker 안에서도 돌도록 DOM, import.meta, 다른 앱 모듈을 참조하지 않는다.
+
+export const SCHEMA_ID = 'agm-trace/1'
+
+// 범례 순서이기도 하다(done, candidate, active, compare, path, reject)
+export const TAGS = ['done', 'candidate', 'active', 'compare', 'path', 'reject']
+const TAG_SET = new Set(TAGS)
+
+export const LIMITS = {
+  maxFrames: 10000,
+  maxBytes: 5 * 1024 * 1024,
+  maxArrayValue: 64,
+  maxString: 200,
+  maxViews: 12,
+  maxViolations: 50,
+  maxArray1d: 4096,
+  maxGridSide: 512,
+  maxGridCells: 65536,
+  maxHeap: 1024,
+  maxGroupOps: 256,
+}
+
+// 인자 종류: idx(정수 인덱스), cell([r, c]), val(값), key(식별자), tag, num(유한 수), text(문자열), ptr(포인터 위치)
+// 이름 뒤 '?' 는 생략 가능. args 의 v 는 뷰 id 라서 인자 이름으로 쓰지 않는다(간선 끝점은 from, to)
+export const VIEW_TYPES = {
+  array1d: {
+    shape: { size: 'size1d', title: 'title', chars: 'bool', fill: 'val' },
+    required: ['size'],
+    verbs: {
+      set: ['at:idx', 'value:val'],
+      mark: ['at:idx', 'tag:tag'],
+      unmark: ['at:idx'],
+      swap: ['i:idx', 'j:idx'],
+      pointer: ['name:key', 'at:ptr'],
+    },
+  },
+  array2d: {
+    shape: { rows: 'side', cols: 'side', title: 'title', fill: 'val', wall: 'val' },
+    required: ['rows', 'cols'],
+    verbs: {
+      set: ['at:cell', 'value:val'],
+      mark: ['at:cell', 'tag:tag'],
+      unmark: ['at:cell'],
+    },
+  },
+  graph: {
+    shape: { title: 'title', directed: 'bool' },
+    required: [],
+    verbs: {
+      node: ['id:key', 'label?:val'],
+      edge: ['from:key', 'to:key', 'w?:val'],
+      visit: ['id:key'],
+      relax: ['from:key', 'to:key', 'value:val'],
+      mark: ['target:keyOrEdge', 'tag:tag'],
+    },
+  },
+  tree: {
+    shape: { title: 'title' },
+    required: [],
+    verbs: {
+      child: ['parent:keyOrNull', 'id:key', 'label?:val'],
+      enter: ['id:key'],
+      exit: ['id:key', 'value?:val'],
+      mark: ['id:key', 'tag:tag'],
+    },
+  },
+  stack: {
+    shape: { title: 'title' },
+    required: [],
+    verbs: { push: ['value:val'], pop: [] },
+  },
+  queue: {
+    shape: { title: 'title' },
+    required: [],
+    verbs: { pushBack: ['value:val'], pushFront: ['value:val'], popFront: [], popBack: [] },
+  },
+  heap: {
+    shape: { capacity: 'heapCap', title: 'title' },
+    required: ['capacity'],
+    verbs: {
+      set: ['at:idx', 'value:val'],
+      swap: ['i:idx', 'j:idx'],
+      size: ['n:heapSize'],
+    },
+  },
+  map: {
+    shape: { title: 'title' },
+    required: [],
+    verbs: {
+      put: ['key:key', 'value?:val'],
+      remove: ['key:key'],
+      mark: ['key:key', 'tag:tag'],
+    },
+  },
+  scalars: {
+    shape: { title: 'title' },
+    required: [],
+    verbs: { set: ['name:key', 'value:val'] },
+  },
+  intervals: {
+    shape: { title: 'title', min: 'num', max: 'num' },
+    required: [],
+    verbs: {
+      add: ['id:key', 's:num', 'e:num'],
+      mark: ['id:key', 'tag:tag'],
+      sweep: ['x:num'],
+    },
+  },
+  log: {
+    shape: { title: 'title' },
+    required: [],
+    verbs: { write: ['text:text'] },
+  },
+}
+
+// __t 에 붙는 동사 이름 전체(유형 간 중복 제거)
+export const VERB_NAMES = [...new Set(Object.values(VIEW_TYPES).flatMap((t) => Object.keys(t.verbs)))]
+
+// 삽입 목록의 call 이 부를 수 있는 메서드. __verify, __l 은 기계만 넣는다
+export const CALLABLE = new Set(['view', 'begin', 'end', ...VERB_NAMES])
+
+// 단건 위반. code 는 게이트 C 보고와 LLM 수정 요청에 그대로 쓴다
+export class TraceViolation extends Error {
+  constructor(code, message, detail) {
+    super(message)
+    this.name = 'TraceViolation'
+    this.code = code
+    this.detail = detail || null
+  }
+}
+
+function fail(code, message, detail) { throw new TraceViolation(code, message, detail) }
+
+function parseParam(p) {
+  const [rawName, kind] = p.split(':')
+  const optional = rawName.endsWith('?')
+  return { name: optional ? rawName.slice(0, -1) : rawName, kind, optional }
+}
+
+const PARAMS = {}
+for (const [type, def] of Object.entries(VIEW_TYPES)) {
+  PARAMS[type] = {}
+  for (const [verb, list] of Object.entries(def.verbs)) PARAMS[type][verb] = list.map(parseParam)
+}
+
+export function paramsOf(type, verb) { return PARAMS[type]?.[verb] || null }
+
+/* 값 정규화: BigInt 는 십진 문자열로, 배열은 원소별로. 허용하지 않는 형태면 undefined */
+export function normalizeValue(v, depth = 0) {
+  const t = typeof v
+  if (v === null) return null
+  if (t === 'number' || t === 'boolean') return v
+  if (t === 'bigint') return v.toString(10)
+  if (t === 'string') return v.length <= LIMITS.maxString ? v : undefined
+  if (Array.isArray(v) && depth === 0) {
+    if (v.length > LIMITS.maxArrayValue) return undefined
+    const out = new Array(v.length)
+    for (let i = 0; i < v.length; i++) {
+      const n = normalizeValue(v[i], 1)
+      if (n === undefined) return undefined
+      out[i] = n
+    }
+    return out
+  }
+  return undefined
+}
+
+function normalizeKey(v) {
+  if (typeof v === 'string') return v.length <= LIMITS.maxString ? v : undefined
+  if (typeof v === 'number') return Number.isFinite(v) ? v : undefined
+  if (typeof v === 'bigint') return v.toString(10)
+  return undefined
+}
+
+function toInt(v) {
+  if (typeof v === 'bigint') return v >= BigInt(Number.MIN_SAFE_INTEGER) && v <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(v) : NaN
+  return v
+}
+
+/* 뷰 크기(shape)에 대한 인덱스 검사가 필요한 인자 종류 */
+function checkArg(kind, value, decl, verbLabel, name) {
+  const where = `${verbLabel} ${name}`
+  switch (kind) {
+    case 'val': {
+      const n = normalizeValue(value)
+      if (n === undefined) fail('BAD_VALUE', `${where}: value must be number, string(<=${LIMITS.maxString}), boolean, BigInt, null or an array of <=${LIMITS.maxArrayValue} of those`)
+      return n
+    }
+    case 'key': {
+      const n = normalizeKey(value)
+      if (n === undefined) fail('BAD_VALUE', `${where}: id must be a string, finite number or BigInt`)
+      return n
+    }
+    case 'keyOrNull':
+      return value === null || value === undefined ? null : checkArg('key', value, decl, verbLabel, name)
+    case 'keyOrEdge':
+      if (Array.isArray(value)) {
+        if (value.length !== 2) fail('BAD_VALUE', `${where}: edge target must be [u, v]`)
+        return [checkArg('key', value[0], decl, verbLabel, name), checkArg('key', value[1], decl, verbLabel, name)]
+      }
+      return checkArg('key', value, decl, verbLabel, name)
+    case 'tag':
+      if (!TAG_SET.has(value)) fail('BAD_TAG', `${where}: tag must be one of ${TAGS.join(', ')}`)
+      return value
+    case 'num': {
+      const n = typeof value === 'bigint' ? Number(value) : value
+      if (typeof n !== 'number' || !Number.isFinite(n)) fail('BAD_VALUE', `${where}: must be a finite number`)
+      return n
+    }
+    case 'text':
+      if (typeof value !== 'string') fail('BAD_VALUE', `${where}: must be a string`)
+      if (value.length > LIMITS.maxString) fail('BAD_VALUE', `${where}: longer than ${LIMITS.maxString}`)
+      return value
+    case 'idx': {
+      const i = toInt(value)
+      const max = decl.type === 'heap' ? decl.capacity : decl.size
+      if (!Number.isInteger(i)) fail('BAD_INDEX', `${where}: index must be an integer`)
+      if (i < 0 || i >= max) fail('OUT_OF_RANGE', `${where}: index ${i} outside 0..${max - 1}`, { at: i })
+      return i
+    }
+    case 'ptr': {
+      if (value === null) return null
+      const i = toInt(value)
+      if (!Number.isInteger(i)) fail('BAD_INDEX', `${where}: pointer must be an integer or null`)
+      if (i < -1 || i > decl.size) fail('OUT_OF_RANGE', `${where}: pointer ${i} outside -1..${decl.size}`, { at: i })
+      return i
+    }
+    case 'cell': {
+      if (!Array.isArray(value) || value.length !== 2) fail('BAD_INDEX', `${where}: must be [row, col]`)
+      const r = toInt(value[0]), c = toInt(value[1])
+      if (!Number.isInteger(r) || !Number.isInteger(c)) fail('BAD_INDEX', `${where}: row and col must be integers`)
+      if (r < 0 || r >= decl.rows || c < 0 || c >= decl.cols) {
+        fail('OUT_OF_RANGE', `${where}: [${r}, ${c}] outside ${decl.rows}x${decl.cols}`, { at: [r, c] })
+      }
+      return [r, c]
+    }
+    case 'heapSize': {
+      const n = toInt(value)
+      if (!Number.isInteger(n)) fail('BAD_INDEX', `${where}: size must be an integer`)
+      if (n < 0 || n > decl.capacity) fail('OUT_OF_RANGE', `${where}: size ${n} outside 0..${decl.capacity}`, { at: n })
+      return n
+    }
+    default:
+      fail('BAD_ARGS', `${where}: unknown parameter kind ${kind}`)
+  }
+}
+
+/* 동사 호출의 위치 인자를 이름 붙은 args 로 바꾸고 검사한다. 반환: args 객체 */
+export function buildArgs(decl, verb, positional) {
+  const params = paramsOf(decl.type, verb)
+  if (!params) fail('BAD_VERB', `${verb} is not a verb of ${decl.type} (view '${decl.id}')`)
+  const label = `${decl.type}.${verb}`
+  const required = params.filter((p) => !p.optional).length
+  positional = positional.slice()
+  while (positional.length > required && positional[positional.length - 1] === undefined) positional.pop()
+  if (positional.length < required || positional.length > params.length) {
+    fail('BAD_ARGS', `${label} takes ${required === params.length ? required : `${required}-${params.length}`} argument(s) after the view id, got ${positional.length}`)
+  }
+  const args = { v: decl.id }
+  params.forEach((p, i) => {
+    if (i >= positional.length) return
+    args[p.name] = checkArg(p.kind, positional[i], decl, label, p.name)
+  })
+  return args
+}
+
+/* __t.view(id, type, shape) 검사. 반환: meta.views 에 들어갈 선언 */
+export function buildViewDecl(id, type, shape) {
+  if (typeof id !== 'string' || !id || id.length > 40) fail('BAD_SHAPE', 'view id must be a non-empty string of <=40 chars')
+  const def = VIEW_TYPES[type]
+  if (!def) fail('UNKNOWN_TYPE', `unknown view type '${type}'. Allowed: ${Object.keys(VIEW_TYPES).join(', ')}`)
+  if (shape !== undefined && (shape === null || typeof shape !== 'object' || Array.isArray(shape))) {
+    fail('BAD_SHAPE', `view '${id}': shape must be an object`)
+  }
+  const s = shape || {}
+  const decl = { id, type }
+  for (const key of Object.keys(s)) {
+    const kind = def.shape[key]
+    if (!kind) fail('BAD_SHAPE', `view '${id}': unknown shape key '${key}' for ${type}. Allowed: ${Object.keys(def.shape).join(', ')}`)
+    decl[key] = shapeValue(id, key, kind, s[key])
+  }
+  for (const key of def.required) {
+    if (decl[key] === undefined) fail('BAD_SHAPE', `view '${id}': ${type} needs shape.${key}`)
+  }
+  if (type === 'array2d' && decl.rows * decl.cols > LIMITS.maxGridCells) {
+    fail('SHAPE_TOO_LARGE', `view '${id}': ${decl.rows}x${decl.cols} exceeds ${LIMITS.maxGridCells} cells`)
+  }
+  if (type === 'intervals' && decl.min !== undefined && decl.max !== undefined && decl.min >= decl.max) {
+    fail('BAD_SHAPE', `view '${id}': min must be less than max`)
+  }
+  return decl
+}
+
+function shapeValue(id, key, kind, raw) {
+  const where = `view '${id}' shape.${key}`
+  const int = (max) => {
+    const n = toInt(raw)
+    if (!Number.isInteger(n) || n < 1) fail('BAD_SHAPE', `${where} must be a positive integer`)
+    if (n > max) fail('SHAPE_TOO_LARGE', `${where} ${n} exceeds ${max}`)
+    return n
+  }
+  switch (kind) {
+    case 'size1d': return int(LIMITS.maxArray1d)
+    case 'side': return int(LIMITS.maxGridSide)
+    case 'heapCap': return int(LIMITS.maxHeap)
+    case 'title':
+      if (typeof raw !== 'string' || raw.length > 60) fail('BAD_SHAPE', `${where} must be a string of <=60 chars`)
+      return raw
+    case 'bool':
+      if (typeof raw !== 'boolean') fail('BAD_SHAPE', `${where} must be a boolean`)
+      return raw
+    case 'num': {
+      const n = typeof raw === 'bigint' ? Number(raw) : raw
+      if (typeof n !== 'number' || !Number.isFinite(n)) fail('BAD_SHAPE', `${where} must be a finite number`)
+      return n
+    }
+    case 'val': {
+      const n = normalizeValue(raw)
+      if (n === undefined || Array.isArray(n)) fail('BAD_SHAPE', `${where} must be a single value`)
+      return n
+    }
+    default: fail('BAD_SHAPE', `${where}: unknown kind`)
+  }
+}
+
+function sameDecl(a, b) {
+  const ka = Object.keys(a), kb = Object.keys(b)
+  return ka.length === kb.length && ka.every((k) => a[k] === b[k])
+}
+
+/* 같은 id 재선언은 내용이 같으면 허용(함수 안 선언이 여러 번 실행되는 경우) */
+export function mergeViewDecl(declsById, decl) {
+  const prev = declsById.get(decl.id)
+  if (prev) {
+    if (!sameDecl(prev, decl)) fail('VIEW_REDECLARED', `view '${decl.id}' declared again with a different type or shape`)
+    return false
+  }
+  if (declsById.size >= LIMITS.maxViews) fail('TOO_MANY_VIEWS', `at most ${LIMITS.maxViews} views`)
+  declsById.set(decl.id, decl)
+  return true
+}
+
+/* 기록된 프레임 1개 검사(게이트 C 의 기록 스키마). group 은 안의 op 을 하나씩 본다 */
+export function validateFrame(frame, declsById) {
+  if (!frame || typeof frame.op !== 'string' || !frame.args || typeof frame.args !== 'object') {
+    fail('BAD_FRAME', 'frame needs op and args')
+  }
+  if (frame.op === 'group') {
+    const ops = frame.args.ops
+    if (!Array.isArray(ops) || !ops.length) fail('BAD_FRAME', 'group frame needs a non-empty ops array')
+    for (const sub of ops) {
+      if (sub.op === 'group') fail('BAD_FRAME', 'group frames do not nest')
+      validateFrame(sub, declsById)
+    }
+    return
+  }
+  const dot = frame.op.indexOf('.')
+  const type = frame.op.slice(0, dot), verb = frame.op.slice(dot + 1)
+  const decl = declsById.get(frame.args.v)
+  if (!decl) fail('UNKNOWN_VIEW', `view '${frame.args.v}' was not declared with __t.view`)
+  if (decl.type !== type) fail('BAD_VERB', `op ${frame.op} does not match view '${decl.id}' of type ${decl.type}`)
+  const params = paramsOf(type, verb)
+  if (!params) fail('BAD_VERB', `${verb} is not a verb of ${type}`)
+  const positional = []
+  for (const p of params) {
+    if (!(p.name in frame.args)) {
+      if (p.optional) break
+      fail('BAD_ARGS', `${frame.op} is missing ${p.name}`)
+    }
+    positional.push(frame.args[p.name])
+  }
+  buildArgs(decl, verb, positional)
+}
+
+/* 봉투 전체 검사. 반환: 위반 목록(최대 maxViolations) */
+export function validateTrace(envelope) {
+  const out = []
+  const declsById = new Map()
+  try {
+    for (const v of envelope?.meta?.views || []) mergeViewDecl(declsById, buildViewDecl(v.id, v.type, shapeOf(v)))
+  } catch (e) {
+    out.push(violationRecord(e, null))
+    return out
+  }
+  const frames = envelope?.frames || []
+  for (let i = 0; i < frames.length && out.length < LIMITS.maxViolations; i++) {
+    try { validateFrame(frames[i], declsById) } catch (e) { out.push(violationRecord(e, i)) }
+  }
+  return out
+}
+
+/* meta.views 의 선언에서 id, type 을 뺀 shape */
+export function shapeOf(decl) {
+  const s = {}
+  for (const [k, v] of Object.entries(decl)) if (k !== 'id' && k !== 'type') s[k] = v
+  return s
+}
+
+export function violationRecord(e, frameIndex, line) {
+  return {
+    code: e && e.code ? e.code : 'ERROR',
+    message: e && e.message ? e.message : String(e),
+    frame: frameIndex,
+    line: line === undefined ? null : line,
+  }
+}

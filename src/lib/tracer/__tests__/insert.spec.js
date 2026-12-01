@@ -1,0 +1,105 @@
+import { describe, it, expect } from 'vitest'
+import { instrument } from '../insert.js'
+import { createTracer } from '../runtime.js'
+import { validateTrace } from '../schema.js'
+
+const SOLUTION = [
+  "const [n, k] = [3, 4];",
+  "const w = [1, 2, 3], val = [10, 15, 40];",
+  "const dp = Array.from({ length: n + 1 }, () => new Array(k + 1).fill(0));",
+  "for (let i = 1; i <= n; i++) {",
+  "  for (let c = 0; c <= k; c++) {",
+  "    dp[i][c] = dp[i - 1][c];",
+  "    if (c >= w[i - 1]) dp[i][c] = Math.max(dp[i][c], dp[i - 1][c - w[i - 1]] + val[i - 1]);",
+  "  }",
+  "}",
+  "out.push(dp[n][k]);",
+].join('\n')
+
+const PLAN = {
+  insertions: [
+    { afterLine: 3, call: "__t.view('dp', 'array2d', { rows: n + 1, cols: k + 1, fill: 0, title: 'dp[i][c]' })" },
+    { afterLine: 7, call: "__t.set('dp', [i, c], dp[i][c])" },
+  ],
+  notes: [{ afterLine: 7, text: 'take or skip item i' }],
+  verify: [{ id: 'dp', bind: 'dp' }],
+}
+
+const run = (code) => {
+  const tracer = createTracer()
+  const out = []
+  new Function('__t', 'out', code)(tracer.__t, out)
+  return { env: tracer.envelope(), out }
+}
+
+const one = (source, ins) => instrument(source, { insertions: [ins] }).violations.map((v) => v.code)
+
+describe('tracer insert', () => {
+  it('inserts calls after the given lines, appends verify, and runs on the runtime', () => {
+    const res = instrument(SOLUTION, PLAN)
+    expect(res.violations).toEqual([])
+    expect(res.verifyTargets).toEqual(['dp'])
+    const lines = res.code.split('\n')
+    expect(lines[3]).toBe("__t.__l(3); __t.view('dp', 'array2d', { rows: n + 1, cols: k + 1, fill: 0, title: 'dp[i][c]' });")
+    // 삽입한 줄을 빼면 풀이 코드와 같다
+    expect(lines.filter((l) => !l.startsWith('__t.')).join('\n')).toBe(SOLUTION)
+
+    const { env, out } = run(res.code)
+    const plain = []
+    new Function('out', SOLUTION)(plain)
+    expect(out).toEqual(plain)
+    expect(env.violation).toBeUndefined()
+    expect(validateTrace(env)).toEqual([])
+    expect(env.frames.length).toBe(15)
+    expect(env.frames[0].line).toBe(7)
+    expect(env.meta.verify).toEqual([{ id: 'dp', ok: true }])
+    expect(env.meta.unverifiedViews).toEqual([])
+  })
+
+  it('rejects a call that is not a single __t method call', () => {
+    expect(one(SOLUTION, { afterLine: 3, call: "console.log(dp)" })).toEqual(['BAD_CALL'])
+    expect(one(SOLUTION, { afterLine: 3, call: "__t.set('dp', [0, 0], 1); __t.set('dp', [0, 1], 1)" })).toEqual(['BAD_CALL'])
+    expect(one(SOLUTION, { afterLine: 3, call: "__t.__verify('dp', dp)" })).toEqual(['BAD_CALL'])
+    expect(one(SOLUTION, { afterLine: 3, call: "__t['set']('dp', [0, 0], 1)" })).toEqual(['BAD_CALL'])
+  })
+
+  it('rejects arguments that call, assign or increment', () => {
+    expect(one(SOLUTION, { afterLine: 7, call: "__t.set('dp', [i, c], Math.max(1, 2))" })).toEqual(['IMPURE_ARG'])
+    expect(one(SOLUTION, { afterLine: 7, call: "__t.set('dp', [i, c], c = 1)" })).toEqual(['IMPURE_ARG'])
+    expect(one(SOLUTION, { afterLine: 7, call: "__t.set('dp', [i++, c], 1)" })).toEqual(['IMPURE_ARG'])
+  })
+
+  it('rejects a line that does not end a statement directly inside a block', () => {
+    const src = ['let x = 0;', 'if (x) { x = 1; }', 'if (x) {', '  x = 2;', '}', 'else { x = 3; }', 'const y = x +', '  1;'].join('\n')
+    const call = "__t.write('l', 'x')"
+    expect(one(src, { afterLine: 1, call })).toEqual([])
+    expect(one(src, { afterLine: 2, call })).toEqual([])
+    expect(one(src, { afterLine: 4, call })).toEqual([])
+    // '}' 다음 줄에 else 가 이어지는 줄, 여러 줄 식의 중간 줄
+    expect(one(src, { afterLine: 5, call })).toEqual(['BAD_POSITION'])
+    expect(one(src, { afterLine: 7, call })).toEqual(['BAD_POSITION'])
+    // 한 줄 블록 안 문장 뒤에 같은 줄의 '}' 가 남고 if 문은 다음 줄 else 로 이어진다
+    expect(one('if (x) { a(); }\nelse b();', { afterLine: 1, call })).toEqual(['BAD_POSITION'])
+  })
+
+  it('rejects a line number outside the source', () => {
+    expect(one(SOLUTION, { afterLine: 99, call: "__t.begin()" })).toEqual(['BAD_LINE'])
+  })
+
+  it('rejects source that does not parse', () => {
+    expect(one('for (', { afterLine: 0, call: "__t.begin()" })).toEqual(['PARSE_ERROR'])
+  })
+
+  it('rejects a plan without an insertions array and malformed notes', () => {
+    expect(instrument(SOLUTION, {}).violations.map((v) => v.code)).toEqual(['BAD_PLAN'])
+    const res = instrument(SOLUTION, { insertions: [], notes: [{ afterLine: 99, text: 'x' }, { afterLine: 7, text: '' }] })
+    expect(res.violations.map((v) => v.code)).toEqual(['BAD_NOTE', 'BAD_NOTE'])
+    expect(res.code).toBeNull()
+  })
+
+  it('does not verify views bound to non top-level variables', () => {
+    const res = instrument(SOLUTION, { insertions: [], verify: [{ id: 'row', bind: 'c' }] })
+    expect(res.unbound).toEqual(['row'])
+    expect(res.code).not.toContain('__verify')
+  })
+})

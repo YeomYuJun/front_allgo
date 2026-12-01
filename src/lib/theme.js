@@ -37,6 +37,30 @@ export function accentA(alpha) { return hexA(accent(), 0xb6e33a, alpha) }
 /* 바탕색의 알파 변형 (잔상 페이드 등) */
 export function bgA(alpha) { return hexA(bg(), 0x10151d, alpha) }
 
+/* 추적 뷰 tag 색. 키는 idle(tag 없음)과 schema.js 의 TAGS. 페이지 테마(data-theme)와 무관 */
+const ST_FALLBACK = {
+  idle: 0x151c27, done: 0x33404f, candidate: 0x54d0ff, active: 0xdce2ea,
+  compare: 0xffc857, path: 0xb6e33a, reject: 0xff5c5c,
+}
+
+function hex6(n) { return `#${n.toString(16).padStart(6, '0')}` }
+
+export function stColor(tag) {
+  const key = ST_FALLBACK[tag] === undefined ? 'idle' : tag
+  return tokenColor(`--st-${key}`, hex6(ST_FALLBACK[key]))
+}
+
+/* tag 색의 알파 변형 rgba 문자열 */
+export function stColorA(tag, alpha) {
+  const key = ST_FALLBACK[tag] === undefined ? 'idle' : tag
+  return hexA(stColor(key), ST_FALLBACK[key], alpha)
+}
+
+/* 보조 글자색과 외곽선. --line-2 는 rgba 값이라 그대로 반환한다 */
+export function fgDim() { return tokenColor('--fg-dim', '#a3aebd') }
+export function fgMute() { return tokenColor('--fg-mute', '#8592a3') }
+export function line2() { return tokenColor('--line-2', 'rgba(148,184,224,.18)') }
+
 /* Three.js용 숫자 컬러 (0xRRGGBB) */
 export function accentHex() {
   const hex = accent()
