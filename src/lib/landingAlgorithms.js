@@ -78,10 +78,14 @@ export const SORTS = [
 export const ALL_LABS = [...ALGOS, ...SORTS]
 
 // AI Problem Lab 은 랩 목록(ALL_LABS)과 프리렌더에 넣지 않는다.
-// 일일 예산과 개인정보처리방침 개정이 정해지기 전에는 개발 서버와 VITE_AI_LAB=on 빌드에서만 라우트와 카드를 낸다.
-export const AI_LAB_ENABLED = !!(import.meta.env && (import.meta.env.DEV || import.meta.env.VITE_AI_LAB === 'on'))
+// 모드: 개발 서버와 VITE_AI_LAB=on 은 'on'(라우트와 랜딩 카드), VITE_AI_LAB=hidden 은 'hidden'(라우트만), 그 밖은 ''(라우트 없음).
+// import.meta.env 를 직접 비교해야 빌드에서 상수로 접혀 꺼진 모드의 코드가 번들에서 빠진다.
+export const AI_LAB_MODE = import.meta.env.DEV || import.meta.env.VITE_AI_LAB === 'on'
+  ? 'on'
+  : import.meta.env.VITE_AI_LAB === 'hidden' ? 'hidden' : ''
+export const AI_LAB_ENABLED = AI_LAB_MODE !== ''
 
-export const AI_LABS = AI_LAB_ENABLED
+export const AI_LABS = AI_LAB_MODE === 'on'
   ? [{ key: 'ailab', idx: 'AI', name: 'AI Problem Lab', meta: 'Paste a problem, replay the verified solution step by step',
       tags: ['trace replay', 'browser sandbox'], route: '/ai-problem-lab',
       desc: 'A solution is written for the pasted problem, checked against brute force in this browser, then replayed as a trace.' }]

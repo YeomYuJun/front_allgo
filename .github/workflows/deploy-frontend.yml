@@ -43,6 +43,8 @@ jobs:
 
       # 4. Vue 프로덕션 빌드
       - name: Build Vue project
+        env:
+          VITE_AI_LAB: hidden
         run: |
           npm run build
           echo "✅ Vue build completed"
