@@ -4,7 +4,11 @@
 
 import { parse } from 'acorn'
 import { generate, fitsScale, STRESS_LADDER, IrError } from '../irGen.js'
-import { DEFAULT_LIMITS } from './formatGate.js'
+import { DEFAULT_LIMITS, constraintSource, runConstraintInputs } from './formatGate.js'
+
+// 입력 조건 검사가 있을 때 만들 무작위 후보 수와, 대조를 하려면 통과해야 하는 최소 수
+export const CONSTRAINT_CANDIDATES = 300
+export const CONSTRAINT_MIN_PASSED = 30
 
 export const EXAMPLE_TIMEOUT_MS = 2000
 export const STRESS_TIMEOUT_MS = 1000
@@ -190,7 +194,10 @@ export async function runSolutionGate({
   const warnings = []
   const stats = { examples: 0, bruteExamples: 0, stressExecuted: 0, stressSkippedRungs: [], maxRuns: 0 }
   const requiresGateD = needsGateD(ir, !!(solution && solution.usesBigInt))
-  const examplesOnly = Array.isArray(ir.unmodeledConstraints) && ir.unmodeledConstraints.length > 0
+  const unmodeled = Array.isArray(ir.unmodeledConstraints) && ir.unmodeledConstraints.length > 0
+  // 식으로 못 적은 조건이 있으면 check 를 통과한 무작위 입력만 쓰고, check 가 없거나 통과분이 적으면 예제만 대조한다
+  const checkSrc = unmodeled ? constraintSource(ir) : null
+  let examplesOnly = unmodeled && !checkSrc
   const checker = brute && brute.checker ? brute.checker : null
   let counterexample = null
   let who = null
@@ -240,20 +247,51 @@ export async function runSolutionGate({
   pass('examples', { solution: stats.examples, brute: stats.bruteExamples })
   if (examples.length === 1) warnings.push({ kind: 'single-example' })
 
+  // 입력 조건 검사로 무작위 후보를 거른다. pool[rung] 은 그 크기 구간에서 통과한 입력
+  let pool = null
+  if (checkSrc && brute) {
+    const per = splitCount(CONSTRAINT_CANDIDATES, STRESS_LADDER.length)
+    const cands = []
+    for (let rung = 0; rung < STRESS_LADDER.length; rung++) {
+      for (let k = 0; k < per[rung]; k++) {
+        try { cands.push({ rung, input: generate(ir, `${seed}:c${rung}:${k}`, STRESS_LADDER[rung]) }) } catch (e) {
+          return fail('stress', { rung, message: e instanceof IrError ? e.message : String(e && e.message) }, 'generator')
+        }
+      }
+    }
+    onProgress({ phase: 'constraint', done: 0, total: cands.length })
+    const r = await runConstraintInputs(run, checkSrc, cands.map((c) => c.input))
+    const passed = r.ok ? cands.filter((_, i) => r.results[i]) : []
+    stats.constraint = { generated: cands.length, passed: passed.length, error: r.ok ? null : r.error }
+    if (passed.length < CONSTRAINT_MIN_PASSED) {
+      examplesOnly = true
+      warnings.push({ kind: 'constraint-check-few', generated: cands.length, passed: passed.length })
+    } else {
+      pool = STRESS_LADDER.map((_, rung) => passed.filter((c) => c.rung === rung).map((c) => c.input))
+    }
+  }
+
   if (examplesOnly) {
     warnings.push({ kind: 'examples-only', constraints: ir.unmodeledConstraints })
   } else {
     // 스트레스 비교
     if (brute) {
-      const per = splitCount(stressCount, STRESS_LADDER.length)
+      const per = pool
+        ? pool.map((xs, rung) => Math.min(xs.length, splitCount(stressCount, STRESS_LADDER.length)[rung]))
+        : splitCount(stressCount, STRESS_LADDER.length)
+      // 거른 입력으로 대조할 때는 통과분 수가 기준이다(30 이상이면 대조한다)
+      const required = pool ? Math.min(minExecuted, CONSTRAINT_MIN_PASSED) : minExecuted
       const mismatches = []
       for (let rung = 0; rung < STRESS_LADDER.length && mismatches.length < mismatchCap; rung++) {
         const scale = STRESS_LADDER[rung]
         for (let k = 0; k < per[rung] && mismatches.length < mismatchCap; k++) {
           onProgress({ phase: 'stress', done: stats.stressExecuted, total: stressCount })
           let input
-          try { input = generate(ir, `${seed}:s${rung}:${k}`, scale) } catch (e) {
-            return fail('stress', { rung, message: e instanceof IrError ? e.message : String(e && e.message) }, 'generator')
+          if (pool) input = pool[rung][k]
+          else {
+            try { input = generate(ir, `${seed}:s${rung}:${k}`, scale) } catch (e) {
+              return fail('stress', { rung, message: e instanceof IrError ? e.message : String(e && e.message) }, 'generator')
+            }
           }
           const b = await run('js', { code: brute.code, stdin: input, timeoutMs: STRESS_TIMEOUT_MS, seed })
           if (b.status === 'timeout') { stats.stressSkippedRungs.push({ rung, scale, at: k }); break }
@@ -271,7 +309,7 @@ export async function runSolutionGate({
         counterexample = { input: clip(m.input), brute: clip(m.brute), solution: clip(m.solution), who: m.who, status: m.status || 'wrong' }
         return fail('stress', { mismatches: mismatches.length, executed: stats.stressExecuted }, m.who)
       }
-      if (stats.stressExecuted < minExecuted) return fail('stress', { reason: 'too-few-executed', executed: stats.stressExecuted, required: minExecuted }, 'brute')
+      if (stats.stressExecuted < required) return fail('stress', { reason: 'too-few-executed', executed: stats.stressExecuted, required }, 'brute')
       pass('stress', { executed: stats.stressExecuted })
     }
 
@@ -284,6 +322,14 @@ export async function runSolutionGate({
       try { input = generate(ir, `${seed}:max:${shape}`, 1, { shape, counts: 'max' }) } catch (e) {
         warnings.push({ kind: 'max-input-not-generated', shape, message: e instanceof IrError ? `${e.code}: ${e.message}` : String(e && e.message) })
         continue
+      }
+      // 입력 조건 검사가 있으면 통과한 최대 입력만 실행한다
+      if (checkSrc) {
+        const c = await runConstraintInputs(run, checkSrc, [input], limit)
+        if (!c.ok || !c.results[0]) {
+          warnings.push({ kind: 'max-input-filtered', shape })
+          continue
+        }
       }
       const r = await run('js', { code: solution.code, stdin: input, timeoutMs: limit, seed })
       stats.maxRuns++

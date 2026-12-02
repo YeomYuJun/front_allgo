@@ -16,7 +16,7 @@ import { createFrameLab } from '../lib/frameLab.js'
 import { createGenericRenderer } from '../lib/traceViews/genericRenderer.js'
 
 // AI Problem Lab: 문제 입력 -> 단계 진행 -> 실행 기록 재생(docs/10, docs/12 4~6절).
-// 개발 서버에서 ?fake=ok|repair|fail|trace|none 을 붙이면 allgomath-ai 대신 가짜 응답을 쓴다.
+// 개발 서버에서 ?fake=ok|repair|fail|trace|none|escalate|revise 를 붙이면 allgomath-ai 대신 가짜 응답을 쓴다.
 // 가짜 모듈은 개발 빌드에서만 동적으로 불러오므로 운영 번들에 들어가지 않는다.
 const fakeScenario = import.meta.env.DEV && typeof location !== 'undefined' ? new URLSearchParams(location.search).get('fake') : null
 const demo = ref(null)
@@ -263,10 +263,17 @@ watch(canvasRef, (el, old) => {
 watch(() => S.envelopes, (envs) => {
   replayStarted = false
   if (!envs.length) return
+  // focusSample 은 예제 번호다. 상한을 넘은 예제는 목록에서 빠지므로 meta.sample 로 찾는다
   const focus = S.plan && Number.isInteger(S.plan.focusSample) ? S.plan.focusSample : 0
-  sample.value = Math.min(Math.max(0, focus), envs.length - 1)
+  const at = envs.findIndex((e) => sampleNo(e, -1) === focus)
+  sample.value = at >= 0 ? at : 0
   if (lab) lab.setTrace(envs[sample.value])
 })
+
+// 기록의 예제 번호(0부터). 옛 기록에 meta.sample 이 없으면 목록 위치를 쓴다
+function sampleNo(env, i) {
+  return env && env.meta && Number.isInteger(env.meta.sample) ? env.meta.sample : i
+}
 
 function chooseSample(i) {
   sample.value = i
@@ -384,6 +391,8 @@ const vhead = computed(() => {
     const ic = intCheck.value
     const base = `예제 ${B.stats.examples}/${n}${B.examplesOnly ? ' · 예제 대조만' : ` · 무작위 입력 ${B.stats.stressExecuted}건 일치`}`
     if (ic === 'mismatch') return { tone: 'warn', text: `확인 필요 · ${base}${INT_CHECK_TEXT[ic]}` }
+    // 예제만 대조한 풀이는 무작위 대조까지 한 풀이와 머리말을 나눈다
+    if (B.examplesOnly) return { tone: 'warn', text: `예제만 통과 · ${base}${ic ? INT_CHECK_TEXT[ic] : ''}` }
     return { tone: ic === 'unchecked' ? 'warn' : 'ok', text: `실행 검증됨 · ${base}${ic ? INT_CHECK_TEXT[ic] : ''}` }
   }
   if (S.phase === 'ended') return { tone: 'bad', text: S.end && S.end.kind === 'unverified' ? '검증 실패' : '종료' }
@@ -399,6 +408,9 @@ const WARN_TEXT = {
   'missing-content': '지문에 수식이나 그림이 빠진 흔적이 있습니다.',
   'max-input-not-generated': '최대 크기 입력 일부를 만들지 못했습니다.',
   'big-not-compared': 'Python 번역이 최대 크기 입력에서 시간 안에 끝나지 않아 그 입력은 대조하지 못했습니다.',
+  'frame-limit': '일부 예제는 실행 기록이 프레임 상한을 넘어 재생 목록에서 뺐습니다.',
+  'constraint-check-few': '입력 조건 검사를 통과한 무작위 입력이 적어 예제 대조만 했습니다.',
+  'max-input-filtered': '최대 크기 입력 일부가 입력 조건 검사를 통과하지 못해 실행하지 않았습니다.',
 }
 const warnings = computed(() => {
   const seen = new Set()
@@ -440,7 +452,7 @@ function toggleKind(k) {
   else feedback.kinds.push(k)
 }
 const feedbackContext = computed(() => ({
-  sample: canReplay.value && !isCustomSample.value ? sample.value : null,
+  sample: canReplay.value && !isCustomSample.value ? sampleNo(replayList.value[sample.value], sample.value) : null,
   frame: canReplay.value && Number.isInteger(stat.value.frame) ? stat.value.frame : null,
   viewTypes: S.phase === 'done' && S.plan && Array.isArray(S.plan.views) ? S.plan.views.map((v) => v.type) : null,
   grade: S.phase === 'done' ? S.grade : null,
@@ -588,7 +600,7 @@ onBeforeUnmount(() => {
               <template #bar-right>
                 <div v-if="canReplay && replayList.length > 1" class="seg" role="group" aria-label="예제 선택">
                   <button v-for="(e, i) in replayList" :key="i" type="button" :class="{ on: sample === i }"
-                    :aria-pressed="sample === i" @click="chooseSample(i)">{{ i < S.envelopes.length ? `예제 ${i + 1}` : '내 입력' }}</button>
+                    :aria-pressed="sample === i" @click="chooseSample(i)">{{ i < S.envelopes.length ? `예제 ${sampleNo(e, i) + 1}` : '내 입력' }}</button>
                 </div>
                 <button v-if="canReplay" type="button" class="iconbtn" :aria-label="expanded ? '원래 크기로' : '크게 보기'" @click="expanded = !expanded">
                   <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -967,6 +979,7 @@ onBeforeUnmount(() => {
 .ap-vt td:first-child{color:var(--fg);font-weight:500;font-family:var(--mono);}
 .ap-vhead{font-size:15px;color:var(--fg);}
 .ap-vhead.bad{color:var(--danger);}
+.ap-vhead.warn{color:var(--warn);}
 .ap-checks{display:flex;flex-direction:column;gap:9px;}
 .ap-checks div{display:grid;grid-template-columns:18px 72px 1fr;gap:8px;font-size:13px;color:var(--fg-dim);align-items:baseline;}
 .ap-checks i{font-style:normal;font-family:var(--mono);color:var(--acc);}

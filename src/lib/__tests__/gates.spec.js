@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { runFormatGate, checkIrSchema, DEFAULT_LIMITS } from '../gates/formatGate.js'
+import { runFormatGate, checkIrSchema, DEFAULT_LIMITS, runConstraintCheck } from '../gates/formatGate.js'
 import { runSolutionGate, checkInstrumentable, compareOutput, needsGateD, maxRunTimeout } from '../gates/solutionGate.js'
 import { runTranslationGate } from '../gates/translationGate.js'
 import { generate, STRESS_LADDER } from '../irGen.js'
@@ -50,6 +50,7 @@ const SOLUTION = [
   'console.log(s)',
 ].join('\n')
 const BRUTE = "const d = require('fs').readFileSync(0, 'utf8').trim().split(/\\s+/).map(Number); console.log(d.slice(1).reduce((a, b) => a + b, 0))"
+const SUM_CHECK = 'function check(input) { const d = input.trim().split(/\\s+/).map(Number); return d.slice(1).reduce((a, b) => a + b, 0) <= 1500 }'
 const WRONG = SOLUTION.replace('console.log(s)', 'if (s > 1500) {\n  s = s - 1\n}\nconsole.log(s)')
 
 describe('formatGate', () => {
@@ -128,6 +129,41 @@ describe('solutionGate', () => {
     const r = await runSolutionGate({ ir: { ...ir, unmodeledConstraints: ['sum of N is at most 1000'] }, solution: { code: WRONG }, brute: { code: BRUTE }, examples, run: fakeRun() })
     expect(r.ok).toBe(true)
     expect(r.examplesOnly).toBe(true)
+  })
+
+  it('compares only random inputs that pass constraintCheck', async () => {
+    const withCheck = { ...ir, unmodeledConstraints: ['sum of A is at most 1500'], constraintCheck: SUM_CHECK }
+    const r = await runSolutionGate({ ir: withCheck, solution: { code: WRONG }, brute: { code: BRUTE }, examples, run: fakeRun() })
+    expect(r.ok).toBe(true)
+    expect(r.examplesOnly).toBe(false)
+    expect(r.stats.constraint.passed).toBeGreaterThanOrEqual(30)
+    expect(r.stats.stressExecuted).toBeGreaterThan(0)
+  })
+
+  it('falls back to examples only when fewer than 30 random inputs pass constraintCheck', async () => {
+    const never = { ...ir, unmodeledConstraints: ['impossible'], constraintCheck: 'function check(input) { return input.length < 0 }' }
+    const r = await runSolutionGate({ ir: never, solution: { code: SOLUTION }, brute: { code: BRUTE }, examples, run: fakeRun() })
+    expect(r.ok).toBe(true)
+    expect(r.examplesOnly).toBe(true)
+    expect(r.warnings.map((w) => w.kind)).toContain('constraint-check-few')
+  })
+})
+
+describe('constraintCheck in gate A', () => {
+  it('passes when every example satisfies check and fails with the example index otherwise', async () => {
+    const ok = await runConstraintCheck({ ...ir, constraintCheck: SUM_CHECK }, examples, fakeRun())
+    expect(ok.ok).toBe(true)
+    const bad = await runConstraintCheck({ ...ir, constraintCheck: 'function check(input) { return !input.startsWith("1") }' }, examples, fakeRun())
+    expect(bad.failed).toBe('constraintCheck')
+    expect(bad.repair.detail.examples).toEqual([1])
+    const broken = await runConstraintCheck({ ...ir, constraintCheck: 'function nope() {}' }, examples, fakeRun())
+    expect(broken.ok).toBe(false)
+  })
+
+  it('skips when constraintCheck is null and rejects long bound expressions', async () => {
+    expect((await runConstraintCheck(ir, examples, fakeRun())).ok).toBe(true)
+    const long = { ...ir, vars: [ir.vars[0], { ...ir.vars[1], max: 'N + N + N + N + N + N + N + N + N + N + N' }] }
+    expect(checkIrSchema(long).some((e) => /longer than 40/.test(e))).toBe(true)
   })
 })
 

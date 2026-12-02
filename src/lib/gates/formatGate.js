@@ -17,6 +17,58 @@ const isObj = (x) => x != null && typeof x === 'object' && !Array.isArray(x)
 const isStr = (x) => typeof x === 'string'
 const isNum = (x) => typeof x === 'number' && Number.isFinite(x)
 const isBound = (x) => isNum(x) || (isStr(x) && x.trim() !== '')
+// vars[].min, max 식 문자열의 최대 길이
+const EXPR_MAX = 40
+const CHECK_TIMEOUT_MS = 4000
+const CHECK_BATCH = 50
+
+// ---------- 입력 조건 검사(IR 의 constraintCheck) ----------
+
+// check(input) 을 입력 여러 개에 한 번에 돌려 true/false 배열을 출력하는 프로그램
+export function constraintProgram(src, inputs) {
+  return `${src}\n;(function () {\n` +
+    `var f = typeof check === 'function' ? check : null;\n` +
+    `if (!f) throw new Error('check is not defined');\n` +
+    `var xs = ${JSON.stringify(inputs.map(String))};\n` +
+    `var out = [];\n` +
+    `for (var i = 0; i < xs.length; i++) { var ok = false; try { ok = f(xs[i]) === true } catch (e) { ok = false } out.push(ok) }\n` +
+    `console.log(JSON.stringify(out));\n})();\n`
+}
+
+/* 입력마다 check 결과. 반환 { ok, results: boolean[] } 또는 { ok: false, error }(구문 오류, 정의 없음, 시간 초과) */
+export async function runConstraintInputs(run, src, inputs, timeoutMs = CHECK_TIMEOUT_MS) {
+  const results = []
+  for (let i = 0; i < inputs.length; i += CHECK_BATCH) {
+    const part = inputs.slice(i, i + CHECK_BATCH)
+    const r = await run('js', { code: constraintProgram(src, part), stdin: '', timeoutMs })
+    if (r.status !== 'ok') return { ok: false, error: { status: r.status, message: r.error || null } }
+    let got
+    try { got = JSON.parse(String(r.stdout).trim().split('\n').pop()) } catch { got = null }
+    if (!Array.isArray(got) || got.length !== part.length) return { ok: false, error: { status: 'bad-output', message: 'check did not return a result for every input' } }
+    results.push(...got.map((x) => x === true))
+  }
+  return { ok: true, results }
+}
+
+export function constraintSource(ir) {
+  return ir && isStr(ir.constraintCheck) && ir.constraintCheck.trim() ? ir.constraintCheck : null
+}
+
+/*
+ * 게이트 A 의 입력 조건 검사. 예제 전부가 check 를 통과해야 한다. constraintCheck 가 없으면 건너뛴다.
+ * 결과: { ok, checks, failed, repair } (runFormatGate 와 같은 모양). 실패하면 재분석에 repair 를 붙인다.
+ */
+export async function runConstraintCheck(ir, examples, run) {
+  const src = constraintSource(ir)
+  if (!src) return { ok: true, checks: [{ check: 'constraintCheck', ok: true, detail: { skipped: true } }], failed: null, repair: null }
+  const r = await runConstraintInputs(run, src, examples.map((e) => e.input))
+  const failedAt = r.ok ? r.results.map((x, i) => (x ? -1 : i)).filter((i) => i >= 0) : null
+  if (r.ok && !failedAt.length) return { ok: true, checks: [{ check: 'constraintCheck', ok: true, detail: { examples: examples.length } }], failed: null, repair: null }
+  const detail = r.ok
+    ? { message: 'constraintCheck returned false for these examples, but every example satisfies the input conditions', examples: failedAt }
+    : { message: 'constraintCheck could not run', ...r.error }
+  return { ok: false, checks: [{ check: 'constraintCheck', ok: false, detail }], failed: 'constraintCheck', repair: { check: 'constraintCheck', detail } }
+}
 
 function checkExpr(src, known, path, errs) {
   if (isNum(src)) return
@@ -79,7 +131,9 @@ export function checkIrSchema(ir) {
     if (!VAR_TYPES.includes(v.type)) errs.push(`${p}.type: must be one of ${VAR_TYPES.join(', ')}`)
     if (v.type !== 'char' && (!isBound(v.min) || !isBound(v.max))) errs.push(`${p}: min and max are required`)
     if (v.charset != null && !isStr(v.charset)) errs.push(`${p}.charset: must be a string or null`)
+    for (const k of ['min', 'max']) if (isStr(v[k]) && v[k].length > EXPR_MAX) errs.push(`${p}.${k}: expression longer than ${EXPR_MAX} characters`)
   })
+  if (ir.constraintCheck != null && !(isStr(ir.constraintCheck) && ir.constraintCheck.trim())) errs.push('constraintCheck: must be JavaScript source or null')
   if (Array.isArray(ir.vars)) {
     ir.vars.forEach((v, i) => {
       if (!isObj(v)) return

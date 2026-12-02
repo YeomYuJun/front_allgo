@@ -4,13 +4,26 @@
 
 import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const GRADES = ['FULL', 'PARTIAL', 'NONE']
+const RANK = { NONE: 0, PARTIAL: 1, FULL: 2 }
 const VIEW_TYPES = ['array1d', 'array2d', 'graph', 'tree', 'stack', 'queue', 'heap', 'map', 'scalars', 'intervals', 'log']
+export const CATEGORIES = [
+  'impl-sim', 'sorting', 'binary-search', 'parametric-search', 'two-pointers', 'sliding-window', 'prefix-sum',
+  'greedy', 'dp-1d', 'dp-2d', 'dp-knapsack', 'dp-interval', 'grid-search', 'graph-traversal', 'shortest-path',
+  'mst', 'topo-sort', 'union-find', 'range-tree', 'stack', 'queue-deque', 'heap', 'string', 'number-theory', 'backtracking',
+]
+const NEGATIVE = 'negative'
+const TIERS = ['easy', 'medium']
+// 실제 API 총액 상한(금액 원장 eval/out/spend-YYYY-MM.md 의 누계 기준). --total-cap 으로 바꾼다
+const TOTAL_CAP_USD = 50
+// 통과 목표: 전체(negative 제외) 95%, 분류마다 75%(4문제 중 3)
+const TARGET_ALL = 0.95
+const TARGET_CATEGORY = 0.75
 
 // ---------- 인자 ----------
 
@@ -20,7 +33,7 @@ function parseArgs(argv) {
     aiDir: process.env.ALLGOMATH_AI_DIR || path.resolve(ROOT, '..', 'allgomath-ai'),
     dryRun: false,
     limit: null,
-    maxUsd: 3,
+    maxUsd: null,
     routing: null,
     compare: [],
     only: null,
@@ -30,7 +43,15 @@ function parseArgs(argv) {
     aiPort: 8091,
     adminPort: 9191,
     chromium: process.env.AGM_EVAL_CHROMIUM || null,
+    category: null,
+    tier: null,
+    baseline: null,
+    rescore: null,
+    feRoot: ROOT,
+    envFile: null,
+    totalCap: TOTAL_CAP_USD,
   }
+  const list = (s) => new Set(s.split(',').map((x) => x.trim()).filter(Boolean))
   const need = (i) => {
     if (argv[i + 1] == null) throw new Error(`${argv[i]} needs a value`)
     return argv[i + 1]
@@ -51,11 +72,22 @@ function parseArgs(argv) {
     else if (a === '--ai-port') o.aiPort = Number(need(i++))
     else if (a === '--admin-port') o.adminPort = Number(need(i++))
     else if (a === '--chromium') o.chromium = need(i++)
+    else if (a === '--category') o.category = list(need(i++))
+    else if (a === '--tier') o.tier = list(need(i++))
+    else if (a === '--baseline') o.baseline = path.resolve(need(i++))
+    else if (a === '--rescore') o.rescore = path.resolve(need(i++))
+    else if (a === '--fe-root') o.feRoot = path.resolve(need(i++))
+    else if (a === '--env-file') o.envFile = path.resolve(need(i++))
+    else if (a === '--total-cap') o.totalCap = Number(need(i++))
     else if (a === '--help' || a === '-h') o.help = true
     else throw new Error(`unknown option ${a}`)
   }
   if (o.limit != null && !(Number.isInteger(o.limit) && o.limit > 0)) throw new Error('--limit must be a positive integer')
-  if (!(o.maxUsd > 0)) throw new Error('--max-usd must be positive')
+  if (o.maxUsd != null && !(o.maxUsd > 0)) throw new Error('--max-usd must be positive')
+  if (!(o.totalCap > 0)) throw new Error('--total-cap must be positive')
+  for (const c of o.category || []) if (c !== NEGATIVE && !CATEGORIES.includes(c)) throw new Error(`unknown category ${c}`)
+  for (const t of o.tier || []) if (!TIERS.includes(t)) throw new Error(`--tier must be ${TIERS.join(' or ')}`)
+  if (!o.envFile) o.envFile = path.join(o.aiDir, '.env')
   return o
 }
 
@@ -75,6 +107,8 @@ export function checkProblem(p, file) {
   const e = p.expected || {}
   if (!GRADES.includes(e.grade)) errs.push(`${file}: expected.grade must be one of ${GRADES.join(', ')}`)
   if (!Array.isArray(e.views) || e.views.some((v) => !VIEW_TYPES.includes(v))) errs.push(`${file}: expected.views must list view types (${VIEW_TYPES.join(', ')})`)
+  if (p.category != null && p.category !== NEGATIVE && !CATEGORIES.includes(p.category)) errs.push(`${file}: category must be one of the category ids or "${NEGATIVE}"`)
+  if (p.tier != null && !TIERS.includes(p.tier)) errs.push(`${file}: tier must be ${TIERS.join(' or ')}`)
   return errs
 }
 
@@ -128,9 +162,11 @@ async function startEvalServer(o, { label, routingOverlay, budgetUsd, secret, ou
   if (!existsSync(entry)) throw new Error(`${entry} not found. Run npm run build in ${o.aiDir}`)
   const logDir = path.join(outDir, label, 'logs')
   mkdirSync(logDir, { recursive: true })
-  const envFile = path.join(o.aiDir, '.env')
   const args = []
-  if (!o.dryRun && existsSync(envFile)) args.push(`--env-file=${envFile}`)
+  if (!o.dryRun) {
+    if (!existsSync(o.envFile)) throw new Error(`${o.envFile} not found. Give the file with ANTHROPIC_API_KEY by --env-file`)
+    args.push(`--env-file=${o.envFile}`)
+  }
   args.push(entry)
   const env = {
     ...process.env,
@@ -187,16 +223,23 @@ async function startEvalServer(o, { label, routingOverlay, budgetUsd, secret, ou
 async function startVite(o, secret) {
   // vite.config.js 의 /api/ai 프록시가 이 값을 출처 비밀 헤더로 붙인다. target 만 평가 서버로 바꾼다
   process.env.ALLGOMATH_AI_ORIGIN_SECRET = secret
+  // 다른 FE 폴더로 돌릴 때는 이 도구의 하네스를 그 폴더의 eval/ 에 복사해 같은 결과 형식을 얻는다
+  if (path.resolve(o.feRoot) !== ROOT) {
+    mkdirSync(path.join(o.feRoot, 'eval'), { recursive: true })
+    for (const f of ['harness.html', 'harness.js']) copyFileSync(path.join(ROOT, 'eval', f), path.join(o.feRoot, 'eval', f))
+  }
   const { createServer } = await import('vite')
   const server = await createServer({
-    root: ROOT,
-    configFile: path.join(ROOT, 'vite.config.js'),
+    root: o.feRoot,
+    configFile: path.join(o.feRoot, 'vite.config.js'),
     logLevel: 'warn',
     clearScreen: false,
     server: {
       host: 'localhost',
       port: o.port,
       strictPort: true,
+      // 실행 중 다른 작업이 src 를 고쳐도 페이지를 다시 불러오지 않게 한다
+      hmr: false,
       proxy: {
         '/api/ai': {
           target: `http://127.0.0.1:${o.aiPort}`,
@@ -240,6 +283,218 @@ function costsFor(rows, hash, auditRunId) {
     pipeline: pick((x) => !auditRunId || x.runId !== auditRunId),
     audit: auditRunId ? pick((x) => x.runId === auditRunId) : { usd: 0, calls: [] },
   }
+}
+
+// ---------- 금액 원장 ----------
+
+function kstMonth(ms = Date.now()) {
+  return new Date(ms + 9 * 3600000).toISOString().slice(0, 7)
+}
+
+export function ledgerPath(month = kstMonth()) {
+  return path.join(ROOT, 'eval', 'out', `spend-${month}.md`)
+}
+
+/* 원장 표 행의 넷째 칸(금액 $x)을 더한다. 표 열: 시각, 명령, 문제 수, 금액, 누계 */
+export function ledgerTotal(text) {
+  let sum = 0
+  for (const line of String(text || '').replace(/\r/g, '').split('\n')) {
+    if (!line.startsWith('|') || /^\|\s*-/.test(line)) continue
+    const cells = line.split('|').slice(1, -1).map((c) => c.trim())
+    const m = /^\$([0-9]+(?:\.[0-9]+)?)$/.exec(cells[3] || '')
+    if (m) sum += Number(m[1])
+  }
+  return sum
+}
+
+function readLedger(file) {
+  return existsSync(file) ? ledgerTotal(readFileSync(file, 'utf8')) : 0
+}
+
+function appendLedger(file, { at, command, problems, usdSpent }) {
+  mkdirSync(path.dirname(file), { recursive: true })
+  if (!existsSync(file)) writeFileSync(file, `# 평가 실제 API 금액 ${path.basename(file).slice(6, 13)}\n\n| 시각 | 명령 | 문제 수 | 금액 | 누계 |\n|---|---|---|---|---|\n`, 'utf8')
+  const total = readLedger(file) + usdSpent
+  appendFileSync(file, `| ${at} | \`${command.replace(/\|/g, '/')}\` | ${problems} | $${usdSpent.toFixed(4)} | $${total.toFixed(4)} |\n`, 'utf8')
+  return total
+}
+
+/* 실행 금액 요약: 문제당 평균과 최댓값, 단계별 금액, 100문제 1회 예상 금액, 남은 금액 */
+export function spendSummary(rows, { ledgerTotalUsd = null, totalCap = TOTAL_CAP_USD } = {}) {
+  const per = rows.map((r) => r.cost.pipeline.usd + r.cost.audit.usd)
+  const sum = per.reduce((a, b) => a + b, 0)
+  const avg = per.length ? sum / per.length : 0
+  const byTask = new Map()
+  const truncated = new Map()
+  for (const r of rows) {
+    for (const c of [...r.cost.pipeline.calls, ...r.cost.audit.calls]) {
+      byTask.set(c.task, (byTask.get(c.task) || 0) + c.usd)
+      if (c.outcome === 'TRUNCATED') truncated.set(c.task, (truncated.get(c.task) || 0) + 1)
+    }
+  }
+  const remaining = ledgerTotalUsd == null ? null : totalCap - ledgerTotalUsd
+  const full = avg * 100
+  return {
+    problems: per.length, usd: sum, avg, max: per.length ? Math.max(...per) : 0,
+    byTask: [...byTask.entries()].sort((a, b) => b[1] - a[1]),
+    truncated: [...truncated.entries()],
+    fullRunEstimate: full, ledgerTotal: ledgerTotalUsd, remaining,
+    fullRunsLeft: remaining != null && full > 0 ? Math.floor(remaining / full) : null,
+  }
+}
+
+function renderSpend(s) {
+  const lines = ['## 금액', '']
+  lines.push(`- 이번 실행: ${usd(s.usd)} / ${s.problems}문제, 문제당 평균 ${usd(s.avg)}, 최대 ${usd(s.max)}`)
+  lines.push(`- 100문제 전체 실행 1회 예상: ${usd(s.fullRunEstimate)}`)
+  if (s.ledgerTotal != null) lines.push(`- 누계 ${usd(s.ledgerTotal)}, 상한까지 남은 금액 ${usd(s.remaining)}, 남은 금액으로 가능한 전체 실행 ${s.fullRunsLeft ?? '-'}회`)
+  lines.push(`- 출력 상한에 걸려 잘린 호출(TRUNCATED): ${s.truncated.map(([k, n]) => `${k} ${n}`).join(', ') || '없음'}`)
+  lines.push('', '| 작업 | 금액 |', '|---|---|')
+  for (const [k, v] of s.byTask) lines.push(`| ${k} | ${usd(v)} |`)
+  lines.push('')
+  return lines.join('\n')
+}
+
+/* 결과 폴더 아래 모든 감사 로그의 단계 금액 합(실행이 중간에 죽어도 쓴 금액을 센다) */
+function spentIn(outDir) {
+  let sum = 0
+  if (!existsSync(outDir)) return 0
+  for (const d of readdirSync(outDir, { withFileTypes: true })) {
+    if (!d.isDirectory()) continue
+    for (const x of readAudit(path.join(outDir, d.name, 'logs'))) if (x.event === 'stage') sum += x.costUsd || 0
+  }
+  return sum
+}
+
+// ---------- 통과 판정 ----------
+
+const CODE_RE = /^[A-Z][A-Z0-9_]{2,}$/
+
+/* 값 안의 위반 코드(code 필드, 또는 문자열 속 "code":"X")를 모은다. 게이트 detail 모양에 기대지 않는다 */
+export function collectCodes(x, out = [], depth = 0) {
+  if (x == null || depth > 8) return out
+  if (typeof x === 'string') {
+    for (const m of x.matchAll(/"code"\s*:\s*"([A-Z][A-Z0-9_]{2,})"/g)) out.push(m[1])
+    return out
+  }
+  if (Array.isArray(x)) {
+    for (const v of x) collectCodes(v, out, depth + 1)
+    return out
+  }
+  if (typeof x === 'object') {
+    if (typeof x.code === 'string' && CODE_RE.test(x.code)) out.push(x.code)
+    for (const [k, v] of Object.entries(x)) if (k !== 'code') collectCodes(v, out, depth + 1)
+  }
+  return out
+}
+
+function failedChecks(g) {
+  return g && !g.ok ? (g.checks || []).filter((c) => !c.ok) : []
+}
+
+/* 마지막 게이트 결과의 위반 코드와, 수정 요청에 보낸 실패 정보의 위반 코드 */
+export function violationCodes(r) {
+  if (!r) return { final: [], repairs: [] }
+  const final = []
+  for (const k of ['A', 'B', 'C']) for (const c of failedChecks(r.gates && r.gates[k])) collectCodes(c.detail, final)
+  const repairs = []
+  for (const t of r.trail || []) if (t.kind === 'request' && t.failure) collectCodes(t.failure, repairs)
+  return { final: [...new Set(final)], repairs }
+}
+
+function endedReason(r) {
+  const g = ['A', 'B', 'C'].find((k) => r.gates && r.gates[k] && !r.gates[k].ok)
+  if (g) return `${g}.${r.gates[g].failed}`
+  return `ended.${r.end ? r.end.kind : r.phase}`
+}
+
+export function randomCompared(r) {
+  if (!r) return false
+  const s = r.solutionStats && r.solutionStats.stats
+  if (s && s.stressExecuted > 0) return true
+  return !!(r.gates && r.gates.B && (r.gates.B.checks || []).some((c) => c.check === 'stress' && c.ok))
+}
+
+// negative 분류와, 분류 없이 기대 등급이 NONE 인 문제는 등급 일치만 본다
+function isNegative(row) {
+  return row.category === NEGATIVE || (row.category == null && row.expected.grade === 'NONE')
+}
+
+// 문제 하나의 통과 판정 { pass, reason, undetermined }. 기준은 eval/README.md 의 "통과 기준".
+// negative 분류는 끝까지 돌고 등급이 기대와 같으면 통과.
+export function judgeRow(row) {
+  const r = row.result
+  const exp = row.expected
+  if (!r) return { pass: false, reason: 'harness-error' }
+  if (isNegative(row)) {
+    if (r.phase !== 'done') return { pass: false, reason: endedReason(r) }
+    return r.grade === exp.grade ? { pass: true, reason: null } : { pass: false, reason: `grade.${r.grade}!=${exp.grade}` }
+  }
+  if (r.phase !== 'done') return { pass: false, reason: endedReason(r) }
+  if (!r.gates.B || !r.gates.B.ok) return { pass: false, reason: `B.${r.gates.B ? r.gates.B.failed : 'notRun'}` }
+  if (!r.gates.C || !r.gates.C.ok) return { pass: false, reason: `C.${r.gates.C ? r.gates.C.failed : 'notRun'}` }
+  const stats = Array.isArray(r.viewStats) ? r.viewStats.filter((s) => s.frames > 0) : null
+  const playable = stats ? stats.length : (r.frames || []).filter((n) => n > 0).length
+  if (!playable) return { pass: false, reason: 'C.noRecord' }
+  if ((RANK[r.grade] ?? -1) < RANK[exp.grade]) return { pass: false, reason: `grade.${r.grade}<${exp.grade}` }
+  if (!stats) return { pass: false, reason: 'views.undetermined', undetermined: true }
+  for (const t of exp.views) {
+    const best = new Map()
+    for (const s of stats) for (const v of s.views) if (v.type === t) best.set(v.id, Math.max(best.get(v.id) || 0, v.changes))
+    if (!best.size) return { pass: false, reason: `views.missing.${t}` }
+    if (![...best.values()].some((n) => n >= 2)) return { pass: false, reason: `views.static.${t}` }
+  }
+  return { pass: true, reason: null }
+}
+
+/* 통과 집계: 분류별, 전체(negative 제외), negative, 실패 사유와 위반 코드 분포, 무작위 대조 수 */
+export function passSummary(rows) {
+  const judged = rows.map((row) => ({ row, j: row.judge || judgeRow(row) }))
+  const main = judged.filter((x) => !isNegative(x.row))
+  const neg = judged.filter((x) => isNegative(x.row))
+  const cats = new Map()
+  for (const x of main) {
+    const k = x.row.category || '(none)'
+    const e = cats.get(k) || { category: k, n: 0, pass: 0 }
+    e.n++
+    if (x.j.pass) e.pass++
+    cats.set(k, e)
+  }
+  for (const e of cats.values()) e.targetMet = e.pass >= Math.ceil(TARGET_CATEGORY * e.n)
+  const count = (arr) => {
+    const m = new Map()
+    for (const k of arr) m.set(k, (m.get(k) || 0) + 1)
+    return [...m.entries()].sort((a, b) => b[1] - a[1])
+  }
+  const fails = judged.filter((x) => !x.j.pass)
+  const passN = main.filter((x) => x.j.pass).length
+  return {
+    total: main.length,
+    pass: passN,
+    targetMet: main.length > 0 && passN >= Math.ceil(TARGET_ALL * main.length),
+    categories: [...cats.values()].sort((a, b) => CATEGORIES.indexOf(a.category) - CATEGORIES.indexOf(b.category)),
+    negative: { n: neg.length, pass: neg.filter((x) => x.j.pass).length },
+    undetermined: judged.filter((x) => x.j.undetermined).length,
+    reasons: count(fails.map((x) => x.j.reason)),
+    codes: count(fails.flatMap((x) => violationCodes(x.row.result).final)),
+    repairCodes: count(judged.flatMap((x) => violationCodes(x.row.result).repairs)),
+    randomCompared: judged.filter((x) => randomCompared(x.row.result)).length,
+    escalated: judged.filter((x) => x.row.result && x.row.result.escalated).length,
+    legacyServer: judged.filter((x) => x.row.result && x.row.result.legacyServer).length,
+  }
+}
+
+/* 이전 실행(base)과 이번 실행(cur)의 문제별 통과 비교 */
+export function compareRuns(baseRows, curRows) {
+  const base = new Map(baseRows.map((r) => [r.id, r]))
+  const out = []
+  for (const r of curRows) {
+    const b = base.get(r.id)
+    const now = (r.judge || judgeRow(r)).pass
+    const before = b ? (b.judge || judgeRow(b)).pass : null
+    out.push({ id: r.id, category: r.category || null, before, now, regressed: before === true && now === false })
+  }
+  return out
 }
 
 // ---------- 요약 ----------
@@ -379,8 +634,63 @@ function renderConfig(cfg) {
     lines.push(`| ${e.part} | ${e.task} | ${e.model} | ${e.calls} | ${e.inputTokens} | ${e.outputTokens} | ${usd(e.usd)} |`)
   }
   lines.push('')
+  if (cfg.pass) lines.push(renderPass(cfg))
   const fails = failureLines(cfg.rows)
   if (fails.length) lines.push('### 실패 상세', '', '전체 내용은 results.json 의 gates, trail, audit.attempts 에 있다.', '', ...fails, '')
+  return lines.join('\n')
+}
+
+function renderPass(cfg) {
+  const p = cfg.pass
+  const lines = [`### 통과 기준 (${cfg.label})`, '']
+  lines.push(`- 전체(negative 제외): ${p.pass}/${p.total} ${pct(p.pass, p.total)} / 목표 ${Math.round(TARGET_ALL * 100)}% ${p.targetMet ? '충족' : '미달'}`)
+  lines.push(`- 분류별 목표(${Math.round(TARGET_CATEGORY * 100)}%) 미달: ${p.categories.filter((c) => !c.targetMet).map((c) => `${c.category} ${c.pass}/${c.n}`).join(', ') || '없음'}`)
+  if (p.negative.n) lines.push(`- negative: ${p.negative.pass}/${p.negative.n} (기대 등급과 같음)`)
+  lines.push(`- 무작위 대조를 실제로 한 문제: ${p.randomCompared}/${cfg.rows.length}`)
+  if (p.escalated) lines.push(`- 계측을 상위 모델로 다시 받은 문제: ${p.escalated}`)
+  if (p.legacyServer) lines.push(`- 서버가 새 요청 형식을 거절해 옛 순서로 진행한 문제: ${p.legacyServer} (이 문제들은 새 서버를 잰 결과가 아니다)`)
+  if (p.undetermined) lines.push(`- 뷰 검사 판정 불가(기록의 뷰 통계가 없는 옛 결과): ${p.undetermined}`)
+  lines.push('')
+  lines.push('| 분류 | 통과 | 문제 수 | 목표 |', '|---|---|---|---|')
+  for (const c of p.categories) lines.push(`| ${c.category} | ${c.pass} | ${c.n} | ${c.targetMet ? 'O' : 'X'} |`)
+  lines.push('')
+  lines.push('| 문제 | 분류 | 난이도 | 통과 | 실패 사유 | 위반 코드 | 무작위 대조 | 금액 | 시간(s) |', '|---|---|---|---|---|---|---|---|---|')
+  for (const r of cfg.rows) {
+    const j = r.judge || judgeRow(r)
+    const codes = violationCodes(r.result).final
+    lines.push(`| ${r.id} | ${r.category || '-'} | ${r.tier || '-'} | ${j.pass ? 'O' : 'X'} | ${j.reason || '-'} | ${codes.join(', ') || '-'} | ${randomCompared(r.result) ? 'O' : '-'} | ${usd(r.cost.pipeline.usd + r.cost.audit.usd)} | ${r.result ? (r.result.ms / 1000).toFixed(1) : '-'} |`)
+  }
+  lines.push('')
+  if (p.reasons.length) {
+    lines.push('| 실패 사유(게이트.검사) | 문제 수 |', '|---|---|')
+    for (const [k, n] of p.reasons) lines.push(`| ${k} | ${n} |`)
+    lines.push('')
+  }
+  if (p.codes.length) {
+    lines.push('| 실패한 문제의 마지막 위반 코드 | 문제 수 |', '|---|---|')
+    for (const [k, n] of p.codes) lines.push(`| ${k} | ${n} |`)
+    lines.push('')
+  }
+  if (p.repairCodes.length) {
+    lines.push('| 수정 요청에 보낸 위반 코드 | 횟수 |', '|---|---|')
+    for (const [k, n] of p.repairCodes) lines.push(`| ${k} | ${n} |`)
+    lines.push('')
+  }
+  return lines.join('\n')
+}
+
+function renderBaseline(baseLabel, cmp) {
+  const lines = [`## 이전 실행과 비교 (${baseLabel})`, '']
+  const regressed = cmp.filter((c) => c.regressed)
+  const fixed = cmp.filter((c) => c.before === false && c.now === true)
+  lines.push(`- 통과에서 실패로 바뀐 문제: ${regressed.map((c) => c.id).join(', ') || '없음'}`)
+  lines.push(`- 실패에서 통과로 바뀐 문제: ${fixed.map((c) => c.id).join(', ') || '없음'}`)
+  lines.push(`- 이전 실행에 없던 문제: ${cmp.filter((c) => c.before == null).map((c) => c.id).join(', ') || '없음'}`)
+  lines.push('')
+  lines.push('| 문제 | 분류 | 이전 | 이번 |', '|---|---|---|---|')
+  const t = (x) => (x == null ? '-' : x ? 'O' : 'X')
+  for (const c of cmp) lines.push(`| ${c.id} | ${c.category || '-'} | ${t(c.before)} | ${t(c.now)}${c.regressed ? ' (퇴행)' : ''} |`)
+  lines.push('')
   return lines.join('\n')
 }
 
@@ -416,9 +726,68 @@ function renderReport(meta, configs) {
     `- 평가 세트: ${meta.problemCount}문제 (${meta.problemsDir})`,
     `- 비용 상한: $${meta.maxUsd} / 누적 ${usd(meta.spentUsd)}${meta.stoppedByCap ? ' / 상한에 도달해 멈춤' : ''}`,
     `- 감사: ${meta.audit ? '켬' : '끔'}`,
+    `- FE 코드: ${meta.feRoot || ROOT} / AI 서버: ${meta.aiDir || '-'}`,
+    meta.command ? `- 명령: \`${meta.command}\`` : '',
     '',
   ].join('\n')
-  return [head, ...configs.map(renderConfig), configs.length > 1 ? renderCompare(configs) : ''].join('\n')
+  const tail = meta.baseline ? renderBaseline(meta.baseline.label, meta.baseline.compare) : ''
+  return [head, ...configs.map(renderConfig), configs.length > 1 ? renderCompare(configs) : '', tail].join('\n')
+}
+
+/* 결과 행에 분류·난이도를 채우고 통과 판정을 다시 계산한다(이전 결과 파일에도 쓴다) */
+function annotate(rows, byId) {
+  for (const r of rows) {
+    const p = byId.get(r.id)
+    if (p) {
+      if (r.category == null) r.category = p.category ?? null
+      if (r.tier == null) r.tier = p.tier ?? null
+    }
+    r.judge = judgeRow(r)
+  }
+}
+
+function readResults(dir) {
+  const f = path.join(dir, 'results.json')
+  if (!existsSync(f)) throw new Error(`${f} not found`)
+  return JSON.parse(readFileSync(f, 'utf8').replace(/^﻿/, ''))
+}
+
+function problemIndex(dir) {
+  const m = new Map()
+  if (!existsSync(dir)) return m
+  for (const f of readdirSync(dir).filter((n) => n.endsWith('.json'))) {
+    try {
+      const p = JSON.parse(readFileSync(path.join(dir, f), 'utf8').replace(/^﻿/, ''))
+      if (p && p.id) m.set(p.id, p)
+    } catch {
+      // 형식 검사는 실행 경로가 한다
+    }
+  }
+  return m
+}
+
+function baselineOf(o, byId, curRows) {
+  if (!o.baseline) return null
+  const b = readResults(o.baseline)
+  const rows = (b.configs && b.configs[0] && b.configs[0].rows) || []
+  annotate(rows, byId)
+  return { label: o.baseline, compare: compareRuns(rows, curRows) }
+}
+
+/* --rescore: 이전 결과 폴더를 지금의 통과 기준으로 다시 판정해 rescore.md 를 쓴다(API 호출 없음) */
+function rescore(o) {
+  const data = readResults(o.rescore)
+  const byId = problemIndex(o.problems)
+  for (const c of data.configs) {
+    annotate(c.rows, byId)
+    c.pass = passSummary(c.rows)
+  }
+  const meta = { ...data.meta, baseline: baselineOf(o, byId, data.configs[0].rows) }
+  const report = `> 지금의 통과 기준으로 다시 판정한 결과(${new Date().toISOString()}).\n\n${renderReport(meta, data.configs)}`
+  writeFileSync(path.join(o.rescore, 'rescore.md'), report, 'utf8')
+  writeFileSync(path.join(o.rescore, 'rescored.json'), JSON.stringify({ meta, configs: data.configs }, null, 2), 'utf8')
+  for (const c of data.configs) console.log(`[${c.label}] pass ${c.pass.pass}/${c.pass.total}, negative ${c.pass.negative.pass}/${c.pass.negative.n}`)
+  console.log(`report: ${path.join(o.rescore, 'rescore.md')}`)
 }
 
 // ---------- 실행 ----------
@@ -429,8 +798,11 @@ async function main() {
     console.log(readFileSync(path.join(ROOT, 'eval', 'README.md'), 'utf8'))
     return
   }
+  if (o.rescore) return rescore(o)
   let problems = loadProblems(o.problems)
   if (o.only) problems = problems.filter((p) => o.only.has(p.id))
+  if (o.category) problems = problems.filter((p) => o.category.has(p.category))
+  if (o.tier) problems = problems.filter((p) => o.tier.has(p.tier))
   if (o.dryRun) {
     const without = problems.filter((p) => !p.dryRun).map((p) => p.id)
     if (without.length) console.log(`dry-run: skipping ${without.length} problem(s) without a dryRun block: ${without.join(', ')}`)
@@ -438,6 +810,21 @@ async function main() {
   }
   if (o.limit) problems = problems.slice(0, o.limit)
   if (!problems.length) throw new Error('no problems to run')
+
+  // 실제 실행은 금액 원장의 누계로 총액 상한을 지킨다. --max-usd 가 없으면 남은 금액 전부
+  const ledger = ledgerPath()
+  const before = o.dryRun ? null : readLedger(ledger)
+  if (o.dryRun) {
+    if (o.maxUsd == null) o.maxUsd = 3
+  } else {
+    const left = o.totalCap - before
+    if (left <= 0) throw new Error(`spend ledger total $${before.toFixed(4)} has reached the cap $${o.totalCap} (${ledger})`)
+    if (o.maxUsd == null) o.maxUsd = left
+    if (o.maxUsd > left + 1e-9) throw new Error(`--max-usd ${o.maxUsd} is more than the $${left.toFixed(4)} left under the cap $${o.totalCap} (${ledger})`)
+    console.log(`spend ledger: $${before.toFixed(4)} spent, $${left.toFixed(4)} left, this run up to $${o.maxUsd.toFixed(4)}`)
+  }
+  const command = `node scripts/ai-eval.mjs ${process.argv.slice(2).join(' ')}`.trim()
+  const byId = new Map(problems.map((p) => [p.id, p]))
 
   const startedAt = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
   const outDir = o.out || path.join(ROOT, 'eval', 'out', `${startedAt}${o.dryRun ? '-dry' : ''}`)
@@ -453,6 +840,7 @@ async function main() {
   let spent = 0
   let stoppedByCap = false
   const results = []
+  let ledgerAfter = null
   const cleanup = async () => {
     if (server) await server.stop().catch(() => {})
     if (browser) await browser.close().catch(() => {})
@@ -482,7 +870,7 @@ async function main() {
           break
         }
         const problem = { statement: p.statement, samples: p.samples }
-        const row = { id: p.id, expected: { grade: p.expected.grade, views: p.expected.views }, result: null, audit: { status: 'skipped' }, error: null }
+        const row = { id: p.id, category: p.category ?? null, tier: p.tier ?? null, expected: { grade: p.expected.grade, views: p.expected.views }, result: null, audit: { status: 'skipped' }, error: null }
         try {
           row.result = await page.evaluate(([pr]) => window.__agmEval.runProblem(pr), [problem])
           const r = row.result
@@ -497,11 +885,13 @@ async function main() {
         row.viewsMatch = !!(r && p.expected.views.every((v) => r.viewTypes.includes(v)))
         row.cost = r && r.hash ? costsFor(readAudit(server.logDir), r.hash, row.audit && row.audit.runId) : { pipeline: { usd: 0, calls: [] }, audit: { usd: 0, calls: [] } }
         spent += row.cost.pipeline.usd + row.cost.audit.usd
+        row.judge = judgeRow(row)
         rows.push(row)
-        console.log(`[${cfg.label}] ${p.id}: ${verdictText(row)} (expected ${p.expected.grade}) audit=${auditText(row.audit)} cost=${usd(row.cost.pipeline.usd + row.cost.audit.usd)} total=${usd(spent)}`)
+        console.log(`[${cfg.label}] ${p.id}: ${verdictText(row)} (expected ${p.expected.grade}) pass=${row.judge.pass ? 'yes' : `no(${row.judge.reason})`} audit=${auditText(row.audit)} cost=${usd(row.cost.pipeline.usd + row.cost.audit.usd)} total=${usd(spent)}`)
       }
       cfg.rows = rows
       cfg.summary = summarize(rows)
+      cfg.pass = passSummary(rows)
       writeFileSync(path.join(outDir, `${cfg.label.replace(/[^\w.-]+/g, '_')}.metrics.prom`), await server.metrics(), 'utf8')
       await server.stop()
       server = null
@@ -509,15 +899,27 @@ async function main() {
     }
   } finally {
     await cleanup()
+    // 실행이 중간에 죽어도 감사 로그에 남은 금액을 원장에 적는다
+    if (!o.dryRun) {
+      const n = results.reduce((s, c) => s + c.rows.length, 0)
+      ledgerAfter = appendLedger(ledger, { at: startedAt, command, problems: n, usdSpent: spentIn(outDir) })
+      console.log(`spend ledger: total $${ledgerAfter.toFixed(4)} (${ledger})`)
+    }
   }
 
-  const meta = { startedAt, dryRun: o.dryRun, problemsDir: o.problems, problemCount: problems.length, maxUsd: o.maxUsd, spentUsd: spent, stoppedByCap, audit: o.audit }
+  const allRows = results.flatMap((c) => c.rows)
+  const spend = spendSummary(allRows, { ledgerTotalUsd: ledgerAfter, totalCap: o.totalCap })
+  const meta = {
+    startedAt, dryRun: o.dryRun, problemsDir: o.problems, problemCount: problems.length, maxUsd: o.maxUsd, spentUsd: spent, stoppedByCap, audit: o.audit,
+    feRoot: o.feRoot, aiDir: o.aiDir, command, spend, baseline: results.length ? baselineOf(o, byId, results[0].rows) : null,
+  }
   writeFileSync(path.join(outDir, 'results.json'), JSON.stringify({ meta, configs: results }, null, 2), 'utf8')
-  writeFileSync(path.join(outDir, 'report.md'), renderReport(meta, results), 'utf8')
+  writeFileSync(path.join(outDir, 'report.md'), `${renderReport(meta, results)}\n${renderSpend(spend)}`, 'utf8')
   for (const c of results) {
     const s = c.summary
-    console.log(`[${c.label}] gates ${pct(s.gatesPassed, s.problems)}, grade match ${pct(s.gradeMatch, s.completed)}, false refusal ${pct(s.falseRefusals, s.auditable)}, avg ${s.avgPipelineUsd == null ? '-' : usd(s.avgPipelineUsd)}/problem, audit ${usd(s.auditUsd)}`)
+    console.log(`[${c.label}] pass ${c.pass.pass}/${c.pass.total}${c.pass.negative.n ? `, negative ${c.pass.negative.pass}/${c.pass.negative.n}` : ''}, gates ${pct(s.gatesPassed, s.problems)}, avg ${s.avgPipelineUsd == null ? '-' : usd(s.avgPipelineUsd)}/problem`)
   }
+  console.log(`spend: ${usd(spend.usd)} for ${spend.problems}, avg ${usd(spend.avg)}, max ${usd(spend.max)}, 100-problem run about ${usd(spend.fullRunEstimate)}${spend.remaining != null ? `, left ${usd(spend.remaining)}` : ''}`)
   console.log(`report: ${path.join(outDir, 'report.md')}`)
 }
 

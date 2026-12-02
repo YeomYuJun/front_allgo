@@ -1,6 +1,6 @@
 # AI Problem Lab 평가 도구
 
-`scripts/ai-eval.mjs` 는 평가 세트(`eval/problems/*.json`) 전체를 AI Problem Lab 파이프라인에 돌려 게이트 통과율, 기대 등급 일치율, 거짓 거절률, 건당 비용을 잰다. 운영자 PC 에서만 돌리는 도구이고 사용자 요청을 거치지 않는다.
+`scripts/ai-eval.mjs` 는 평가 세트(`eval/problems/*.json`) 전체를 AI Problem Lab 파이프라인에 돌려 문제별 통과 여부(아래 "통과 기준"), 게이트 통과율, 기대 등급 일치율, 거짓 거절률, 건당 비용을 잰다. 운영자 PC 에서만 돌리는 도구이고 사용자 요청을 거치지 않는다.
 
 ## 구성
 
@@ -10,7 +10,7 @@
 
 ## 준비
 
-`allgomath-ai` 를 `feat/ai-eval` 이후 커밋으로 빌드한다. 실제 API 로 돌릴 때는 `allgomath-ai/.env` 에 `ANTHROPIC_API_KEY` 가 있어야 한다(도구가 `node --env-file` 로 읽는다). 다른 값(포트, 예산, 출처 비밀값, 로그 폴더, Guard·라우팅 덧씌우기)은 도구가 정한다.
+`allgomath-ai` 를 `feat/ai-eval` 이후 커밋으로 빌드한다. 실제 API 로 돌릴 때는 `ANTHROPIC_API_KEY` 가 든 파일이 있어야 한다. 기본은 `<--ai-dir>/.env` 이고 `--env-file` 로 바꾼다(도구가 `node --env-file` 로 읽는다). 다른 값(포트, 예산, 출처 비밀값, 로그 폴더, Guard·라우팅 덧씌우기)은 도구가 정한다.
 
 ```powershell
 cd "D:\allgomath-project\allgomath-ai"
@@ -30,14 +30,27 @@ Playwright 는 `package.json` 에 1.65.0 으로 고정되어 있다(chromium v12
 # API 비용 없이 끝까지 돌려 보기(문제 파일의 dryRun 블록으로 답하는 가짜 게이트웨이)
 node scripts/ai-eval.mjs --dry-run
 
-# 실제 API. 누적 비용이 $3 를 넘으면 멈춘다
-node scripts/ai-eval.mjs --max-usd 3
+# 실제 API. 누적 비용이 $3 를 넘으면 멈춘다(--max-usd 가 없으면 총액 상한까지 남은 금액)
+node scripts/ai-eval.mjs --max-usd 3 --no-audit
 
 # 현재 라우팅과 Fable 켠 라우팅을 같은 세트에 차례로 돌려 비교표를 만든다
 node scripts/ai-eval.mjs --compare config/eval/routing-fable.yml --max-usd 6
 
 # 일부만
 node scripts/ai-eval.mjs --only p01-shorter-ahead,p08-multiples-sum --max-usd 1
+node scripts/ai-eval.mjs --category dp-1d,greedy --tier easy --no-audit
+
+# 이전 실행과 통과 비교(통과에서 실패로 바뀐 문제를 따로 적는다)
+node scripts/ai-eval.mjs --no-audit --baseline eval/out/<이전 실행 폴더>
+
+# 이전 결과 폴더를 지금의 통과 기준으로 다시 판정(API 호출 없음). rescore.md 를 그 폴더에 쓴다
+node scripts/ai-eval.mjs --rescore eval/out/<실행 폴더> --baseline eval/out/<비교할 폴더>
+```
+
+다른 FE 코드(예: `origin/main` 워크트리)를 잴 때는 이 도구로 `--fe-root` 와 `--ai-dir` 를 준다. 도구는 자기 `eval/harness.html`, `eval/harness.js` 를 `--fe-root` 의 `eval/` 에 복사해 같은 결과 형식을 얻는다. 그 폴더에는 `npm ci` 가, `--ai-dir` 에는 `npm run build` 가 되어 있어야 한다.
+
+```powershell
+node scripts/ai-eval.mjs --no-audit --fe-root ..\wt-baseline-fe --ai-dir ..\wt-baseline-ai --env-file ..\allgomath-ai\.env --problems eval\problems
 ```
 
 `allgomath-ai` 가 `front_allgo` 옆 폴더가 아니면 `--ai-dir` 로 경로를 주거나 환경 변수를 둔다.
@@ -50,9 +63,16 @@ node scripts/ai-eval.mjs --dry-run
 | 옵션 | 기본값 | 뜻 |
 | --- | --- | --- |
 | `--dry-run` | 끔 | Claude 대신 문제 파일의 `dryRun` 블록으로 답한다. `dryRun` 이 없는 문제는 건너뛴다 |
-| `--max-usd <금액>` | 3 | 누적 비용 상한. 문제 하나가 끝날 때마다 감사 로그 합계로 확인하고, 넘으면 남은 문제를 돌리지 않는다. 서버 쪽 일일 예산도 남은 금액으로 띄워 한 문제 안에서도 넘지 않게 한다 |
+| `--max-usd <금액>` | 실제 실행: 총액 상한까지 남은 금액, dry-run: 3 | 이번 실행의 누적 비용 상한. 문제 하나가 끝날 때마다 감사 로그 합계로 확인하고, 넘으면 남은 문제를 돌리지 않는다. 서버 쪽 일일 예산도 남은 금액으로 띄워 한 문제 안에서도 넘지 않게 한다. 총액 상한까지 남은 금액보다 크면 시작하지 않는다 |
+| `--total-cap <금액>` | 50 | 금액 원장 누계의 상한. 누계가 이 값에 닿았으면 실제 실행을 시작하지 않는다 |
 | `--limit <N>` | 전부 | 앞에서부터 N문제만 |
 | `--only <id,...>` | 전부 | 지정한 id 만 |
+| `--category <id,...>` | 전부 | 지정한 분류(`category`)의 문제만 |
+| `--tier <easy,medium>` | 전부 | 지정한 난이도(`tier`)의 문제만 |
+| `--baseline <폴더>` | 없음 | 이전 실행 결과 폴더. 보고서 끝에 문제별 통과 비교와 통과에서 실패로 바뀐 문제를 적는다 |
+| `--rescore <폴더>` | 없음 | 실행하지 않고 그 폴더의 `results.json` 을 지금의 통과 기준으로 다시 판정해 `rescore.md`, `rescored.json` 을 쓴다. 분류·난이도는 `--problems` 의 문제 파일에서 채운다 |
+| `--fe-root <폴더>` | 이 저장소 | Vite 루트로 쓸 FE 폴더. 이 도구의 하네스를 그 폴더의 `eval/` 에 복사한다 |
+| `--env-file <파일>` | `<--ai-dir>/.env` | 평가 서버에 넘길 키 파일(실제 실행만) |
 | `--routing <파일>` | 없음 | 기준 실행에 쓸 라우팅 덧씌우기(`allgomath-ai` 폴더 기준 경로) |
 | `--compare <파일,...>` | 없음 | 기준 실행 뒤에 이 라우팅 덧씌우기로 한 번씩 더 돌리고 비교표를 만든다 |
 | `--no-audit` | 감사 켬 | 거짓 거절 감사를 하지 않는다 |
@@ -62,7 +82,27 @@ node scripts/ai-eval.mjs --dry-run
 | `--port`, `--ai-port`, `--admin-port` | 5175, 8091, 9191 | Vite, 평가 서버 HTTP, 평가 서버 관리 포트 |
 | `--chromium <경로>` | Playwright 기본 | chromium 실행 파일 |
 
-결과 폴더에는 `report.md`(표와 실패 상세), `results.json`, 설정별 `logs/`(감사 로그), `*.metrics.prom`(종료 직전 `/metrics`)이 생긴다. `eval/out/` 은 git 에 올리지 않는다.
+결과 폴더에는 `report.md`(표, 통과 기준 집계, 금액, 실패 상세), `results.json`, 설정별 `logs/`(감사 로그), `*.metrics.prom`(종료 직전 `/metrics`)이 생긴다. `eval/out/` 은 git 에 올리지 않는다. Vite 의 HMR 은 끈 채로 띄우므로, 실행 중 다른 작업이 `src/` 를 고쳐도 페이지가 다시 불러와지지 않는다(이미 불러온 코드로 끝까지 돈다).
+
+## 통과 기준
+
+문제 하나는 다음을 모두 만족하면 통과다.
+
+1. 풀이가 게이트 B 를 통과했다.
+2. 게이트 C 를 통과했고, 재생할 기록(프레임이 1개 이상인 기록)이 1개 이상이다.
+3. 판정 등급이 기대 등급 이상이다(FULL > PARTIAL > NONE).
+4. `expected.views` 의 유형마다, 그 유형의 뷰 중 하나 이상이 재생 기록 중 하나 이상에서 화면 상태가 바뀐 프레임을 2개 이상 가진다.
+   - 화면 상태가 바뀐 프레임: 프레임을 적용하기 전과 후의 뷰 상태(값, tag, mark, pointer, 그래프의 `current` 포함)를 비교해 다르면 센다. 같은 값을 다시 쓰는 프레임은 세지 않는다. 입력 배열을 한 번 채운 뒤 pointer 와 mark 로 진행을 보여 주는 뷰도 센다.
+   - 같은 유형에 움직이지 않는 뷰가 함께 있어도 실패로 세지 않는다. 기대 유형의 뷰가 기록에 없으면(예: scalars 만 남음) 실패다.
+   - `results.json` 의 `result.viewStats` 에 기록마다 뷰별 `changes`(화면 상태)와 `valueChanges`(tag, mark, pointer, `current` 를 뺀 값만)가 있다.
+
+`category` 가 `negative` 인 문제와, `category` 가 없고 기대 등급이 NONE 인 문제는 끝까지 돌고 판정 등급이 기대 등급과 같으면 통과로 따로 센다. 이 문제들은 전체 통과율의 분모에 넣지 않는다.
+
+목표선: 전체 통과가 95% 이상, 분류마다 75% 이상(4문제 중 3). `report.md` 의 "통과 기준" 절에 분류별 통과 수, 전체 통과 수, 실패 사유(`게이트.검사`, 등급, 뷰) 분포, 실패한 문제의 마지막 위반 코드 분포, 수정 요청에 보낸 위반 코드 분포, 무작위 대조를 실제로 한 문제 수, 문제별 금액과 시간을 적는다. 하네스가 뷰 통계를 돌려주지 않은 옛 결과는 4번을 "판정 불가"(`views.undetermined`)로 적는다.
+
+## 금액 원장
+
+실제 실행마다 도구가 `eval/out/spend-YYYY-MM.md`(한국 시간 기준 달)에 시각, 명령, 문제 수, 금액, 누계를 한 줄 적는다. 실행이 중간에 죽어도 결과 폴더의 감사 로그에 남은 금액을 적는다. 시작할 때 이 파일의 누계로 `--total-cap` 까지 남은 금액을 계산한다. `report.md` 끝의 "금액" 절에 문제당 평균과 최댓값, 작업별 금액, 100문제 전체 실행 1회의 예상 금액, 누계와 남은 금액, 출력 상한에 걸려 잘린 호출(TRUNCATED) 수를 적는다.
 
 `results.json` 의 문제별 항목:
 
@@ -97,7 +137,7 @@ node scripts/ai-eval.mjs --dry-run
 
 ## 평가 세트 형식
 
-`eval/problems/<id>.json` 하나가 한 문제다. `eval/problems/` 는 git 에 올리지 않는다. 운영자가 직접 쓴 문제(`source: "operator"`)나 사용 허락을 받은 문제(`source: "licensed"`)만 넣는다. 사용자가 넣은 지문과 다른 사이트 문제를 옮기거나 고쳐 쓴 것은 넣지 않는다.
+`eval/problems/<id>.json` 하나가 한 문제다. `eval/problems/` 는 git 에 올리지 않는다. 운영자나 Claude 가 새로 쓴 문제(`source: "operator"`)와 사용 허락을 받은 문제(`source: "licensed"`)만 넣는다. 사용자가 넣은 지문과 다른 사이트 문제를 옮기거나 고쳐 쓴 것은 넣지 않는다. `eval/problems/` 아래의 하위 폴더(기준 풀이 등)는 도구가 읽지 않는다.
 
 ```json
 {
@@ -119,6 +159,8 @@ node scripts/ai-eval.mjs --dry-run
 | `statement`, `samples` | 예 | 지문과 예제 1~5개. 예제 출력은 운영자가 확인한 정답 |
 | `expected.grade` | 예 | 운영자가 정한 기대 등급(이 어휘로 그릴 수 있는가): `FULL`, `PARTIAL`, `NONE` |
 | `expected.views` | 예 | 기대 뷰 유형 목록. `NONE` 이면 빈 배열 |
+| `category` | 아니오 | 분류 id(`impl-sim`, `sorting`, `binary-search`, `parametric-search`, `two-pointers`, `sliding-window`, `prefix-sum`, `greedy`, `dp-1d`, `dp-2d`, `dp-knapsack`, `dp-interval`, `grid-search`, `graph-traversal`, `shortest-path`, `mst`, `topo-sort`, `union-find`, `range-tree`, `stack`, `queue-deque`, `heap`, `string`, `number-theory`, `backtracking`) 또는 `negative` |
+| `tier` | 아니오 | `easy` 또는 `medium` |
 | `dryRun` | 아니오 | dry-run 에서 가짜 게이트웨이가 돌려줄 단계별 산출물. 스키마는 `allgomath-ai/src/schemas/stages.ts`. `auditPlan`, `auditInsertions` 는 감사 단계의 답이다(없으면 `plan`, `insertions`) |
 
-목표는 50문제 이상이고, 기대 등급이 FULL, PARTIAL, NONE 에 고루 나뉘게 한다.
+분류마다 4문제(쉬운 것 2, 중간 것 2), 그리고 지금 어휘로 그릴 수 없거나 일부만 그릴 수 있는 `negative` 문제를 둔다.

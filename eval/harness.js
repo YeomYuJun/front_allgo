@@ -4,7 +4,10 @@
 import { useAiPipeline } from '../src/composables/useAiPipeline.js'
 import { createAiApi, pollJob, AiApiError } from '../src/services/aiApi.js'
 import { createSandboxRunner } from '../src/lib/sandbox/host.js'
-import { runTraceGate } from '../src/lib/gates/traceGate.js'
+// 옛 코드(기준선)에도 복사해 쓰므로 새 export 는 namespace 로 받아 없으면 대체 경로를 쓴다
+import * as traceGateMod from '../src/lib/gates/traceGate.js'
+import { initStates, applyFrame } from '../src/lib/tracer/state.js'
+import { buildViewDecl, mergeViewDecl, shapeOf } from '../src/lib/tracer/schema.js'
 
 const api = createAiApi()
 const runner = createSandboxRunner()
@@ -43,6 +46,59 @@ function gateOf(g) {
   }
 }
 
+// 상태 비교용 투영. valuesOnly 면 tag, mark, pointer, current 같은 표시를 뺀다
+const NOT_VALUE = new Set(['tag', 'tags', 'pointers', 'current'])
+
+function project(x, valuesOnly) {
+  if (x instanceof Map) return [...x].map(([k, v]) => [k, project(v, valuesOnly)])
+  if (x instanceof Set) return [...x]
+  if (Array.isArray(x)) return x.map((v) => project(v, valuesOnly))
+  if (x && typeof x === 'object') {
+    const o = {}
+    for (const [k, v] of Object.entries(x)) if (!valuesOnly || !NOT_VALUE.has(k)) o[k] = project(v, valuesOnly)
+    return o
+  }
+  return typeof x === 'bigint' ? String(x) : x
+}
+
+function touchedIds(frame) {
+  const ops = frame.op === 'group' ? (frame.args && frame.args.ops) || [] : [frame]
+  return [...new Set(ops.map((o) => o && o.args && o.args.v).filter((v) => v != null))]
+}
+
+/*
+ * 재생할 기록마다 뷰별로 화면 상태가 바뀐 프레임 수(changes)와 값만 바뀐 프레임 수(valueChanges)를 센다.
+ * 프레임 하나를 적용하기 전과 뒤의 투영이 다르면 그 프레임을 센다.
+ */
+function viewStatsOf(envelopes) {
+  return (envelopes || []).map((env, i) => {
+    const sample = env && env.meta && Number.isInteger(env.meta.sample) ? env.meta.sample : i
+    try {
+      const decls = new Map()
+      for (const v of (env.meta && env.meta.views) || []) mergeViewDecl(decls, buildViewDecl(v.id, v.type, shapeOf(v)))
+      const states = initStates([...decls.values()])
+      const views = new Map([...decls.values()].map((d) => [d.id, { id: d.id, type: d.type, frames: 0, changes: 0, valueChanges: 0 }]))
+      const frames = env.frames || []
+      const snap = (id) => [JSON.stringify(project(states.get(id), false)), JSON.stringify(project(states.get(id), true))]
+      for (let k = 0; k < frames.length; k++) {
+        const ids = touchedIds(frames[k]).filter((id) => states.has(id))
+        const before = ids.map(snap)
+        applyFrame(decls, states, frames[k], k)
+        ids.forEach((id, j) => {
+          const s = views.get(id)
+          const after = snap(id)
+          s.frames++
+          if (after[0] !== before[j][0]) s.changes++
+          if (after[1] !== before[j][1]) s.valueChanges++
+        })
+      }
+      return { sample, frames: frames.length, views: [...views.values()] }
+    } catch (e) {
+      return { sample, frames: (env && env.frames && env.frames.length) || 0, views: [], error: String(e && e.message) }
+    }
+  })
+}
+
 /* 단계 요청(모드, 보낸 실패 정보)과 끝난 작업(모델, 산출물, 오류)을 차례대로 기록하는 API 래퍼 */
 function recordingApi(base) {
   const trail = []
@@ -69,6 +125,12 @@ function recordingApi(base) {
     },
   }
   return { api, trail }
+}
+
+// 수정 요청의 실패 정보. 새 게이트는 위반 단위로 줄이고, 옛 게이트는 2,000자에서 자른다
+function repairDetailOf(repair) {
+  if (typeof traceGateMod.repairDetail === 'function') return traceGateMod.repairDetail(repair, DETAIL_MAX)
+  return clip(JSON.stringify(repair ? repair.detail : null))
 }
 
 function errorOf(e) {
@@ -102,6 +164,11 @@ async function runProblem(problem, opts = {}) {
     versions: { ...s.versions },
     warnings: (s.warnings || []).map((w) => w.kind),
     frames: (s.envelopes || []).map((e) => e.frames.length),
+    viewStats: viewStatsOf(s.envelopes),
+    excludedSamples: (s.gates.C && s.gates.C.excluded) || [],
+    escalated: !!s.escalated,
+    legacyServer: !!s.legacyServer,
+    solutionStats: s.gates.B ? { examplesOnly: !!s.gates.B.examplesOnly, stats: plain(s.gates.B.stats), warnings: (s.gates.B.warnings || []).map((w) => w.kind) } : null,
     unverifiedViews: s.unverifiedViews || [],
     python: s.python.state,
     ms: Math.round(performance.now() - t0),
@@ -159,7 +226,7 @@ async function audit(problem, r, opts = {}) {
     let job = await waitJob(a, st.jobs[0].jobId, pollMs)
     let g = null
     for (let attempt = 0; ; attempt++) {
-      g = await runTraceGate({
+      g = await traceGateMod.runTraceGate({
         solutionCode, plan, insertions: job.artifact.data, examples, run: runner.run, seed: `${r.hash}:C`,
       })
       attempts.push({ insertionsVer: job.artifact.ver, gate: gateOf(g) })
@@ -168,7 +235,7 @@ async function audit(problem, r, opts = {}) {
       st = await a.requestStage(r.hash, 'instrument', {
         runId,
         mode: 'repair',
-        failure: { kind: String(g.failed).slice(0, 60), detail: clip(JSON.stringify(g.repair ? g.repair.detail : null)) },
+        failure: { kind: String(g.failed).slice(0, 60), detail: repairDetailOf(g.repair) },
         basedOn: { solution: v.solution, plan: planVer, insertions: job.artifact.ver },
       })
       job = await waitJob(a, st.jobs[0].jobId, pollMs)
