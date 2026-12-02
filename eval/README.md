@@ -116,8 +116,13 @@ node scripts/ai-eval.mjs --import-boj 1003,9095 --category dp-1d --tier easy
 
 실제 실행이 끝나면 도구가 두 곳을 갱신한다.
 
-- `eval/out/catalog.json`: `eval/problems/` 의 문제마다 최근 결과(`last: { runId, at, pass, stage, code }`)를 누적한다. 실행에 들어가지 않은 문제는 이전 결과를 둔다. 최상위 필드는 `updatedAt`, `categories[]`(id, content, `main`·`aux` 의 pass·total·run·prev, topFailure), `negative`, `problems[]`(id, set, url, title, tier, category, summary, expectedViews, expectedGrade, last), `runs[]`.
-- `--catalog` 문서의 `<!-- generated:start -->` 와 `<!-- generated:end -->` 사이: 유형별 결과, 주 세트(백준)·보조 세트(직접 쓴 문제)의 문제별 결과, 실행 기록.
+- `eval/out/catalog.json`: `eval/problems/` 의 문제마다 실행별 결과를 누적한다. 실행에 들어가지 않은 문제는 이전 결과를 둔다.
+  - 최상위: `updatedAt`, `categories[]`, `negative`, `problems[]`, `runs[]`.
+  - `categories[]`: id, content, topFailure, 그리고 세트별 `main`·`aux` 에 pass, total, run, prev(이번 갱신 직전의 통과 수), first(`{ runId, at, pass, n }`, 그 유형·세트 문제가 처음 들어간 실행).
+  - `problems[]`: id, set, url, title, tier, category, summary, expectedViews, expectedGrade, last, history. `history` 는 그 문제를 포함한 실행마다의 `{ runId, at, pass, stage, code }` 를 시각 순으로 담고, `last` 는 그 마지막 항목이다.
+  - `runs[]`: runId, at, outDir, set, problems, pass, judged, usd, baseline(다른 FE 폴더(`--fe-root`)로 돈 개선 전 코드 실행이면 true), ids(그 실행에 들어간 문제 id).
+- `--catalog` 문서의 `<!-- generated:start -->` 와 `<!-- generated:end -->` 사이: 개선 추이(실행마다 통과율과, 같은 문제 묶음을 돌린 직전 실행 대비 통과에서 실패·실패에서 통과로 바뀐 수), 유형별 결과(처음 실행 대비 포함), 주 세트(백준)·보조 세트(직접 쓴 문제)의 문제별 결과, 실행 기록.
+- `--rebuild-catalog [폴더,...]`: 실행하지 않고, `catalog.json` 의 `runs[].outDir` 과 인자로 준 결과 폴더를 시각 순으로 다시 읽어 카탈로그를 처음부터 만든다. 판정은 지금의 통과 기준으로 한다.
 
 세트는 `source` 로 나눈다. `boj` 는 주 세트, `category` 가 `negative` 인 문제는 negative, 나머지는 보조 세트다. `summary` 가 비어 있으면 카탈로그 문서의 기존 표에 있던 "묻는 것" 칸을 쓴다.
 

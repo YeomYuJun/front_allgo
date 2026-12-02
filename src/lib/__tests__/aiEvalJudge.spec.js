@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { judgeRow, passSummary, compareRuns, ledgerTotal, collectCodes, mergeCatalog, renderCatalog } from '../../../scripts/ai-eval.mjs'
+import { judgeRow, passSummary, compareRuns, ledgerTotal, collectCodes, mergeCatalog, renderCatalog, trendRows } from '../../../scripts/ai-eval.mjs'
 
 const NO_COST = { pipeline: { usd: 0, calls: [] }, audit: { usd: 0, calls: [] } }
 
@@ -85,9 +85,30 @@ describe('ai-eval pass criteria', () => {
     expect(dp2.aux).toMatchObject({ pass: 1, prev: 0 })
     expect(c2.problems.find((p) => p.id === 'boj-1003').last.runId).toBe('r1')
     expect(c2.runs.map((r) => r.runId)).toEqual(['r1', 'r2'])
+    const aux = c2.problems.find((p) => p.id === 'dp-1d-1')
+    expect(aux.history.map((h) => [h.runId, h.pass])).toEqual([['r1', false], ['r2', true]])
+    expect(aux.last.runId).toBe('r2')
+    expect(dp2.aux.first).toMatchObject({ runId: 'r1', pass: 0, n: 1 })
     const md = renderCatalog(c2)
     expect(md).toContain('[1003](https://www.acmicpc.net/problem/1003)')
     expect(md).toContain('| neg-1 | N | 쉬움 | - | NONE | 미실행 |')
+  })
+
+  it('counts pass to fail and fail to pass against the previous run of the same problem ids', () => {
+    const cat = {
+      runs: [
+        { runId: 'a', at: '1', set: 'x', pass: 1, judged: 2, ids: ['p', 'q'], baseline: true },
+        { runId: 'b', at: '2', set: 'x', pass: 1, judged: 1, ids: ['p'] },
+        { runId: 'c', at: '3', set: 'x', pass: 1, judged: 2, ids: ['q', 'p'] },
+      ],
+      problems: [
+        { id: 'p', history: [{ runId: 'a', pass: true }, { runId: 'b', pass: true }, { runId: 'c', pass: false }] },
+        { id: 'q', history: [{ runId: 'a', pass: false }, { runId: 'c', pass: true }] },
+      ],
+    }
+    const t = trendRows(cat)
+    expect(t[0]).toMatchObject({ baseline: true, regressed: null, fixed: null })
+    expect(t[2]).toMatchObject({ prevRunId: 'a', regressed: 1, fixed: 1 })
   })
 
   it('sums the amount column of the spend ledger and collects violation codes', () => {

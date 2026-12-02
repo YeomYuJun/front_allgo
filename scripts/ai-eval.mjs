@@ -86,6 +86,10 @@ function parseArgs(argv) {
     else if (a === '--import-boj') o.importBoj = need(i++).split(',').map((s) => s.trim()).filter(Boolean)
     else if (a === '--catalog') o.catalog = path.resolve(need(i++))
     else if (a === '--no-catalog') o.catalog = null
+    else if (a === '--rebuild-catalog') {
+      // 뒤따르는 값이 옵션이 아니면 결과 폴더 목록(쉼표)이다
+      o.rebuildCatalog = argv[i + 1] && !argv[i + 1].startsWith('--') ? need(i++).split(',').map((s) => path.resolve(s.trim())) : []
+    }
     else if (a === '--help' || a === '-h') o.help = true
     else throw new Error(`unknown option ${a}`)
   }
@@ -852,15 +856,17 @@ export function mergeCatalog(prev, { problems, rows, run, docSummaries = new Map
   const list = problems.map((p) => {
     const o = old.get(p.id) || {}
     const r = byRow.get(p.id)
-    let last = o.last || null
+    // 실행마다의 결과를 시각 순으로 쌓는다. 같은 실행을 다시 넣으면 바꾼다
+    const history = (o.history || (o.last ? [o.last] : [])).filter((h) => h.runId !== run.runId)
     if (r) {
       const j = r.judge || judgeRow(r)
-      last = { runId: run.runId, at: run.at, pass: j.pass, stage: j.reason || null, code: violationCodes(r.result).final[0] || null }
+      history.push({ runId: run.runId, at: run.at, pass: j.pass, stage: j.reason || null, code: violationCodes(r.result).final[0] || null })
     }
+    history.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))
     return {
       id: p.id, set: setOf(p), url: p.url || null, title: p.title || null, tier: p.tier || null,
       category: p.category || null, summary: p.summary || docSummaries.get(p.id) || o.summary || '',
-      expectedViews: p.expected.views, expectedGrade: p.expected.grade, last,
+      expectedViews: p.expected.views, expectedGrade: p.expected.grade, last: history[history.length - 1] || null, history,
     }
   })
   const tally = (items) => {
@@ -878,10 +884,18 @@ export function mergeCatalog(prev, { problems, rows, run, docSummaries = new Map
   }
   const before = tally([...old.values()])
   const after = tally(list)
+  // 그 세트·유형 문제가 처음 들어간 실행의 통과 수
+  const firstOf = (set, c) => {
+    const hs = list.filter((p) => p.set === set && p.category === c).flatMap((p) => p.history)
+    if (!hs.length) return null
+    const at = hs.reduce((m, h) => (h.at < m ? h.at : m), hs[0].at)
+    const xs = hs.filter((h) => h.at === at)
+    return { runId: xs[0].runId, at, pass: xs.filter((h) => h.pass).length, n: xs.length }
+  }
   const side = (set, c) => {
     const a = after.get(`${set}|${c}`) || { pass: 0, total: 0, run: 0 }
     const b = before.get(`${set}|${c}`)
-    return { pass: a.pass, total: a.total, run: a.run, prev: b && b.run ? b.pass : null }
+    return { pass: a.pass, total: a.total, run: a.run, prev: b && b.run ? b.pass : null, first: firstOf(set, c) }
   }
   const categories = CATEGORIES.map((id) => {
     const fails = list.filter((p) => p.category === id && p.last && !p.last.pass)
@@ -895,6 +909,7 @@ export function mergeCatalog(prev, { problems, rows, run, docSummaries = new Map
   })
   const runs = ((prev && prev.runs) || []).filter((x) => x.runId !== run.runId)
   runs.push(run)
+  runs.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))
   return { updatedAt: new Date().toISOString(), categories, negative: side('negative', NEGATIVE), problems: list, runs }
 }
 
@@ -924,19 +939,52 @@ function problemTable(items, main) {
   return lines.join('\n')
 }
 
-/* catalog.json 으로 문서의 생성 구간(5~7절)을 만든다 */
+function firstText(s) {
+  return s.first && s.run ? `${s.first.pass}/${s.first.n} → ${s.pass}/${s.run}` : '-'
+}
+
+/* 실행마다 통과율과, 같은 문제 묶음을 돌린 직전 실행 대비 통과에서 실패, 실패에서 통과로 바뀐 수 */
+export function trendRows(cat) {
+  const byRun = new Map()
+  for (const p of cat.problems) for (const h of p.history || []) {
+    if (!byRun.has(h.runId)) byRun.set(h.runId, new Map())
+    byRun.get(h.runId).set(p.id, h.pass)
+  }
+  const runs = [...cat.runs].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))
+  return runs.map((r, i) => {
+    const key = [...(r.ids || [])].sort().join(',')
+    const prev = runs.slice(0, i).reverse().find((x) => [...(x.ids || [])].sort().join(',') === key)
+    let regressed = null
+    let fixed = null
+    if (prev && key) {
+      const a = byRun.get(prev.runId) || new Map()
+      const b = byRun.get(r.runId) || new Map()
+      regressed = (r.ids || []).filter((id) => a.get(id) === true && b.get(id) === false).length
+      fixed = (r.ids || []).filter((id) => a.get(id) === false && b.get(id) === true).length
+    }
+    return { runId: r.runId, at: r.at, set: r.set, baseline: !!r.baseline, pass: r.pass, judged: r.judged, prevRunId: prev ? prev.runId : null, regressed, fixed }
+  })
+}
+
+/* catalog.json 으로 문서의 생성 구간(개선 추이, 5~7절)을 만든다 */
 export function renderCatalog(cat) {
   const out = []
   const total = (set) => {
     const xs = cat.problems.filter((p) => p.set === set)
     return `${xs.filter((p) => p.last && p.last.pass).length}/${xs.length}`
   }
-  out.push('## 5. 유형별 결과', '', `갱신 ${cat.updatedAt}. 통과 수는 문제별 최근 결과로 센다("-" 는 실행한 문제가 없음).`, '')
-  out.push('| 유형 | 내용 | 주 세트 | 보조 세트 | 직전 대비(주/보조) | 가장 많은 실패 사유 |', '| --- | --- | --- | --- | --- | --- |')
-  for (const c of cat.categories) {
-    out.push(`| \`${c.id}\` | ${c.content} | ${passText(c.main)} | ${passText(c.aux)} | ${deltaText(c.main)} / ${deltaText(c.aux)} | ${c.topFailure ? `${cell(c.topFailure.reason)} ${c.topFailure.count}건` : '-'} |`)
+  out.push('## 개선 추이', '', '실행마다의 통과 수. "직전 대비" 는 같은 문제 묶음을 돌린 바로 앞 실행과 비교한 문제 수다.', '')
+  out.push('| 시각 | 세트 | 코드 | 통과/판정 | 통과율 | 직전 대비 통과→실패 | 직전 대비 실패→통과 |', '| --- | --- | --- | --- | --- | --- | --- |')
+  for (const t of trendRows(cat)) {
+    out.push(`| ${t.at} | ${t.set} | ${t.baseline ? '개선 전' : '작업 브랜치'} | ${t.pass}/${t.judged} | ${pct(t.pass, t.judged)} | ${t.regressed ?? '-'} | ${t.fixed ?? '-'} |`)
   }
-  out.push(`| 합계 | | ${total('main')} | ${total('aux')} | | negative ${total('negative')} |`, '')
+  out.push('')
+  out.push('## 5. 유형별 결과', '', `갱신 ${cat.updatedAt}. 통과 수는 문제별 최근 결과로 센다("-" 는 실행한 문제가 없음). "처음 실행 대비" 는 그 유형·세트 문제가 처음 들어간 실행의 통과/실행 수에서 지금의 통과/실행 수로 바뀐 것이다.`, '')
+  out.push('| 유형 | 내용 | 주 세트 | 보조 세트 | 직전 대비(주/보조) | 처음 실행 대비(주 / 보조) | 가장 많은 실패 사유 |', '| --- | --- | --- | --- | --- | --- | --- |')
+  for (const c of cat.categories) {
+    out.push(`| \`${c.id}\` | ${c.content} | ${passText(c.main)} | ${passText(c.aux)} | ${deltaText(c.main)} / ${deltaText(c.aux)} | ${firstText(c.main)} / ${firstText(c.aux)} | ${c.topFailure ? `${cell(c.topFailure.reason)} ${c.topFailure.count}건` : '-'} |`)
+  }
+  out.push(`| 합계 | | ${total('main')} | ${total('aux')} | | | negative ${total('negative')} |`, '')
   out.push('## 6. 문제별 결과', '', '### 6.1 주 세트(백준)', '')
   const sections = (set, main) => {
     let n = 0
@@ -953,34 +1001,35 @@ export function renderCatalog(cat) {
   sections('aux', false)
   const neg = cat.problems.filter((p) => p.set === 'negative')
   if (neg.length) out.push(`#### 6.2.${CATEGORIES.length + 1} 그릴 수 없는 문제 (\`negative\`)`, '', problemTable(neg, false), '')
-  out.push('## 7. 실행 기록', '', '| 시각 | 세트 | 문제 수 | 통과 | 금액 | 결과 폴더 |', '| --- | --- | --- | --- | --- | --- |')
-  for (const r of [...cat.runs].reverse()) out.push(`| ${r.at} | ${r.set} | ${r.problems} | ${r.pass}/${r.judged} | $${Number(r.usd || 0).toFixed(4)} | \`${r.outDir}\` |`)
+  out.push('## 7. 실행 기록', '', '| 시각 | 세트 | 코드 | 문제 수 | 통과 | 금액 | 결과 폴더 |', '| --- | --- | --- | --- | --- | --- | --- |')
+  for (const r of [...cat.runs].reverse()) out.push(`| ${r.at} | ${r.set} | ${r.baseline ? '개선 전' : '작업 브랜치'} | ${r.problems} | ${r.pass}/${r.judged} | $${Number(r.usd || 0).toFixed(4)} | \`${r.outDir}\` |`)
   out.push('')
   return out.join('\n')
 }
 
-/* 실제 실행(또는 실제 실행 결과의 재판정) 뒤에 catalog.json 과 문서 생성 구간을 갱신한다 */
-function updateCatalog(o, { rows, meta, outDir, usdSpent }) {
-  if (!o.catalog) return
-  const all = loadProblems(path.join(ROOT, 'eval', 'problems'))
-  const ids = new Set(all.map((p) => p.id))
-  const inSet = rows.filter((r) => ids.has(r.id))
-  if (!inSet.length) {
-    console.log('catalog: no result for problems in eval/problems, not updated')
-    return
-  }
-  const sets = new Set(inSet.map((r) => setOf(all.find((p) => p.id === r.id))))
+/* 결과 폴더 하나를 카탈로그의 실행 항목과 판정된 행으로 바꾼다. eval/problems 에 없는 문제는 뺀다 */
+function catalogRunOf(all, { rows, meta, outDir, usdSpent }) {
+  const byId = new Map(all.map((p) => [p.id, p]))
+  annotate(rows, byId)
+  const inSet = rows.filter((r) => byId.has(r.id))
+  if (!inSet.length) return null
+  const sets = new Set(inSet.map((r) => setOf(byId.get(r.id))))
   const label = { main: '주', aux: '보조', negative: 'negative' }
   const run = {
     runId: path.basename(outDir), at: meta.startedAt, outDir: path.relative(ROOT, outDir).replace(/\\/g, '/'),
     set: [...sets].map((s) => label[s]).join('+'), problems: inSet.length,
-    pass: inSet.filter((r) => (r.judge || judgeRow(r)).pass).length, judged: inSet.length, usd: usdSpent,
+    pass: inSet.filter((r) => r.judge.pass).length, judged: inSet.length, usd: usdSpent,
+    // 다른 FE 폴더(예: origin/main 워크트리)로 돈 실행은 개선 전 코드다
+    baseline: path.resolve(meta.feRoot || ROOT) !== ROOT,
+    ids: inSet.map((r) => r.id),
   }
+  return { run, rows: inSet }
+}
+
+function writeCatalog(o, cat) {
   const jsonFile = catalogJsonPath()
-  const prev = existsSync(jsonFile) ? JSON.parse(readFileSync(jsonFile, 'utf8').replace(/^﻿/, '')) : null
-  const docText = existsSync(o.catalog) ? readFileSync(o.catalog, 'utf8') : null
-  const cat = mergeCatalog(prev, { problems: all, rows: inSet, run, docSummaries: summariesFromDoc(docText) })
   writeFileSync(jsonFile, JSON.stringify(cat, null, 2), 'utf8')
+  const docText = existsSync(o.catalog) ? readFileSync(o.catalog, 'utf8') : null
   if (docText == null) {
     console.log(`catalog: ${o.catalog} not found, wrote ${jsonFile} only`)
     return
@@ -1000,6 +1049,46 @@ function updateCatalog(o, { rows, meta, outDir, usdSpent }) {
   const body = renderCatalog(cat).replace(/\n/g, eol)
   writeFileSync(o.catalog, `${docText.slice(0, s + GEN_START.length)}${eol}${eol}${body}${eol}${docText.slice(e)}`, 'utf8')
   console.log(`catalog: ${o.catalog}, ${jsonFile}`)
+}
+
+function docSummaries(o) {
+  return summariesFromDoc(o.catalog && existsSync(o.catalog) ? readFileSync(o.catalog, 'utf8') : null)
+}
+
+/* 실제 실행(또는 실제 실행 결과의 재판정) 뒤에 catalog.json 과 문서 생성 구간을 갱신한다 */
+function updateCatalog(o, input) {
+  if (!o.catalog) return
+  const all = loadProblems(path.join(ROOT, 'eval', 'problems'))
+  const x = catalogRunOf(all, input)
+  if (!x) {
+    console.log('catalog: no result for problems in eval/problems, not updated')
+    return
+  }
+  const jsonFile = catalogJsonPath()
+  const prev = existsSync(jsonFile) ? JSON.parse(readFileSync(jsonFile, 'utf8').replace(/^﻿/, '')) : null
+  writeCatalog(o, mergeCatalog(prev, { problems: all, rows: x.rows, run: x.run, docSummaries: docSummaries(o) }))
+}
+
+/* --rebuild-catalog: catalog.json 의 runs 결과 폴더(와 인자로 준 폴더)를 시각 순으로 다시 읽어 처음부터 만든다 */
+function rebuildCatalog(o) {
+  const jsonFile = catalogJsonPath()
+  const prev = existsSync(jsonFile) ? JSON.parse(readFileSync(jsonFile, 'utf8').replace(/^﻿/, '')) : { runs: [] }
+  const dirs = new Set([...prev.runs.map((r) => path.resolve(ROOT, r.outDir)), ...o.rebuildCatalog])
+  const all = loadProblems(path.join(ROOT, 'eval', 'problems'))
+  const items = []
+  for (const dir of dirs) {
+    const data = readResults(dir)
+    if (data.meta.dryRun) continue
+    const x = catalogRunOf(all, { rows: data.configs[0].rows, meta: data.meta, outDir: dir, usdSpent: spentIn(dir) })
+    if (x) items.push(x)
+  }
+  items.sort((a, b) => (a.run.at < b.run.at ? -1 : 1))
+  let cat = null
+  const sums = docSummaries(o)
+  for (const x of items) cat = mergeCatalog(cat, { problems: all, rows: x.rows, run: x.run, docSummaries: sums })
+  if (!cat) throw new Error('no real run results to build the catalog from')
+  writeCatalog(o, cat)
+  console.log(`catalog rebuilt from ${items.length} run(s)`)
 }
 
 // ---------- 백준 가져오기 ----------
@@ -1097,6 +1186,7 @@ async function main() {
     return
   }
   if (o.importBoj) return importBoj(o)
+  if (o.rebuildCatalog) return rebuildCatalog(o)
   if (o.rescore) return rescore(o)
   let problems = loadProblems(o.problems)
   if (o.only) problems = problems.filter((p) => o.only.has(p.id))
