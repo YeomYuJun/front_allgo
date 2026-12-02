@@ -55,6 +55,55 @@ describe('useAiPipeline with the fake server', () => {
     expect([b.state.phase, b.state.grade, b.state.downgraded, b.state.envelopes.length]).toEqual(['done', 'NONE', true, 0])
   }, 30000)
 
+  it('sends cached plan and insertions versions in basedOn when repairing after a cache hit', async () => {
+    const http = createFakeAiHttp({ scenario: 'trace', delayMs: 0 })
+    const bad = { insertions: DEMO.insertions.insertions.filter((x) => x.afterLine !== 5), notes: [] }
+    const env = (ver, data) => [{ ver, data }]
+    const stageBodies = []
+    const wrapped = {
+      get: http.get,
+      async post(url, body) {
+        if (url === '/problems') {
+          const r = await http.post(url, body)
+          const artifacts = { ir: env(1, DEMO.ir), solution: env(1, DEMO.solution), brute: env(1, DEMO.brute), plan: env(3, DEMO.plan), insertions: env(4, bad) }
+          return { status: 200, data: { problemHash: r.data.problemHash, cache: 'hit', artifacts, jobId: null, runId: r.data.runId } }
+        }
+        if (url.endsWith('/stages/instrument')) stageBodies.push(body)
+        return http.post(url, body)
+      },
+    }
+    const api = createAiApi({ http: wrapped })
+    const p = useAiPipeline({ api, runner: { run: fakeRun, dispose() {} }, pollMs: 0 })
+    await p.start(problem)
+    expect(p.state.phase).toBe('done')
+    expect(stageBodies[0]).toMatchObject({ mode: 'repair', basedOn: { solution: 1, plan: 3, insertions: 4 } })
+  }, 30000)
+
+  it('passes the last trace failure to the first instrument request after a downgrade', async () => {
+    const http = createFakeAiHttp({ scenario: 'none', delayMs: 0 })
+    const bodies = []
+    const wrapped = { get: http.get, post: (url, body) => { if (url.endsWith('/stages/instrument')) bodies.push(body); return http.post(url, body) } }
+    const p = useAiPipeline({ api: createAiApi({ http: wrapped }), runner: { run: fakeRun, dispose() {} }, pollMs: 0 })
+    await p.start(problem)
+    const afterDowngrade = bodies.filter((b) => b.mode === 'first')[1]
+    expect(afterDowngrade.failure.kind).toBe('viewMatch')
+  }, 30000)
+
+  it('shows a sentence instead of the raw code when the AI service fails', async () => {
+    const http = createFakeAiHttp({ scenario: 'ok', delayMs: 0 })
+    const wrapped = {
+      post: http.post,
+      async get(url) {
+        const r = await http.get(url)
+        return { ...r, data: { ...r.data, status: 'failed', result: null, error: { code: 'UPSTREAM_ERROR' } } }
+      },
+    }
+    const p = useAiPipeline({ api: createAiApi({ http: wrapped }), runner: { run: fakeRun, dispose() {} }, pollMs: 0 })
+    await p.start(problem)
+    expect(p.state.end.title).toBe('AI 서비스에서 오류가 났습니다')
+    expect(p.state.end.message).not.toContain('UPSTREAM_ERROR')
+  }, 30000)
+
   it('marks the Python tab unavailable when the runtime cannot load', async () => {
     const p = pipelineFor('ok')
     await p.start(problem)

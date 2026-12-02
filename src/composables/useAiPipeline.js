@@ -109,6 +109,20 @@ const API_ERRORS = {
   JOB_TIMEOUT: ['작업이 제한 시간 안에 끝나지 않았습니다', '같은 문제를 다시 시작하면 저장된 단계부터 이어집니다.'],
   FAILURE_REQUIRED: ['요청에 실패 정보가 빠졌습니다', '같은 문제를 다시 시작해 주세요.'],
   STAGE_PREREQUISITE: ['앞 단계 결과가 서버에 없습니다', '처음부터 다시 시작해 주세요.'],
+  MODE_UNSUPPORTED: ['요청 형식이 맞지 않습니다', '같은 문제를 다시 시작해 주세요.'],
+  LANGUAGE_UNSUPPORTED: ['지원하지 않는 언어입니다', '자바스크립트 풀이로 다시 시작해 주세요.'],
+  STATEMENT_REQUIRED: ['요청에 문제 내용이 빠졌습니다', '같은 문제를 다시 시작해 주세요.'],
+  CORRECTION_REQUIRED: ['바로잡을 내용이 비어 있습니다', '이해한 내용에서 틀린 점을 적어 주세요.'],
+}
+
+// 작업 실패 코드별 종료 문구(GET /api/ai/jobs/{id} 의 error.code)
+const JOB_ERRORS = {
+  REFUSAL: ['이 문제는 처리하지 않았습니다', '모델이 응답을 거절했습니다.'],
+  TRUNCATED: ['응답이 너무 길어 끝까지 받지 못했습니다', '같은 문제를 다시 시작하면 저장된 단계부터 이어집니다.'],
+  INVALID_OUTPUT: ['모델 응답의 형식이 맞지 않았습니다', '같은 문제를 다시 시작해 주세요.'],
+  JOB_LOST: ['서버가 다시 시작되어 작업이 사라졌습니다', '같은 문제를 다시 시작하면 저장된 단계부터 이어집니다.'],
+  UPSTREAM_ERROR: ['AI 서비스에서 오류가 났습니다', '잠시 뒤 다시 시도해 주세요. 같은 문제를 다시 시작하면 저장된 단계부터 이어집니다.'],
+  TOO_LARGE: ['모델 응답이 저장 한도보다 큽니다', '같은 문제를 다시 시작해 주세요.'],
 }
 
 function initial() {
@@ -406,14 +420,18 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
   // ---------- 단계 3, 4: 추적 계획, 계측, 게이트 C ----------
   async function visualize(my) {
     state.stage = 'visualize'
-    let plan = latest('plan')[0] ? latest('plan')[0].data : null
+    const cachedPlan = latest('plan')[0]
+    let plan = cachedPlan ? cachedPlan.data : null
+    if (cachedPlan) state.versions.plan = cachedPlan.ver
     if (!plan) {
       setActivity('무엇을 그릴지 정하고 있습니다')
       plan = await stage(my, 'plan', { mode: 'first', preVerdict: preVerdict(state.solution.code) })
     }
     applyPlan(plan)
     if (plan.grade === 'NONE') return
-    let ins = latest('insertions')[0] ? latest('insertions')[0].data : null
+    const cachedIns = latest('insertions')[0]
+    let ins = cachedIns ? cachedIns.data : null
+    if (cachedIns) state.versions.insertions = cachedIns.ver
     if (!ins) {
       setActivity('추적 호출을 넣을 자리를 정하고 있습니다')
       ins = await stage(my, 'instrument', { mode: 'first' })
@@ -448,7 +466,8 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
         applyPlan(await stage(my, 'plan', { mode: 'downgrade', failure }))
         if (state.grade === 'NONE') return
         state.repairs.instrument = 0
-        ins = await stage(my, 'instrument', { mode: 'first' })
+        // 직전 계획에서 난 실패를 넘겨 같은 실수를 되풀이하지 않게 한다
+        ins = await stage(my, 'instrument', { mode: 'first', failure })
         continue
       }
       applyPlan({ grade: 'NONE', reasons: [{ code: 'FRAMES', detail: '검사를 통과하는 실행 기록을 만들지 못했습니다.' }], views: [], notShown: state.notShown })
@@ -486,21 +505,20 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
   function errorEnd(e) {
     const later = (sec) => (sec ? ` ${sec}초 뒤 다시 시도해 주세요.` : '')
     if (e instanceof StageFailed) {
-      if (e.code === 'REFUSAL') return { kind: 'error', title: '이 문제는 처리하지 않았습니다', message: '모델이 응답을 거절했습니다.' }
-      if (e.code === 'TRUNCATED') return { kind: 'error', title: '응답이 너무 길어 끝까지 받지 못했습니다', message: '같은 문제를 다시 시작하면 저장된 단계부터 이어집니다.' }
-      if (e.code === 'INVALID_OUTPUT') return { kind: 'error', title: '모델 응답의 형식이 맞지 않았습니다', message: '같은 문제를 다시 시작해 주세요.' }
-      if (e.code === 'JOB_LOST') return { kind: 'error', title: '서버가 다시 시작되어 작업이 사라졌습니다', message: '같은 문제를 다시 시작하면 저장된 단계부터 이어집니다.' }
+      const known = JOB_ERRORS[e.code]
+      if (known) return { kind: 'error', title: known[0], message: known[1] }
       if (e.retryAfterSec) return { kind: 'limit', title: '모델 호출 한도에 걸렸습니다', message: later(e.retryAfterSec).trim() }
-      return { kind: 'error', title: '단계를 끝내지 못했습니다', message: e.message || e.code }
+      return { kind: 'error', title: '단계를 끝내지 못했습니다', message: '같은 문제를 다시 시작해 주세요.' }
     }
     if (e instanceof AiApiError) {
       const known = API_ERRORS[e.code]
       if (known) return { kind: e.status === 429 ? 'limit' : 'error', title: known[0], message: `${known[1]}${later(e.retryAfterSec)}` }
       if (e.status === 0) return { kind: 'error', title: 'AI 서버에 연결하지 못했습니다', message: '잠시 뒤 다시 시도해 주세요.' }
       if (e.status === 429) return { kind: 'limit', title: '요청 한도에 도달했습니다', message: later(e.retryAfterSec).trim() || '한국 시간 자정에 초기화됩니다.' }
-      return { kind: 'error', title: '요청을 처리하지 못했습니다', message: e.reason || e.code || `HTTP ${e.status}` }
+      return { kind: 'error', title: '요청을 처리하지 못했습니다', message: '잠시 뒤 다시 시도해 주세요.' }
     }
-    return { kind: 'error', title: '예상하지 못한 오류로 멈췄습니다', message: e && e.message ? e.message : String(e) }
+    console.error(e)
+    return { kind: 'error', title: '예상하지 못한 오류로 멈췄습니다', message: '페이지를 새로 고친 뒤 같은 문제를 다시 시작해 주세요.' }
   }
 
   function resetRun(problem) {

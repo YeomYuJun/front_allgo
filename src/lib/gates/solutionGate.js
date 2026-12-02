@@ -4,6 +4,7 @@
 
 import { parse } from 'acorn'
 import { generate, fitsScale, STRESS_LADDER, IrError } from '../irGen.js'
+import { DEFAULT_LIMITS } from './formatGate.js'
 
 export const EXAMPLE_TIMEOUT_MS = 2000
 export const STRESS_TIMEOUT_MS = 1000
@@ -175,7 +176,7 @@ export function splitCount(total, parts) {
 }
 
 export function maxRunTimeout(ir) {
-  return Math.min(MAX_RUN_CAP_MS, Math.max(1, (ir.limits && ir.limits.timeMs) || 2000) * 10)
+  return Math.min(MAX_RUN_CAP_MS, Math.max(1, (ir.limits && ir.limits.timeMs) || DEFAULT_LIMITS.timeMs) * 10)
 }
 
 // 결과: { ok, failed, who, checks, warnings, requiresGateD, examplesOnly, stats, counterexample }
@@ -276,7 +277,7 @@ export async function runSolutionGate({
 
     // 최대 입력 실행
     const limit = maxRunTimeout(ir)
-    const budget = (ir.limits && ir.limits.timeMs) || 2000
+    const budget = (ir.limits && ir.limits.timeMs) || DEFAULT_LIMITS.timeMs
     for (const shape of ['random', 'sorted', 'same']) {
       onProgress({ phase: 'max', shape })
       let input

@@ -266,6 +266,29 @@ function mapEntriesOf(actual) {
   return null
 }
 
+// 배열에 묶인 map 뷰에서 비어 있다고 보는 칸
+const isEmptyCell = (v) => v === undefined || v === null || v === false || v === '' || v === 0 || v === 0n
+
+/* 배열에 묶인 map 뷰: 인덱스를 키로 보고, 빈 칸이 아닌 칸은 모두 뷰에 있어야 하며 뷰의 키는 같은 값이어야 한다.
+   값 없이 put 한 키는 그 칸이 비어 있지 않은지만 본다 */
+function compareIndexedMap(decl, st, list) {
+  const view = new Map()
+  for (const e of st.entries.values()) {
+    const i = typeof e.key === 'number' ? e.key : Number(e.key)
+    if (!Number.isInteger(i) || i < 0 || i >= list.length) return `${decl.id}: key ${show(e.key)} is not an index of the array (length ${list.length})`
+    view.set(i, e.value)
+  }
+  for (const [i, v] of view) {
+    if (v === null) {
+      if (isEmptyCell(list[i])) return `${decl.id}[${i}]: array cell is empty, view has the key`
+    } else if (!same(v, norm(list[i]))) return `${decl.id}[${i}]: actual ${show(norm(list[i]))}, view has ${show(v)}`
+  }
+  for (let i = 0; i < list.length; i++) {
+    if (!isEmptyCell(list[i]) && !view.has(i)) return `${decl.id}: key ${i} missing in view (actual ${show(norm(list[i]))})`
+  }
+  return null
+}
+
 /* 뷰 상태와 프로그램의 실제 값을 비교한다. 반환: 불일치 사유 문자열, 일치하면 null */
 export function compareState(decl, st, actual) {
   switch (decl.type) {
@@ -290,8 +313,10 @@ export function compareState(decl, st, actual) {
     case 'heap':
       return compareList(st.values.slice(0, st.size), toList(actual), decl.id)
     case 'map': {
+      const list = toList(actual)
+      if (list) return compareIndexedMap(decl, st, list)
       const entries = mapEntriesOf(actual)
-      if (!entries) return `${decl.id}: actual value is not a Map, Set or object`
+      if (!entries) return `${decl.id}: actual value is not a Map, Set, object or array`
       if (entries.length !== st.entries.size) return `${decl.id}: ${entries.length} keys, view has ${st.entries.size}`
       const byKey = new Map()
       for (const e of st.entries.values()) byKey.set(String(e.key), e.value)

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { runFormatGate, checkIrSchema } from '../gates/formatGate.js'
-import { runSolutionGate, checkInstrumentable, compareOutput, needsGateD } from '../gates/solutionGate.js'
+import { runFormatGate, checkIrSchema, DEFAULT_LIMITS } from '../gates/formatGate.js'
+import { runSolutionGate, checkInstrumentable, compareOutput, needsGateD, maxRunTimeout } from '../gates/solutionGate.js'
 import { runTranslationGate } from '../gates/translationGate.js'
 import { generate, STRESS_LADDER } from '../irGen.js'
 
@@ -64,6 +64,11 @@ describe('formatGate', () => {
     expect(bad.failed).toBe('examples')
     expect(bad.repair.error.line).toBe(2)
     expect(runFormatGate(ir, [{ input: '1\n5\n', output: '5\n6\n' }]).failed).toBe('outputLines')
+  })
+  it('accepts null limits for a statement without limits and rejects non-positive ones', () => {
+    expect(checkIrSchema({ ...ir, limits: { timeMs: null, memoryMb: null } })).toEqual([])
+    expect(maxRunTimeout({ ...ir, limits: { timeMs: null, memoryMb: null } })).toBe(DEFAULT_LIMITS.timeMs * 10)
+    expect(checkIrSchema({ ...ir, limits: { timeMs: 0, memoryMb: null } }).length).toBe(1)
   })
 })
 

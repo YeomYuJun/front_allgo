@@ -4,6 +4,9 @@
 
 import { validate, generate, evalExpr, parseExpr, STRESS_LADDER, IrError } from '../irGen.js'
 
+// limits.timeMs, limits.memoryMb 가 null 일 때 쓰는 값
+export const DEFAULT_LIMITS = { timeMs: 2000, memoryMb: 512 }
+
 const JUDGE = ['exact', 'token', 'float', 'special']
 const VAR_TYPES = ['int', 'real', 'string', 'char']
 const STRUCT = ['none', 'tree', 'connected_graph', 'dag', 'permutation', 'distinct', 'sorted', 'grid', 'string']
@@ -60,7 +63,9 @@ export function checkIrSchema(ir) {
   if (ir.schema !== 'agm-ir/1') errs.push('schema: must be "agm-ir/1"')
   if (!isObj(ir.screen)) errs.push('screen: must be an object')
   else for (const k of ['isProblem', 'interactive', 'missingContent']) if (typeof ir.screen[k] !== 'boolean') errs.push(`screen.${k}: must be boolean`)
-  if (!isObj(ir.limits) || !(ir.limits.timeMs > 0) || !(ir.limits.memoryMb > 0)) errs.push('limits: timeMs and memoryMb must be positive numbers')
+  // 지문에 제한이 없으면 null 이고, 게이트는 DEFAULT_LIMITS 를 쓴다
+  const limitOk = (v) => v === null || (isNum(v) && v > 0)
+  if (!isObj(ir.limits) || !limitOk(ir.limits.timeMs) || !limitOk(ir.limits.memoryMb)) errs.push('limits: timeMs and memoryMb must be positive numbers or null')
   if (!isObj(ir.judge) || !JUDGE.includes(ir.judge.type)) errs.push(`judge.type: must be one of ${JUDGE.join(', ')}`)
   else if (ir.judge.type === 'float' && !(isNum(ir.judge.floatAbs) || isNum(ir.judge.floatRel))) errs.push('judge: float needs floatAbs or floatRel')
 
