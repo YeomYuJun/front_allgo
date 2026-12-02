@@ -76,8 +76,9 @@ export function createSandboxHost({ lang = 'js', pyodideVersion = PYODIDE_VERSIO
   let filesSent = false
   const pending = new Map()
 
+  // 자기가 만든 iframe 이 보낸 메시지만 받는다. 출처 없는 문서가 보낸 메시지의 origin 은 'null' 이다.
   function onMessage(ev) {
-    if (!iframe || ev.source !== iframe.contentWindow) return
+    if (!iframe || ev.source !== iframe.contentWindow || ev.origin !== 'null') return
     const d = ev.data
     if (!d) return
     if (d.type === 'ready' && iframe._resolveReady) {
@@ -164,6 +165,7 @@ export function createSandboxHost({ lang = 'js', pyodideVersion = PYODIDE_VERSIO
           ...(d.bootMs != null ? { bootMs: d.bootMs, runtimeVersion: d.runtimeVersion } : {}),
         })
       })
+      // 출처 없는 문서는 대상 출처로 지정할 수 없어 '*' 로 보낸다. 보내는 것은 실행할 코드와 입력뿐이다.
       iframe.contentWindow.postMessage({
         type: 'run', id,
         code: String(req.code),

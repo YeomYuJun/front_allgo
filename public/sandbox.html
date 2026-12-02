@@ -253,8 +253,8 @@
 <script>
 'use strict';
 (() => {
-  // 허용하는 부모 출처. 운영 도메인과 로컬 개발 서버(포트 무관)
-  const ALLOWED = /^(https:\/\/allgomath\.com|http:\/\/(localhost|127\.0\.0\.1)(:\d+)?)$/
+  // 허용하는 부모 출처. 개발 서버와 preview 는 vite.config.js 의 sandboxHeaders() 가 로컬 개발 출처를 더해 응답한다
+  const ALLOWED = /^https:\/\/allgomath\.com$/
   const BOOT_MS = 10000
   const workerUrl = URL.createObjectURL(new Blob([document.getElementById('worker-src').textContent], { type: 'text/javascript' }))
   let busy = false
