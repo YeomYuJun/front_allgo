@@ -165,6 +165,18 @@ describe('solutionGate', () => {
     expect(r.stats.stressExecuted).toBeGreaterThanOrEqual(50)
   })
 
+  it('skips random inputs whose expected output exceeds the sandbox output limit', async () => {
+    const base = fakeRun()
+    // 첫 수가 짝수인 입력은 출력이 상한을 넘는 것으로 친다
+    const bigOutput = async (lang, req) => {
+      if (Number(String(req.stdin).trim().split(/\s+/)[0]) % 2 === 0) return { status: 'output-limit', stdout: '', stderr: '', error: null, timeMs: 1 }
+      return base(lang, req)
+    }
+    const r = await runSolutionGate({ ir, solution: { code: SOLUTION }, brute: { code: BRUTE }, examples: [examples[1]], run: bigOutput })
+    expect(r.failed).toBe(null)
+    expect(r.stats.stressOutputLimited).toBeGreaterThan(0)
+  })
+
   it('falls back to examples only when fewer than 30 random inputs pass constraintCheck', async () => {
     const never = { ...ir, unmodeledConstraints: ['impossible'], constraintCheck: 'function check(input) { return input.length < 0 }' }
     const r = await runSolutionGate({ ir: never, solution: { code: SOLUTION }, brute: { code: BRUTE }, examples, run: fakeRun() })

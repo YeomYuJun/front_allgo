@@ -317,6 +317,8 @@ export async function runSolutionGate({
             }
             const b = await run('js', { code: brute.code, stdin: input, timeoutMs: STRESS_TIMEOUT_MS, seed })
             if (b.status === 'timeout') { stats.stressSkippedRungs.push({ rung, scale, at: k, values }); break }
+            // 기대 출력이 sandbox 출력 상한을 넘는 입력은 대조할 수 없으므로 빼고 수만 센다
+            if (b.status === 'output-limit') { stats.stressOutputLimited = (stats.stressOutputLimited || 0) + 1; continue }
             const s = await run('js', { code: solution.code, stdin: input, timeoutMs: STRESS_TIMEOUT_MS, seed })
             stats.stressExecuted++
             if (values === 'scaled') stats.stressScaledValues = (stats.stressScaledValues || 0) + 1
@@ -372,6 +374,11 @@ export async function runSolutionGate({
       if (r.status === 'recursion') {
         counterexample = { input: clip(input), status: 'recursion', shape }
         return fail('maxInput', { shape, status: 'recursion', error: r.error })
+      }
+      // 출력 자체가 sandbox 상한보다 큰 문제는 최대 입력에서 시간을 확인할 수 없다
+      if (r.status === 'output-limit') {
+        warnings.push({ kind: 'max-output-limit', shape })
+        continue
       }
       if (r.status !== 'ok') {
         counterexample = { input: clip(input), status: r.status, shape, error: r.error }
