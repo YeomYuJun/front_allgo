@@ -1,9 +1,9 @@
 import { reactive, toRaw, markRaw } from 'vue'
-import { aiApi, pollJob, gateSignals, AiApiError } from '../services/aiApi.js'
+import { aiApi, pollJob, gateSignals, isLegacyReject, AiApiError } from '../services/aiApi.js'
 import { createSandboxRunner, consumeAbnormalExit } from '../lib/sandbox/host.js'
 import { runFormatGate } from '../lib/gates/formatGate.js'
 import { runSolutionGate, parseJs, compareOutput, judgeOutputs, maxRunTimeout, EXAMPLE_TIMEOUT_MS } from '../lib/gates/solutionGate.js'
-import { runTraceGate, tracerPrelude } from '../lib/gates/traceGate.js'
+import { runTraceGate, tracerPrelude, observeSamples, repairDetail, failureCodeOf } from '../lib/gates/traceGate.js'
 import { validateTrace } from '../lib/tracer/schema.js'
 import { runTranslationGate } from '../lib/gates/translationGate.js'
 
@@ -11,6 +11,9 @@ import { runTranslationGate } from '../lib/gates/translationGate.js'
 // 게이트 A~D 는 브라우저 sandbox 에서 돌린다. 화면은 state 만 읽는다.
 
 export const MAX_REPAIRS = 2
+// 실패 정보 detail 의 길이. 새 계약을 모르는 서버는 2,000자까지 받는다
+export const DETAIL_MAX = 6000
+const LEGACY_DETAIL_MAX = 2000
 const STRESS_FRESH = 200
 const STRESS_CACHED = 50
 // 서버가 RUN_ACTIVE 로 거절하면(직전 실행의 작업이 아직 도는 중) 다시 요청하는 횟수
@@ -84,10 +87,15 @@ function clip(s, n = 2000) {
   return t.length > n ? t.slice(0, n) : t
 }
 
-function failureOf(kind, f = {}) {
+function failureOf(kind, f = {}, detailMax = LEGACY_DETAIL_MAX) {
   const out = { kind: String(kind).slice(0, 60) }
-  for (const k of ['input', 'expected', 'actual', 'detail']) if (f[k] != null && f[k] !== '') out[k] = clip(f[k])
+  for (const k of ['input', 'expected', 'actual', 'detail']) if (f[k] != null && f[k] !== '') out[k] = clip(f[k], k === 'detail' ? detailMax : LEGACY_DETAIL_MAX)
   return out
+}
+
+/* 게이트 C 실패를 수정 요청의 failure 로. detail 은 위반을 통째로 넣어 max 자 안에 맞춘다 */
+function traceFailure(g, max) {
+  return failureOf(g.failed, { detail: repairDetail(g.repair, max) }, max)
 }
 
 // 서버 거절 코드별 종료 문구(allgomath-ai README 의 API 절)
@@ -153,7 +161,11 @@ function initial() {
     notShown: [],
     gates: { A: null, B: null, C: null },
     repairs: { analyze: 0, solve: 0, instrument: 0 },
+    // downgraded: 계측 실패 뒤 계획을 다시 받았다(revise, 옛 서버면 downgrade). escalated: 상위 모델에 계측을 맡겼다
     downgraded: false,
+    escalated: false,
+    // 서버가 새 계약(mode escalate·revise, 관측값, 긴 detail)을 거절해 옛 순서로 진행했다
+    legacyServer: false,
     envelopes: [],
     notes: [],
     unverifiedViews: [],
@@ -175,6 +187,8 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
   let sandbox = runner
   let cached = {}
   let replayReported = false
+  // 서버가 새 계약을 거절한 적이 있으면 이 페이지에서는 옛 본문과 옛 순서를 쓴다
+  let legacy = false
   // 완료한 실행의 상태 사본. 최신이 앞이다
   const kept = reactive([])
   let keptSeq = 0
@@ -211,9 +225,9 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
     state.progress = progress
   }
 
-  function report(gate, checks) {
+  function report(gate, checks, extra) {
     if (!state.hash) return
-    const gates = gateSignals(gate, checks)
+    const gates = gateSignals(gate, checks, extra)
     if (gates.length) api.sendSignals(state.hash, { gates }).catch(() => {})
   }
 
@@ -263,6 +277,21 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
   async function stage(my, name, body = {}) {
     const byTask = await stageJobs(my, name, body)
     return output(Object.values(byTask)[0])
+  }
+
+  // 새 계약 본문으로 요청하고, 서버가 새 계약을 몰라 거절하면 legacyBody 로 다시 요청한다.
+  // legacyBody 가 null 이면 다시 요청하지 않고 null 을 돌려준다(호출한 쪽이 옛 순서로 넘어간다)
+  async function stageCompat(my, name, body, legacyBody) {
+    if (legacy) return legacyBody ? stage(my, name, legacyBody) : null
+    try {
+      return await stage(my, name, body)
+    } catch (e) {
+      if (!isLegacyReject(e)) throw e
+      check(my)
+      legacy = true
+      state.legacyServer = true
+      return legacyBody ? stage(my, name, legacyBody) : null
+    }
   }
 
   function latest(key) {
@@ -429,24 +458,52 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
   }
 
   // ---------- 단계 3, 4: 추적 계획, 계측, 게이트 C ----------
+
+  // 캐시의 삽입 목록 중 고른 계획 버전으로 만든 최신 것. planVer 가 없는 옛 봉투는 계획이 최신 버전일 때만 쓴다
+  function cachedInsertions(planVer) {
+    const newestPlan = latest('plan')[0]
+    const pick = latest('insertions').find((c) => (Number.isInteger(c.planVer) ? c.planVer === planVer : !!newestPlan && newestPlan.ver === planVer))
+    if (!pick) return null
+    state.versions.insertions = pick.ver
+    return pick.data
+  }
+
+  function viewTypeOf(id) {
+    const v = state.plan && Array.isArray(state.plan.views) ? state.plan.views.find((x) => x && x.id === id) : null
+    return v ? v.type : null
+  }
+
+  /*
+   * 계측 실패 처리 순서: 삽입 first -> 수정 2회 -> 상위 모델 escalate 1회 ->
+   * 뷰 일치·커버리지 실패면 계획 revise 1회 뒤 삽입 first, 수정 2회 -> 그래도 실패면 코드만 표시.
+   * 서버가 새 mode 를 모르면 옛 순서(FULL 일 때 downgrade 1회 뒤 삽입 first, 수정 2회)로 간다.
+   */
   async function visualize(my) {
     state.stage = 'visualize'
     const cachedPlan = latest('plan')[0]
     let plan = cachedPlan ? cachedPlan.data : null
     if (cachedPlan) state.versions.plan = cachedPlan.ver
     if (!plan) {
+      setActivity('풀이를 예제로 실행해 변수의 크기를 재고 있습니다')
+      const observed = await observeSamples({ solutionCode: state.solution.code, examples: state.problem.samples, run: runFor(my), seed: `${state.hash}:O` })
+      check(my)
       setActivity('무엇을 그릴지 정하고 있습니다')
-      plan = await stage(my, 'plan', { mode: 'first', preVerdict: preVerdict(state.solution.code) })
+      const pv = preVerdict(state.solution.code)
+      plan = observed.length
+        ? await stageCompat(my, 'plan', { mode: 'first', preVerdict: { ...pv, observed } }, { mode: 'first', preVerdict: pv })
+        : await stage(my, 'plan', { mode: 'first', preVerdict: pv })
     }
     applyPlan(plan)
     if (plan.grade === 'NONE') return
-    const cachedIns = latest('insertions')[0]
-    let ins = cachedIns ? cachedIns.data : null
-    if (cachedIns) state.versions.insertions = cachedIns.ver
+    let ins = cachedPlan ? cachedInsertions(cachedPlan.ver) : null
     if (!ins) {
       setActivity('추적 호출을 넣을 자리를 정하고 있습니다')
       ins = await stage(my, 'instrument', { mode: 'first' })
     }
+    // attempt: 지금 계획 버전에서 몇 번째 삽입 목록인지(0 부터, 신호에 싣는다)
+    let attempt = 0
+    let escalated = false
+    let replanned = false
     for (;;) {
       setActivity('계측한 코드로 실행 기록을 만들고 있습니다')
       const g = await runTraceGate({
@@ -455,7 +512,8 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
         onProgress: (p) => { if (my === gen) setActivity('계측한 코드로 실행 기록을 만들고 있습니다', { done: p.done, total: p.total }) },
       })
       check(my)
-      report('C', g.checks)
+      const fc = g.ok ? null : failureCodeOf(g)
+      report('C', g.checks, { attempt, grade: state.grade, code: fc && fc.code, viewType: fc && viewTypeOf(fc.view) })
       state.gates.C = g
       if (g.ok) {
         state.envelopes = g.envelopes
@@ -464,22 +522,47 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
         for (const w of g.warnings) state.warnings.push(w)
         return
       }
-      const failure = failureOf(g.failed, { detail: JSON.stringify(g.repair ? g.repair.detail : null) })
+      const withFailure = (mode) => [{ mode, failure: traceFailure(g, DETAIL_MAX) }, { mode, failure: traceFailure(g, LEGACY_DETAIL_MAX) }]
       if (state.repairs.instrument < MAX_REPAIRS) {
         state.repairs.instrument++
+        attempt++
         setActivity('추적 호출을 고치고 있습니다')
-        ins = await stage(my, 'instrument', { mode: 'repair', failure })
+        ins = await stageCompat(my, 'instrument', ...withFailure('repair'))
         continue
       }
-      if (state.grade === 'FULL' && !state.downgraded) {
-        state.downgraded = true
-        setActivity('기록할 범위를 줄여 다시 계획하고 있습니다')
-        applyPlan(await stage(my, 'plan', { mode: 'downgrade', failure }))
-        if (state.grade === 'NONE') return
-        state.repairs.instrument = 0
-        // 직전 계획에서 난 실패를 넘겨 같은 실수를 되풀이하지 않게 한다
-        ins = await stage(my, 'instrument', { mode: 'first', failure })
-        continue
+      if (!escalated && !replanned && !legacy) {
+        escalated = true
+        setActivity('상위 모델에 추적 호출을 다시 맡기고 있습니다')
+        const next = await stageCompat(my, 'instrument', withFailure('escalate')[0], null)
+        if (next) {
+          state.escalated = true
+          attempt++
+          ins = next
+          continue
+        }
+      }
+      if (!replanned) {
+        let next = null
+        if (!legacy && (g.failed === 'viewMatch' || g.failed === 'coverage')) {
+          setActivity('보이지 않는 뷰를 고쳐 다시 계획하고 있습니다')
+          next = await stageCompat(my, 'plan', withFailure('revise')[0], null)
+        }
+        if (!next && legacy && state.grade === 'FULL') {
+          setActivity('기록할 범위를 줄여 다시 계획하고 있습니다')
+          next = await stage(my, 'plan', withFailure('downgrade')[1])
+        }
+        if (next) {
+          replanned = true
+          state.downgraded = true
+          applyPlan(next)
+          if (state.grade === 'NONE') return
+          state.repairs.instrument = 0
+          attempt = 0
+          setActivity('추적 호출을 넣을 자리를 정하고 있습니다')
+          // 직전 계획에서 난 실패를 넘겨 같은 실수를 되풀이하지 않게 한다
+          ins = await stageCompat(my, 'instrument', ...withFailure('first'))
+          continue
+        }
       }
       applyPlan({ grade: 'NONE', reasons: [{ code: 'FRAMES', detail: '검사를 통과하는 실행 기록을 만들지 못했습니다.' }], views: [], notShown: state.notShown })
       return
@@ -536,6 +619,7 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
     const notice = state.notice
     Object.assign(state, initial())
     state.notice = notice
+    state.legacyServer = legacy
     state.problem = problem
     state.phase = 'running'
     state.stage = 'intake'
@@ -661,11 +745,11 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
     if (!C || !C.ok || !C.code) return out
     const traced = await run('js', {
       code: C.code, stdin, timeoutMs: EXAMPLE_TIMEOUT_MS, seed,
-      prelude: tracerPrelude({ sample: state.envelopes.length }),
+      prelude: tracerPrelude({ sample: state.problem.samples.length }),
     })
     if (my !== gen) return null
     const env = traced.extra && !traced.extra.collectError ? traced.extra : null
-    if (env && env.violation) out.traceWhy = env.violation.code === 'FRAME_LIMIT' || env.violation.code === 'TRACE_TOO_LARGE' ? 'frames' : 'schema'
+    if (env && env.violation) out.traceWhy = ['FRAME_LIMIT', 'TRACE_TOO_LARGE', 'SYNC_BUDGET'].includes(env.violation.code) ? 'frames' : 'schema'
     else if (traced.status === 'timeout') out.traceWhy = 'timeout'
     else if (traced.status !== 'ok' || !env || traced.stdout !== sol.stdout) out.traceWhy = 'run'
     else if (!env.frames.length) out.traceWhy = 'empty'

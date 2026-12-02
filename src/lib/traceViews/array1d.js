@@ -10,7 +10,9 @@ export default {
   main: false,
   draw(ctx, box, decl, st) {
     const area = titleBox(ctx, box, decl)
-    const n = decl.size
+    // 크기를 생략하고 sync 로 정하지 않은 뷰는 칸이 없다
+    const n = decl.size || 0
+    if (!n) return
     const ptrNames = Object.keys(st.pointers)
     const byAt = new Map()
     for (const name of ptrNames) {

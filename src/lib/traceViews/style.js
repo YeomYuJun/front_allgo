@@ -72,7 +72,8 @@ function strokeShape(ctx, st, lw) {
   ctx.setLineDash([])
 }
 
-/* 칸 하나를 tag 모양으로 그리고 가운데에 글자를 쓴다. 반투명 채움은 기본 칸 위에 덮는다 */
+/* 칸 하나를 tag 모양으로 그리고 가운데에 글자를 쓴다. 반투명 채움은 기본 칸 위에 덮는다.
+   값과 tag 가 없는 칸은 1px --line-2 외곽선을 그어 배경과 구분한다 */
 export function drawCell(ctx, x, y, w, h, tag, text) {
   const st = tagStyle(tag)
   if (tag === 'candidate' || tag === 'compare' || tag === 'path') {
@@ -86,6 +87,10 @@ export function drawCell(ctx, x, y, w, h, tag, text) {
     ctx.beginPath()
     ctx.rect(x + lw / 2, y + lw / 2, w - lw, h - lw)
     strokeShape(ctx, st, lw)
+  } else if (!tag && !text && w >= 4 && h >= 4) {
+    ctx.strokeStyle = line2()
+    ctx.lineWidth = 1
+    ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1)
   }
   if (text && w >= 14 && h >= 14) fitText(ctx, text, x + w / 2, y + h / 2, w - 4, st.text)
 }

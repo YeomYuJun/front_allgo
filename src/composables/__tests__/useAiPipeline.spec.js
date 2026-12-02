@@ -147,6 +147,96 @@ describe('useAiPipeline with the fake server', () => {
     expect(await p.runCustom('1\n1\n')).toBeNull()
   }, 30000)
 
+  // 단계 요청 본문을 차례대로 모으는 가짜 서버
+  function recorded(opts, intercept) {
+    const http = createFakeAiHttp({ delayMs: 0, ...opts })
+    const bodies = []
+    const wrapped = {
+      get: http.get,
+      async post(url, body) {
+        const m = /\/stages\/(\w+)$/.exec(url)
+        if (m) bodies.push({ stage: m[1], ...body })
+        if (/\/signals$/.test(url)) bodies.push({ stage: 'signals', ...body })
+        if (intercept) { const r = intercept(url, body); if (r) throw r }
+        return http.post(url, body)
+      },
+    }
+    const p = useAiPipeline({ api: createAiApi({ http: wrapped }), runner: { run: fakeRun, dispose() {} }, pollMs: 0 })
+    const modes = (stage) => bodies.filter((b) => b.stage === stage).map((b) => b.mode)
+    return { p, bodies, modes }
+  }
+
+  it('sends the observed variable shapes with the first plan request', async () => {
+    const { p, bodies } = recorded({ scenario: 'ok' })
+    await p.start(problem)
+    const plan = bodies.find((b) => b.stage === 'plan')
+    expect(plan.preVerdict.observed.map((o) => o.sample)).toEqual([0, 1, 2])
+    expect(plan.preVerdict.observed[0].vars.dp).toEqual({ kind: 'array', length: 10 })
+    expect(p.state.legacyServer).toBe(false)
+  }, 30000)
+
+  it('hands the insertions to a stronger model after two failed repairs', async () => {
+    const { p, modes } = recorded({ scenario: 'escalate' })
+    await p.start(problem)
+    expect([p.state.phase, p.state.grade, p.state.escalated, p.state.downgraded]).toEqual(['done', 'FULL', true, false])
+    expect(modes('instrument')).toEqual(['first', 'repair', 'repair', 'escalate'])
+  }, 30000)
+
+  it('revises the plan after a view match failure survives escalation and records again', async () => {
+    const { p, modes, bodies } = recorded({ scenario: 'revise' })
+    await p.start(problem)
+    expect([p.state.phase, p.state.grade, p.state.downgraded]).toEqual(['done', 'FULL', true])
+    expect(modes('plan')).toEqual(['first', 'revise'])
+    expect(modes('instrument')).toEqual(['first', 'repair', 'repair', 'escalate', 'first'])
+    const attempts = bodies.filter((b) => b.stage === 'signals' && b.gates && b.gates[0].gate === 'C').map((b) => b.gates[0].attempt)
+    expect(attempts).toEqual([0, 1, 2, 3, 0])
+  }, 30000)
+
+  it('falls back to the old order when the server rejects the new modes', async () => {
+    const reject = (url, body) => (['escalate', 'revise'].includes(body.mode)
+      ? Object.assign(new Error('x'), { response: { status: 400, data: { error: 'INVALID_REQUEST', reason: 'body/mode must be equal to one of the allowed values' }, headers: {} } })
+      : null)
+    const { p, modes } = recorded({ scenario: 'none' }, reject)
+    await p.start(problem)
+    expect([p.state.phase, p.state.grade, p.state.downgraded, p.state.legacyServer]).toEqual(['done', 'NONE', true, true])
+    expect(modes('plan')).toEqual(['first', 'downgrade'])
+    expect(modes('instrument')).toEqual(['first', 'repair', 'repair', 'escalate', 'first', 'repair', 'repair'])
+  }, 30000)
+
+  it('keeps working against a server that knows none of the new fields', async () => {
+    const { p, modes, bodies } = recorded({ scenario: 'trace', legacy: true })
+    await p.start(problem)
+    expect([p.state.phase, p.state.grade, p.state.legacyServer]).toEqual(['done', 'FULL', true])
+    expect(modes('plan')).toEqual(['first', 'first'])
+    expect(bodies.filter((b) => b.stage === 'plan')[1].preVerdict.observed).toBeUndefined()
+    expect(modes('instrument')).toEqual(['first', 'repair'])
+  }, 30000)
+
+  it('uses cached insertions only when they were made from the chosen plan version', async () => {
+    const http = createFakeAiHttp({ scenario: 'ok', delayMs: 0 })
+    const bad = { insertions: [], notes: [] }
+    const stages = []
+    const wrapped = {
+      get: http.get,
+      async post(url, body) {
+        if (url === '/problems') {
+          const r = await http.post(url, body)
+          const artifacts = {
+            ir: [{ ver: 1, data: DEMO.ir }], solution: [{ ver: 1, data: DEMO.solution }], brute: [{ ver: 1, data: DEMO.brute }],
+            plan: [{ ver: 2, data: DEMO.plan }],
+            insertions: [{ ver: 5, planVer: 1, data: bad }, { ver: 4, planVer: 2, data: DEMO.insertions }],
+          }
+          return { status: 200, data: { problemHash: r.data.problemHash, cache: 'hit', artifacts, jobId: null, runId: r.data.runId } }
+        }
+        if (/\/stages\//.test(url)) stages.push(url)
+        return http.post(url, body)
+      },
+    }
+    const p = useAiPipeline({ api: createAiApi({ http: wrapped }), runner: { run: fakeRun, dispose() {} }, pollMs: 0 })
+    await p.start(problem)
+    expect([p.state.phase, p.state.versions.insertions, stages.length]).toEqual(['done', 4, 0])
+  }, 30000)
+
   it('flags a solution without loops or self calls as having no state', () => {
     expect(preVerdict('const a = 1;\nconsole.log(a + 1);')).toEqual({ noState: true, scale: false })
     expect(preVerdict(DEMO.solution.code).noState).toBe(false)

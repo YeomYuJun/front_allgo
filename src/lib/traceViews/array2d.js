@@ -9,6 +9,7 @@ export default {
   draw(ctx, box, decl, st) {
     const area = titleBox(ctx, box, decl)
     const { rows, cols } = decl
+    if (!rows || !cols) return
     let cell = Math.min(40, area.w / cols, area.h / rows)
     const hdr = cell >= 16 ? 18 : 0
     if (hdr) cell = Math.min(40, (area.w - hdr) / cols, (area.h - hdr) / rows)

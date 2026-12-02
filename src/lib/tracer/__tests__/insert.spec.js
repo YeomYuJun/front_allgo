@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { instrument } from '../insert.js'
+import { instrument, observeCode } from '../insert.js'
 import { createTracer } from '../runtime.js'
 import { validateTrace } from '../schema.js'
 
@@ -71,7 +71,7 @@ describe('tracer insert', () => {
 
   it('rejects a line that does not end a statement directly inside a block', () => {
     const src = ['let x = 0;', 'if (x) { x = 1; }', 'if (x) {', '  x = 2;', '}', 'else { x = 3; }', 'const y = x +', '  1;'].join('\n')
-    const call = "__t.write('l', 'x')"
+    const call = '__t.begin()'
     expect(one(src, { afterLine: 1, call })).toEqual([])
     expect(one(src, { afterLine: 2, call })).toEqual([])
     expect(one(src, { afterLine: 4, call })).toEqual([])
@@ -101,5 +101,60 @@ describe('tracer insert', () => {
     const res = instrument(SOLUTION, { insertions: [], verify: [{ id: 'row', bind: 'c' }] })
     expect(res.unbound).toEqual(['row'])
     expect(res.code).not.toContain('__verify')
+  })
+})
+
+describe('static check before running', () => {
+  const codes = (insertions, views = []) => instrument(SOLUTION, { insertions, views }).violations.map((v) => v.code)
+
+  it('collects every violation in one pass', () => {
+    const res = instrument(SOLUTION, {
+      insertions: [
+        { afterLine: 3, call: "__t.view('dp', 'array2d', { rows: n + 1, cols: k + 1, colour: 1 })" },
+        { afterLine: 7, call: "__t.set('dp', [i, c])" },
+        { afterLine: 7, call: "__t.mark('dp', [i, c], 'visited')" },
+        { afterLine: 7, call: "__t.push('dp', 1)" },
+        { afterLine: 7, call: "__t.set('row', 0, 1)" },
+        { afterLine: 7, call: "__t.sync('dp')" },
+      ],
+      views: [{ id: 'dp', type: 'array1d' }, { id: 'best', type: 'scalars' }],
+    })
+    expect(res.code).toBeNull()
+    expect(res.violations.map((v) => v.code)).toEqual(['BAD_SHAPE', 'VIEW_TYPE_MISMATCH', 'BAD_ARGS', 'BAD_TAG', 'BAD_VERB', 'UNKNOWN_VIEW', 'BAD_ARGS', 'VIEW_UNUSED'])
+    expect(res.violations.find((v) => v.code === 'VIEW_UNUSED').view).toBe('best')
+  })
+
+  it('reports a planned view that only has its declaration', () => {
+    expect(codes([{ afterLine: 3, call: "__t.view('dp', 'array2d', { rows: n + 1, cols: k + 1 })" }], [{ id: 'dp', type: 'array2d' }])).toEqual(['VIEW_UNUSED'])
+  })
+
+  it('reports a call in an earlier top-level statement than the declaration, including a loop body', () => {
+    expect(codes([
+      { afterLine: 6, call: "__t.set('w', 0, 1)" },
+      { afterLine: 9, call: "__t.view('w', 'array1d', { size: 3 })" },
+    ])).toEqual(['CALL_BEFORE_VIEW'])
+    expect(codes([
+      { afterLine: 3, call: "__t.set('w', 0, 1)" },
+      { afterLine: 3, call: "__t.view('w', 'array1d', { size: 3 })" },
+    ])).toEqual(['CALL_BEFORE_VIEW'])
+    expect(codes([
+      { afterLine: 3, call: "__t.view('w', 'array1d', { size: 3 })" },
+      { afterLine: 6, call: "__t.set('w', 0, 1)" },
+    ])).toEqual([])
+  })
+
+  it('does not judge calls whose view id is not a string literal', () => {
+    expect(codes([{ afterLine: 7, call: "__t.set(name, 0, 1)" }], [{ id: 'dp', type: 'array1d' }])).toEqual([])
+  })
+})
+
+describe('observeCode', () => {
+  it('appends one call that reads top-level variables only', () => {
+    const code = observeCode('const a = [1, 2];\nlet { b, c: [d] } = { b: 1, c: [2] };\nfunction f() {}\nvar __x = 1;\n')
+    const got = []
+    new Function('__agmObserve', code)((pairs) => pairs.forEach(([n, get]) => got.push([n, get()])))
+    expect(got).toEqual([['a', [1, 2]], ['b', 1], ['d', 2]])
+    expect(observeCode('function f() {}')).toBeNull()
+    expect(observeCode('for (')).toBeNull()
   })
 })

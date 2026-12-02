@@ -51,33 +51,51 @@ describe('tracer runtime', () => {
     expect(codeOf(() => __t.write('l', 'y'.repeat(100)))).toBe('TRACE_TOO_LARGE')
   })
 
-  it('rejects calls on undeclared views', () => {
-    const { __t } = createTracer()
-    expect(codeOf(() => __t.set('dp', [0, 0], 1))).toBe('UNKNOWN_VIEW')
+  // 규모 한도가 아닌 위반은 던지지 않고 그 호출만 건너뛴 뒤 envelope 의 violations 에 모인다
+  const codesOf = (t) => (t.envelope().violations || []).map((v) => v.code)
+
+  it('skips calls on undeclared views and keeps running', () => {
+    const t = createTracer()
+    expect(codeOf(() => t.__t.set('dp', [0, 0], 1))).toBeNull()
+    t.__t.view('l', 'log'); t.__t.write('l', 'after')
+    expect(codesOf(t)).toEqual(['UNKNOWN_VIEW'])
+    expect(t.envelope().frames).toHaveLength(1)
+    expect(t.envelope().violations[0].view).toBe('dp')
   })
 
-  it('rejects verbs of another view type', () => {
-    const { __t } = createTracer()
-    __t.view('q', 'queue')
-    expect(codeOf(() => __t.push('q', 1))).toBe('BAD_VERB')
+  it('skips verbs of another view type', () => {
+    const t = createTracer()
+    t.__t.view('q', 'queue')
+    t.__t.push('q', 1)
+    expect(codesOf(t)).toEqual(['BAD_VERB'])
   })
 
-  it('rejects nested or unbalanced begin and end', () => {
+  it('collects nested or unbalanced begin and end', () => {
     const a = createTracer()
-    expect(codeOf(() => a.__t.end())).toBe('BAD_GROUP')
-    const b = createTracer()
-    b.__t.begin()
-    expect(codeOf(() => b.__t.begin())).toBe('BAD_GROUP')
+    a.__t.end()
+    expect(codesOf(a)).toEqual(['BAD_GROUP'])
     const c = createTracer()
     c.__t.view('l', 'log'); c.__t.begin(); c.__t.write('l', 'x')
     expect(c.envelope().violation.code).toBe('BAD_GROUP')
   })
 
-  it('rejects too many calls inside one group', () => {
-    const { __t } = createTracer()
-    __t.view('l', 'log'); __t.begin()
-    for (let i = 0; i < 256; i++) __t.write('l', 'x')
-    expect(codeOf(() => __t.write('l', 'x'))).toBe('GROUP_TOO_LARGE')
+  it('skips calls past the group limit', () => {
+    const t = createTracer()
+    t.__t.view('l', 'log'); t.__t.begin()
+    for (let i = 0; i < 257; i++) t.__t.write('l', 'x')
+    t.__t.end()
+    expect(codesOf(t)).toEqual(['GROUP_TOO_LARGE'])
+    expect(t.envelope().frames[0].args.ops).toHaveLength(256)
+  })
+
+  it('records each code and line once with a count, at most 20 lines per code', () => {
+    const t = createTracer()
+    t.__t.view('a', 'array1d', { size: 2 })
+    for (let k = 0; k < 5; k++) { t.__t.__l(3); t.__t.set('a', 9, 1) }
+    for (let line = 10; line < 40; line++) { t.__t.__l(line); t.__t.set('nope', 0, 1) }
+    const vs = t.envelope().violations
+    expect(vs[0]).toMatchObject({ code: 'OUT_OF_RANGE', line: 3, count: 5 })
+    expect(vs.filter((v) => v.code === 'UNKNOWN_VIEW')).toHaveLength(20)
   })
 
   it('records a verify mismatch and leaves views without a verify call unverified', () => {

@@ -21,8 +21,11 @@ describe('tracer schema', () => {
     expect(codeOf(() => buildViewDecl('x', 'matrix', {}))).toBe('UNKNOWN_TYPE')
   })
 
-  it('rejects a missing or unknown shape key', () => {
-    expect(codeOf(() => buildViewDecl('x', 'array1d', {}))).toBe('BAD_SHAPE')
+  it('rejects a missing or unknown shape key and lets array sizes be omitted', () => {
+    expect(codeOf(() => buildViewDecl('x', 'heap', {}))).toBe('BAD_SHAPE')
+    expect(buildViewDecl('x', 'array1d', {})).toEqual({ id: 'x', type: 'array1d' })
+    expect(codeOf(() => buildArgs({ id: 'x', type: 'array1d' }, 'set', [0, 1]))).toBe('BAD_SHAPE')
+    expect(codeOf(() => buildArgs({ id: 'x', type: 'array2d' }, 'mark', [[0, 0], 'done']))).toBe('BAD_SHAPE')
     expect(codeOf(() => buildViewDecl('x', 'array1d', { size: 3, colour: 'red' }))).toBe('BAD_SHAPE')
   })
 

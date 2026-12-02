@@ -42,16 +42,36 @@ export function fromWireSamples(samples) {
   return (samples || []).map((s) => ({ input: String(s.in ?? ''), output: String(s.out ?? '') }))
 }
 
-/* 게이트 결과(checks 배열)를 signals 본문의 gates 항목으로 */
-export function gateSignals(gate, checks) {
+export const VIEW_TYPE_NAMES = ['array1d', 'array2d', 'graph', 'tree', 'stack', 'queue', 'heap', 'map', 'scalars', 'intervals', 'log']
+const GRADES = ['FULL', 'PARTIAL', 'NONE']
+// signals 의 선택 필드. 이 필드를 모르는 서버에는 빼고 다시 보낸다
+const SIGNAL_EXTRA_KEYS = ['code', 'viewType', 'attempt', 'grade']
+
+/*
+ * 게이트 결과(checks 배열)를 signals 본문의 gates 항목으로.
+ * extra: { attempt, grade, code, viewType }. attempt·grade 는 모든 항목에, code·viewType 은 실패 항목에만 붙인다
+ */
+export function gateSignals(gate, checks, extra = {}) {
   const table = SIGNAL_CHECK[gate] || {}
+  const common = {}
+  if (Number.isInteger(extra.attempt) && extra.attempt >= 0 && extra.attempt <= 5) common.attempt = extra.attempt
+  if (GRADES.includes(extra.grade)) common.grade = extra.grade
+  const onFail = {}
+  if (typeof extra.code === 'string' && extra.code) onFail.code = extra.code.slice(0, 40)
+  if (VIEW_TYPE_NAMES.includes(extra.viewType)) onFail.viewType = extra.viewType
   const out = []
   for (const c of checks || []) {
     const name = table[c.check]
     if (!name) continue
-    out.push({ gate, check: name, result: c.ok ? 'pass' : 'fail' })
+    out.push({ gate, check: name, result: c.ok ? 'pass' : 'fail', ...common, ...(c.ok ? {} : onFail) })
   }
   return out
+}
+
+/* 서버 본문 스키마가 모르는 필드나 mode 를 거절한 응답인지(새 계약을 모르는 서버) */
+export function isLegacyReject(e) {
+  if (!(e instanceof AiApiError) || e.status !== 400) return false
+  return e.code === 'MODE_UNSUPPORTED' || (e.code === 'INVALID_REQUEST' && /body\//.test(e.reason || ''))
 }
 
 function wrapError(e) {
@@ -65,6 +85,8 @@ function wrapError(e) {
 
 export function createAiApi({ http } = {}) {
   const h = http || axios.create({ baseURL: '/api/ai', headers: { 'Content-Type': 'application/json' }, timeout: 15000 })
+  // signals 선택 필드를 거절한 서버면 이후로는 빼고 보낸다
+  let plainSignals = false
 
   async function call(method, url, body) {
     try {
@@ -127,11 +149,19 @@ export function createAiApi({ http } = {}) {
 
     /* 게이트 보고와 재생 완주. gates 는 gateSignals() 결과 */
     async sendSignals(hash, { gates, replay } = {}) {
+      const strip = (list) => list.map((g) => { const o = { ...g }; for (const k of SIGNAL_EXTRA_KEYS) delete o[k]; return o })
       const body = {}
-      if (gates && gates.length) body.gates = gates.slice(0, 50)
+      if (gates && gates.length) body.gates = plainSignals ? strip(gates.slice(0, 50)) : gates.slice(0, 50)
       if (replay) body.replay = replay
       if (!body.gates && !body.replay) return
-      await call('post', `/problems/${hash}/signals`, body)
+      try {
+        await call('post', `/problems/${hash}/signals`, body)
+      } catch (e) {
+        const extended = body.gates && body.gates.some((g) => SIGNAL_EXTRA_KEYS.some((k) => k in g))
+        if (!extended || !isLegacyReject(e)) throw e
+        plainSignals = true
+        await call('post', `/problems/${hash}/signals`, { ...body, gates: strip(body.gates) })
+      }
     },
 
     /* 의견 보내기. context 의 네 키는 값이 없으면 null 로 보낸다 */

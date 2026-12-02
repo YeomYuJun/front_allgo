@@ -1,8 +1,11 @@
 // 개발 전용 가짜 /api/ai 서버. allgomath-ai 없이 페이지와 게이트를 끝까지 돌려 보기 위한 것이다.
 // 어떤 지문이 오든 아래 예시 문제(최대 부분합)의 산출물을 돌려준다. 응답 형식은 allgomath-ai README 의 API 절을 따른다.
 // 시나리오(?fake= 값): ok 정상 완료, repair 무작위 입력 불일치 뒤 재질의로 수정, fail 수정 한도 소진으로 검증 불가,
-// trace 첫 추적 삽입이 뷰 일치에 실패한 뒤 수정, none 추적 삽입이 계속 실패해 등급을 내린 끝에 코드만 표시,
-// noarbiter 재질의에서 둘 다 유지하고 중재 모델이 없어(409 NO_ARBITER) 검증 불가.
+// trace 첫 추적 삽입이 뷰 일치에 실패한 뒤 수정, none 추적 삽입이 계속 실패해 계획을 다시 받은 끝에 코드만 표시,
+// noarbiter 재질의에서 둘 다 유지하고 중재 모델이 없어(409 NO_ARBITER) 검증 불가,
+// escalate 삽입 수정 2회가 실패하고 상위 모델(escalate)이 통과, revise 계획 revise 뒤의 삽입이 통과.
+// legacy: true 면 새 계약(mode escalate·revise, preVerdict.observed, 2,000자 넘는 detail, signals 선택 필드)을
+// 모르는 서버처럼 400 INVALID_REQUEST 로 거절한다.
 
 const SOLUTION = [
   "const input = require('fs').readFileSync(0, 'utf8').trim().split('\\n');",
@@ -138,11 +141,24 @@ function uuid() {
 }
 
 /* axios 와 같은 모양({ data, status })을 돌려주는 가짜 http. delayMs 는 작업이 끝나기까지의 시간 */
-export function createFakeAiHttp({ scenario = 'ok', delayMs = 900 } = {}) {
+/* legacy 서버가 거절할 본문이면 그 사유(Fastify 검증 문구 꼴), 아니면 null */
+function legacyRejectReason(kind, body) {
+  if (kind === 'signals') {
+    const extra = (body.gates || []).some((g) => Object.keys(g).some((k) => !['gate', 'check', 'result'].includes(k)))
+    return extra ? 'body/gates/0 must NOT have additional properties' : null
+  }
+  if (body.mode && !['first', 'repair', 'correction', 'requery', 'arbitrate', 'downgrade'].includes(body.mode)) return 'body/mode must be equal to one of the allowed values'
+  if (body.preVerdict && Object.keys(body.preVerdict).some((k) => !['noState', 'scale', 'notes'].includes(k))) return 'body/preVerdict must NOT have additional properties'
+  if (body.failure && typeof body.failure.detail === 'string' && body.failure.detail.length > 2000) return 'body/failure/detail must NOT have more than 2000 characters'
+  return null
+}
+
+export function createFakeAiHttp({ scenario = 'ok', delayMs = 900, legacy = false } = {}) {
   const jobs = new Map()
   const versions = {}
   const runId = uuid()
   let hash = null
+  let revised = false
   // 새 지문 하루 한도. 실행에서 처음 작업을 만들 때 1 줄고(전부 적중은 줄지 않음) 페이지를 다시 열면 처음 값으로 돌아간다
   let quotaLeft = FAKE_QUOTA
   let charged = false
@@ -169,6 +185,7 @@ export function createFakeAiHttp({ scenario = 'ok', delayMs = 900 } = {}) {
       if (sp.artifactStage) {
         versions[sp.artifactStage] = (versions[sp.artifactStage] || 0) + 1
         artifact = { stage: sp.artifactStage, ver: versions[sp.artifactStage], model: 'fake', alias: 'fake', promptVersion: 'fake', createdAt: new Date().toISOString(), data: sp.data }
+        if (sp.artifactStage === 'insertions' && versions.plan) artifact.planVer = versions.plan
         const byStage = store[hash] || (store[hash] = {})
         byStage[sp.artifactStage] = [artifact, ...(byStage[sp.artifactStage] || [])].slice(0, 3)
       }
@@ -222,6 +239,8 @@ export function createFakeAiHttp({ scenario = 'ok', delayMs = 900 } = {}) {
     }
     const m = /^\/problems\/([0-9a-f]{64})\/(stages\/(\w+)|signals|feedback)$/.exec(url)
     if (!m) throw reject(404, 'NOT_FOUND')
+    const legacyWhy = legacy ? legacyRejectReason(m[2] === 'signals' ? 'signals' : 'stage', body) : null
+    if (legacyWhy) throw reject(400, 'INVALID_REQUEST', legacyWhy)
     if (m[2] === 'signals' || m[2] === 'feedback') return { status: 204, data: '' }
     const stage = m[3]
     const mode = body.mode
@@ -230,13 +249,19 @@ export function createFakeAiHttp({ scenario = 'ok', delayMs = 900 } = {}) {
     if (stage === 'solve') return enqueue(solveSpecs(mode, body.failure))
     if (stage === 'plan') {
       const down = { ...DEMO.plan, grade: 'PARTIAL', reasons: [{ code: 'FRAMES', detail: '기록을 줄였습니다.' }], notShown: ['구간 시작 위치'] }
-      return enqueue([{ stage, task: mode === 'downgrade' ? 'planDowngrade' : 'plan', artifactStage: 'plan', data: mode === 'downgrade' ? down : DEMO.plan }])
+      if (mode === 'revise') revised = true
+      const task = mode === 'downgrade' ? 'planDowngrade' : mode === 'revise' ? 'planRevise' : 'plan'
+      return enqueue([{ stage, task, artifactStage: 'plan', data: mode === 'downgrade' ? down : DEMO.plan }])
     }
     if (stage === 'instrument') {
       // dp[0] 기록을 빼면 최종 dp 뷰가 실제 배열과 달라 뷰 일치 검사에 걸린다
       const bad = { insertions: DEMO.insertions.insertions.filter((x) => x.afterLine !== 5), notes: [] }
-      const useBad = scenario === 'none' || (scenario === 'trace' && mode !== 'repair')
-      return enqueue([{ stage, task: mode === 'repair' ? 'instrumentRepair' : 'instrument', artifactStage: 'insertions', data: useBad ? bad : DEMO.insertions }])
+      const useBad = scenario === 'none' ||
+        (scenario === 'trace' && mode !== 'repair') ||
+        (scenario === 'escalate' && mode !== 'escalate') ||
+        (scenario === 'revise' && !revised)
+      const task = mode === 'repair' ? 'instrumentRepair' : mode === 'escalate' ? 'instrumentEscalate' : 'instrument'
+      return enqueue([{ stage, task, artifactStage: 'insertions', data: useBad ? bad : DEMO.insertions }])
     }
     if (stage === 'translate') return enqueue([{ stage, task: 'translatePython', artifactStage: 'translation-python', data: DEMO.translation }])
     throw reject(400, 'INVALID_REQUEST')

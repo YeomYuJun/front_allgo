@@ -20,14 +20,20 @@ export const LIMITS = {
   maxGridCells: 65536,
   maxHeap: 1024,
   maxGroupOps: 256,
+  maxSyncOps: 4096,
+  maxSyncCells: 5000000,
+  maxViolationsPerCode: 20,
 }
+
+// 기록을 즉시 끝내는 위반(규모 한도). 나머지 위반은 그 호출만 건너뛰고 실행을 계속한다
+export const FATAL_CODES = new Set(['FRAME_LIMIT', 'TRACE_TOO_LARGE', 'SYNC_BUDGET'])
 
 // 인자 종류: idx(정수 인덱스), cell([r, c]), val(값), key(식별자), tag, num(유한 수), text(문자열), ptr(포인터 위치)
 // 이름 뒤 '?' 는 생략 가능. args 의 v 는 뷰 id 라서 인자 이름으로 쓰지 않는다(간선 끝점은 from, to)
 export const VIEW_TYPES = {
   array1d: {
     shape: { size: 'size1d', title: 'title', chars: 'bool', fill: 'val' },
-    required: ['size'],
+    required: [],
     verbs: {
       set: ['at:idx', 'value:val'],
       mark: ['at:idx', 'tag:tag'],
@@ -38,7 +44,7 @@ export const VIEW_TYPES = {
   },
   array2d: {
     shape: { rows: 'side', cols: 'side', title: 'title', fill: 'val', wall: 'val' },
-    required: ['rows', 'cols'],
+    required: [],
     verbs: {
       set: ['at:cell', 'value:val'],
       mark: ['at:cell', 'tag:tag'],
@@ -86,7 +92,7 @@ export const VIEW_TYPES = {
     },
   },
   map: {
-    shape: { title: 'title' },
+    shape: { title: 'title', empty: 'val' },
     required: [],
     verbs: {
       put: ['key:key', 'value?:val'],
@@ -118,8 +124,11 @@ export const VIEW_TYPES = {
 // __t 에 붙는 동사 이름 전체(유형 간 중복 제거)
 export const VERB_NAMES = [...new Set(Object.values(VIEW_TYPES).flatMap((t) => Object.keys(t.verbs)))]
 
+// 변수의 현재 값과 뷰 상태의 차이를 기존 동사로 기록하는 호출. 이 유형의 뷰에만 쓸 수 있다
+export const SYNC_TYPES = new Set(['array1d', 'array2d', 'map', 'stack', 'queue', 'heap', 'scalars'])
+
 // 삽입 목록의 call 이 부를 수 있는 메서드. __verify, __l 은 기계만 넣는다
-export const CALLABLE = new Set(['view', 'begin', 'end', ...VERB_NAMES])
+export const CALLABLE = new Set(['view', 'begin', 'end', 'sync', ...VERB_NAMES])
 
 // 단건 위반. code 는 게이트 C 보고와 LLM 수정 요청에 그대로 쓴다
 export class TraceViolation extends Error {
@@ -167,7 +176,7 @@ export function normalizeValue(v, depth = 0) {
   return undefined
 }
 
-function normalizeKey(v) {
+export function normalizeKey(v) {
   if (typeof v === 'string') return v.length <= LIMITS.maxString ? v : undefined
   if (typeof v === 'number') return Number.isFinite(v) ? v : undefined
   if (typeof v === 'bigint') return v.toString(10)
@@ -177,6 +186,10 @@ function normalizeKey(v) {
 function toInt(v) {
   if (typeof v === 'bigint') return v >= BigInt(Number.MIN_SAFE_INTEGER) && v <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(v) : NaN
   return v
+}
+
+function unsized(where, decl) {
+  fail('BAD_SHAPE', `${where}: view '${decl.id}' has no size yet. Give shape.size (rows, cols) or call __t.sync first`)
 }
 
 /* 뷰 크기(shape)에 대한 인덱스 검사가 필요한 인자 종류 */
@@ -216,11 +229,13 @@ function checkArg(kind, value, decl, verbLabel, name) {
     case 'idx': {
       const i = toInt(value)
       const max = decl.type === 'heap' ? decl.capacity : decl.size
+      if (max === undefined) unsized(where, decl)
       if (!Number.isInteger(i)) fail('BAD_INDEX', `${where}: index must be an integer`)
       if (i < 0 || i >= max) fail('OUT_OF_RANGE', `${where}: index ${i} outside 0..${max - 1}`, { at: i })
       return i
     }
     case 'ptr': {
+      if (decl.size === undefined) unsized(where, decl)
       if (value === null) return null
       const i = toInt(value)
       if (!Number.isInteger(i)) fail('BAD_INDEX', `${where}: pointer must be an integer or null`)
@@ -228,6 +243,7 @@ function checkArg(kind, value, decl, verbLabel, name) {
       return i
     }
     case 'cell': {
+      if (decl.rows === undefined || decl.cols === undefined) unsized(where, decl)
       if (!Array.isArray(value) || value.length !== 2) fail('BAD_INDEX', `${where}: must be [row, col]`)
       const r = toInt(value[0]), c = toInt(value[1])
       if (!Number.isInteger(r) || !Number.isInteger(c)) fail('BAD_INDEX', `${where}: row and col must be integers`)
@@ -284,7 +300,7 @@ export function buildViewDecl(id, type, shape) {
   for (const key of def.required) {
     if (decl[key] === undefined) fail('BAD_SHAPE', `view '${id}': ${type} needs shape.${key}`)
   }
-  if (type === 'array2d' && decl.rows * decl.cols > LIMITS.maxGridCells) {
+  if (type === 'array2d' && decl.rows !== undefined && decl.cols !== undefined && decl.rows * decl.cols > LIMITS.maxGridCells) {
     fail('SHAPE_TOO_LARGE', `view '${id}': ${decl.rows}x${decl.cols} exceeds ${LIMITS.maxGridCells} cells`)
   }
   if (type === 'intervals' && decl.min !== undefined && decl.max !== undefined && decl.min >= decl.max) {
@@ -399,10 +415,12 @@ export function shapeOf(decl) {
 }
 
 export function violationRecord(e, frameIndex, line) {
-  return {
+  const out = {
     code: e && e.code ? e.code : 'ERROR',
     message: e && e.message ? e.message : String(e),
     frame: frameIndex,
     line: line === undefined ? null : line,
   }
+  if (e && typeof e.view === 'string') out.view = e.view
+  return out
 }

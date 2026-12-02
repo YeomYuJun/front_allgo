@@ -21,9 +21,11 @@ export const SNAPSHOT_EVERY = 256
 
 export const EMPTY_TEXT = '아직 값이 없습니다'
 
-/* 그릴 내용이 없는 상태인지. 배열과 격자는 빈 칸을 그리므로 해당하지 않는다 */
+/* 그릴 내용이 없는 상태인지. 배열과 격자는 빈 칸을 그리므로 크기가 정해지지 않았을 때만 해당한다 */
 export function isEmptyState(type, st) {
   switch (type) {
+    case 'array1d':
+    case 'array2d': return st.values.length === 0
     case 'map': return st.entries.size === 0 && st.tags.size === 0
     case 'scalars': return st.vars.size === 0
     case 'stack':

@@ -1,15 +1,19 @@
-// 게이트 C: 삽입 목록 검사(호출 형식, 인자 순수성, 위치), 출력 동일, 프레임 수, 기록 스키마,
-// 뷰 커버리지, 뷰 일치, 결정성을 예제마다 검사한다.
+// 게이트 C: 삽입 목록 검사(호출 형식, 인자 순수성, 위치, 정적 검사), 출력 동일, 프레임 수, 기록 스키마,
+// 뷰 커버리지, 뷰 일치, 결정성을 예제마다 검사한다. 프레임 상한을 넘은 예제는 빼고 남은 예제로 판정한다.
 // run(lang, { code, stdin, timeoutMs, seed, prelude }) 는 sandbox 실행 함수다(host.js 의 createSandboxRunner).
 
 import schemaSrc from '../tracer/schema.js?raw'
 import stateSrc from '../tracer/state.js?raw'
 import runtimeSrc from '../tracer/runtime.js?raw'
-import { instrument } from '../tracer/insert.js'
-import { validateTrace, LIMITS } from '../tracer/schema.js'
+import observeSrc from '../tracer/observe.js?raw'
+import { instrument, observeCode } from '../tracer/insert.js'
+import { validateTrace, LIMITS, FATAL_CODES } from '../tracer/schema.js'
+import { OBSERVE_LIMITS } from '../tracer/observe.js'
 import { EXAMPLE_TIMEOUT_MS } from './solutionGate.js'
 
 export const TARGET_FRAMES = 1500
+// 수정 요청에 붙이는 위반 수
+export const REPAIR_VIOLATIONS = 20
 
 // ES 모듈 소스에서 import 문과 export 키워드를 지워 함수 본문 안에서 돌 수 있게 한다
 export function stripModule(src) {
@@ -26,12 +30,39 @@ export function tracerPrelude(opts = {}) {
   return `${TRACER_BODY}\nconst __agmTracer = createTracer(${JSON.stringify(opts)});\nreturn { globals: { __t: __agmTracer.__t }, collect: () => __agmTracer.envelope() };`
 }
 
-// 삽입 위반 코드를 검사 이름으로
+// 관측 prelude: observeCode 가 붙인 __agmObserve 호출의 결과를 extra 로 돌려준다
+export function observePrelude() {
+  return `${stripModule(observeSrc)}\nlet __agmObs = null;\nreturn { globals: { __agmObserve: (pairs) => { __agmObs = measureVars(pairs) } }, collect: () => __agmObs };`
+}
+
+/*
+ * 풀이를 예제마다 한 번 실행해 최상위 변수의 모양을 잰다(계획 요청의 preVerdict.observed).
+ * 반환: [{ sample, vars }]. 끝까지 실행되지 않은 예제는 뺀다
+ */
+export async function observeSamples({ solutionCode, examples, run, seed = 'observe' }) {
+  const code = observeCode(solutionCode, OBSERVE_LIMITS.vars, OBSERVE_LIMITS.name)
+  if (!code) return []
+  const out = []
+  const prelude = observePrelude()
+  const n = Math.min(examples.length, OBSERVE_LIMITS.samples)
+  for (let i = 0; i < n; i++) {
+    const r = await run('js', { code, stdin: examples[i].input, timeoutMs: EXAMPLE_TIMEOUT_MS, seed, prelude })
+    const vars = r && r.status === 'ok' && r.extra && typeof r.extra === 'object' && !r.extra.collectError ? r.extra : null
+    if (vars && Object.keys(vars).length) out.push({ sample: i, vars })
+  }
+  return out
+}
+
+// 삽입 위반 코드를 검사 이름으로. 검사 이름은 서버 signals 의 고정 목록 안에 둔다
 const INSERT_CHECK = {
   BAD_CALL: 'callForm', BAD_PLAN: 'callForm', BAD_NOTE: 'callForm',
   IMPURE_ARG: 'argPurity',
-  BAD_POSITION: 'position', BAD_LINE: 'position', PARSE_ERROR: 'position',
+  BAD_POSITION: 'position', BAD_LINE: 'position', PARSE_ERROR: 'position', CALL_BEFORE_VIEW: 'position',
+  UNKNOWN_VIEW: 'recordSchema', UNKNOWN_TYPE: 'recordSchema', BAD_VERB: 'recordSchema', BAD_ARGS: 'recordSchema',
+  BAD_SHAPE: 'recordSchema', BAD_TAG: 'recordSchema', VIEW_TYPE_MISMATCH: 'recordSchema',
+  VIEW_UNUSED: 'coverage',
 }
+const INSERT_CHECK_ORDER = ['callForm', 'argPurity', 'position', 'recordSchema', 'coverage']
 
 function viewIdsOf(frames) {
   const ids = new Set()
@@ -48,8 +79,9 @@ function clip(s, n = 2000) { return typeof s === 'string' && s.length > n ? s.sl
  * plan: 단계 3 산출물({ grade, views: [{ id, type, bind, bindScope }] ... })
  * insertions: 단계 4 산출물({ insertions, notes })
  * examples: [{ input, output }]
- * 결과: { ok, failed, checks, warnings, envelopes, code, unverifiedViews, repair }
- * repair 는 삽입 목록 수정 요청에 붙일 위반 목록이다.
+ * 결과: { ok, failed, checks, warnings, envelopes, code, unverifiedViews, repair, excluded }
+ * envelopes 의 meta.sample 이 예제 번호다(빠진 예제가 있으면 배열 위치와 다르다).
+ * repair 는 삽입 목록 수정 요청에 붙일 위반 목록이다. excluded 는 프레임 상한을 넘어 뺀 예제 번호다.
  */
 export async function runTraceGate({
   solutionCode, plan, insertions, examples, run,
@@ -58,25 +90,30 @@ export async function runTraceGate({
   const checks = []
   const warnings = []
   const envelopes = []
+  const excluded = []
   const unverified = new Set()
   let code = null
   const result = (failed, repair) => ({
     ok: !failed, failed: failed || null, checks, warnings, envelopes, code,
-    unverifiedViews: [...unverified], repair: repair || null,
+    unverifiedViews: [...unverified], repair: repair || null, excluded,
   })
   const fail = (check, detail) => { checks.push({ check, ok: false, detail }); return result(check, { check, detail }) }
   const pass = (check, detail = null) => checks.push({ check, ok: true, detail })
 
   const views = Array.isArray(plan && plan.views) ? plan.views : []
   const verify = views.filter((v) => v.bind && v.bindScope === 'top').map((v) => ({ id: v.id, bind: v.bind }))
-  const ins = instrument(solutionCode, { insertions: insertions && insertions.insertions, notes: insertions && insertions.notes, verify })
+  const ins = instrument(solutionCode, {
+    insertions: insertions && insertions.insertions, notes: insertions && insertions.notes, verify,
+    views: views.map((v) => ({ id: v.id, type: v.type })),
+  })
   if (ins.violations.length) {
-    const first = INSERT_CHECK[ins.violations[0].code] || 'position'
-    for (const name of ['callForm', 'argPurity', 'position']) {
-      const vs = ins.violations.filter((v) => (INSERT_CHECK[v.code] || 'position') === name)
+    const checkOf = (v) => INSERT_CHECK[v.code] || 'position'
+    for (const name of INSERT_CHECK_ORDER) {
+      const vs = ins.violations.filter((v) => checkOf(v) === name)
       if (vs.length) checks.push({ check: name, ok: false, detail: vs })
-      else checks.push({ check: name, ok: true, detail: null })
+      else if (name === 'callForm' || name === 'argPurity' || name === 'position') checks.push({ check: name, ok: true, detail: null })
     }
+    const first = checkOf(ins.violations[0])
     return result(first, { check: first, detail: ins.violations })
   }
   pass('callForm'); pass('argPurity'); pass('position')
@@ -91,10 +128,14 @@ export async function runTraceGate({
     const traced = await run('js', { code, stdin: ex.input, timeoutMs: EXAMPLE_TIMEOUT_MS, seed, prelude })
     const env = traced.extra && !traced.extra.collectError ? traced.extra : null
 
+    // 규모 한도(프레임 수, 기록 크기, sync 비교량)를 넘은 예제는 재생 목록에서 빼고 다음 예제로 간다
+    if (env && env.violation && FATAL_CODES.has(env.violation.code)) {
+      excluded.push(i)
+      warnings.push({ kind: 'frame-limit', example: i, code: env.violation.code })
+      continue
+    }
     if (env && env.violation) {
-      const v = env.violation
-      const check = v.code === 'FRAME_LIMIT' || v.code === 'TRACE_TOO_LARGE' ? 'frameCount' : 'recordSchema'
-      return fail(check, { example: i, violation: v })
+      return fail('recordSchema', { example: i, violations: env.violations || [env.violation] })
     }
     if (traced.status !== 'ok' || plain.status !== 'ok') {
       return fail('outputSame', { example: i, status: traced.status, plainStatus: plain.status, error: traced.error, output: clip(traced.stdout), expected: clip(plain.stdout) })
@@ -103,14 +144,13 @@ export async function runTraceGate({
       return fail('outputSame', { example: i, output: clip(traced.stdout), expected: clip(plain.stdout) })
     }
     if (!env) return fail('recordSchema', { example: i, message: traced.extra && traced.extra.collectError ? traced.extra.collectError : 'no trace returned' })
-    if (i === 0) pass('outputSame')
 
     const n = env.frames.length
     if (n < 1 || n > maxFrames) return fail('frameCount', { example: i, frames: n, max: maxFrames })
     if (n > TARGET_FRAMES) warnings.push({ kind: 'many-frames', example: i, frames: n })
 
     const violations = validateTrace(env)
-    if (violations.length) return fail('recordSchema', { example: i, violations: violations.slice(0, 10) })
+    if (violations.length) return fail('recordSchema', { example: i, violations: violations.slice(0, REPAIR_VIOLATIONS) })
 
     const seen = viewIdsOf(env.frames)
     const missing = views.map((v) => v.id).filter((id) => !seen.has(id))
@@ -126,10 +166,48 @@ export async function runTraceGate({
     }
     envelopes.push(env)
   }
-  pass('frameCount', { frames: envelopes.map((e) => e.frames.length) })
+  if (!envelopes.length) return fail('frameCount', { excluded, max: maxFrames, message: 'every example exceeded the frame, size or sync limit' })
+  pass('outputSame')
+  pass('frameCount', { frames: envelopes.map((e) => e.frames.length), excluded })
   pass('recordSchema')
   pass('coverage')
   pass('viewMatch', { unverified: [...unverified] })
   pass('determinism')
   return result(null)
+}
+
+/* 실패한 게이트 C 결과의 첫 위반 코드와 그 뷰 id(신호의 code, viewType 용). 없으면 null */
+export function failureCodeOf(g) {
+  const d = g && g.repair ? g.repair.detail : null
+  if (!d) return null
+  const list = Array.isArray(d) ? d : Array.isArray(d.violations) ? d.violations : null
+  if (list && list.length) return { code: list[0].code || null, view: list[0].view || null }
+  if (Array.isArray(d.missing) && d.missing.length) return { code: null, view: d.missing[0] }
+  if (Array.isArray(d.mismatch) && d.mismatch.length) return { code: null, view: d.mismatch[0].id || null }
+  return null
+}
+
+/*
+ * 수정 요청의 failure.detail 문자열. 위반 목록은 REPAIR_VIOLATIONS 개까지 넣고,
+ * JSON 이 max 자를 넘으면 위반을 뒤에서부터 통째로 빼며 뺀 수를 omitted 로 적는다.
+ */
+export function repairDetail(repair, max = 6000) {
+  const d = repair ? repair.detail : null
+  const fits = (x) => { const s = JSON.stringify(x); return s.length <= max ? s : null }
+  const listKey = d && !Array.isArray(d) ? ['violations', 'mismatch', 'missing'].find((k) => Array.isArray(d[k])) : null
+  const list = Array.isArray(d) ? d : listKey ? d[listKey] : null
+  if (!list) return fits(d) ?? JSON.stringify(d).slice(0, max)
+  const total = list.length
+  const wrap = (items) => {
+    const omitted = total - items.length
+    if (Array.isArray(d)) return omitted ? { violations: items, omitted } : items
+    return omitted ? { ...d, [listKey]: items, omitted } : { ...d, [listKey]: items }
+  }
+  for (let k = Math.min(total, REPAIR_VIOLATIONS); k >= 1; k--) {
+    const s = fits(wrap(list.slice(0, k)))
+    if (s) return s
+  }
+  // 위반 하나도 들어가지 않으면 그 위반의 문장을 줄인다
+  const one = list[0] && typeof list[0] === 'object' ? { ...list[0], message: clip(String(list[0].message || ''), 300) } : list[0]
+  return fits(wrap([one])) ?? JSON.stringify(wrap([one])).slice(0, max)
 }
