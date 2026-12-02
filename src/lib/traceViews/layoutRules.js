@@ -1,6 +1,7 @@
 // 유형(계획의 categories 첫 값)별 배치 규칙. 같은 유형이면 선언 순서와 상관없이 같은 자리에 그린다.
 // main: 넓은 왼쪽 열에 위에서부터 놓을 뷰 유형. 나머지 뷰는 오른쪽 열에 SIDE_ORDER 순서로 놓는다.
-// 유형마다 main 은 prompts/recipes/<유형>.md 의 Views 절에서 주 구조로 적은 뷰 유형이다.
+// 유형마다 main 은 주 구조 뷰 유형이다. 유형 14~25 는 가이드북 유형 문서 머리 표(requiredViews),
+// 유형 1~13 은 prompts/recipes/<유형>.md 의 Views 절을 따른다.
 
 export const CATEGORY_LAYOUT = {
   'impl-sim': { main: ['array2d', 'array1d'] },
@@ -17,17 +18,17 @@ export const CATEGORY_LAYOUT = {
   'dp-interval': { main: ['array2d', 'array1d'] },
   'grid-search': { main: ['array2d'] },
   'graph-traversal': { main: ['graph'] },
-  'shortest-path': { main: ['graph', 'array2d'] },
+  'shortest-path': { main: ['graph', 'array1d', 'array2d'] },
   mst: { main: ['graph'] },
-  'topo-sort': { main: ['graph'] },
-  'union-find': { main: ['graph', 'array1d'] },
-  'range-tree': { main: ['tree', 'array1d'] },
-  stack: { main: ['array1d'] },
-  'queue-deque': { main: ['array1d'] },
+  'topo-sort': { main: ['graph', 'array1d'] },
+  'union-find': { main: ['array1d', 'graph'] },
+  'range-tree': { main: ['array1d', 'map', 'tree'] },
+  stack: { main: ['stack', 'array1d'] },
+  'queue-deque': { main: ['queue', 'array1d'] },
   heap: { main: ['heap'] },
   string: { main: ['array1d'] },
-  'number-theory': { main: ['array2d', 'array1d', 'map'] },
-  backtracking: { main: ['array2d', 'array1d'] },
+  'number-theory': { main: ['array1d', 'map', 'array2d'] },
+  backtracking: { main: ['array2d', 'array1d', 'stack'] },
 }
 
 // 유형이 없거나 표에 없는 유형일 때 넓은 열에 놓는 뷰 유형(위에서부터)
