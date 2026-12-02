@@ -3,7 +3,8 @@
 // 시나리오(?fake= 값): ok 정상 완료, repair 무작위 입력 불일치 뒤 재질의로 수정, fail 수정 한도 소진으로 검증 불가,
 // trace 첫 추적 삽입이 뷰 일치에 실패한 뒤 수정, none 추적 삽입이 계속 실패해 계획을 다시 받은 끝에 코드만 표시,
 // noarbiter 재질의에서 둘 다 유지하고 중재 모델이 없어(409 NO_ARBITER) 검증 불가,
-// escalate 삽입 수정 2회가 실패하고 상위 모델(escalate)이 통과, revise 계획 revise 뒤의 삽입이 통과.
+// escalate 삽입 수정 2회가 실패하고 상위 모델(escalate)이 통과, revise 계획 revise 뒤의 삽입이 통과,
+// brutefix 완전탐색이 무작위 입력에서 틀리고 재질의에서 둘 다 유지, 중재가 풀이 편이라 완전탐색을 고쳐(bruteRepair) 통과.
 // legacy: true 면 새 계약(mode escalate·revise, preVerdict.observed, 2,000자 넘는 detail, signals 선택 필드)을
 // 모르는 서버처럼 400 INVALID_REQUEST 로 거절한다.
 
@@ -42,6 +43,9 @@ const BRUTE = [
   '}',
   'console.log(String(best));',
 ].join('\n')
+
+// 13번째 원소부터 시작하는 구간을 보지 않아 긴 입력에서 틀리는 완전탐색(예제는 길이 10 이하라 통과)
+const BUGGY_BRUTE = { code: BRUTE.replace('for (let i = 0; i < n; i++) {', 'for (let i = 0; i < Math.min(n, 12); i++) {'), checker: null }
 
 const PYTHON = [
   'import sys',
@@ -200,7 +204,7 @@ export function createFakeAiHttp({ scenario = 'ok', delayMs = 900, legacy = fals
     if (mode === 'first') {
       return [
         { stage: 'solve', task: 'solution', artifactStage: 'solution', data: buggyFirst ? DEMO.buggy : DEMO.solution },
-        { stage: 'solve', task: 'brute', artifactStage: 'brute', data: DEMO.brute },
+        { stage: 'solve', task: 'brute', artifactStage: 'brute', data: scenario === 'brutefix' ? BUGGY_BRUTE : DEMO.brute },
       ]
     }
     if (mode === 'requery') {
@@ -216,6 +220,7 @@ export function createFakeAiHttp({ scenario = 'ok', delayMs = 900, legacy = fals
       const input = failure && failure.input
       return [{ stage: 'solve', task: 'arbitrate', data: { expectedOutput: input ? bruteOutput(input) : '', reasoning: '정의대로 계산했습니다.' } }]
     }
+    if (mode === 'bruteRepair') return [{ stage: 'solve', task: 'bruteRepair', artifactStage: 'brute', data: DEMO.brute }]
     return [{ stage: 'solve', task: 'solutionRepair', artifactStage: 'solution', data: scenario === 'fail' ? DEMO.buggy : DEMO.solution }]
   }
 

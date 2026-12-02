@@ -429,10 +429,22 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
     return { solution, brute }
   }
 
+  // 완전탐색만 고치는 요청. 서버가 이 mode 를 모르면(400) null. 다른 새 계약과 따로 들어갈 수 있어 옛 서버 표시(legacy)는 바꾸지 않는다
+  async function bruteRepair(my, failure) {
+    try {
+      return await stage(my, 'solve', { mode: 'bruteRepair', failure })
+    } catch (e) {
+      if (isLegacyReject(e)) return null
+      throw e
+    }
+  }
+
   async function solve(my) {
     state.stage = 'solve'
     let pair = null
     let g = null
+    // 중재가 풀이 편일 때의 완전탐색 수정(bruteRepair)은 실행당 1회
+    let bruteFixed = false
     const sols = latest('solution'), brs = latest('brute')
     if (sols.length && brs.length) {
       for (const s of sols) {
@@ -494,10 +506,19 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
           const judge = state.ir.judge
           const solOk = expected != null && compareOutput(judge, expected, cex.solution)
           const bruteOk = expected != null && compareOutput(judge, expected, cex.brute)
-          if (solOk && !bruteOk) endUnverified('풀이와 완전탐색이 다른 답을 냈고, 따로 계산한 답은 풀이의 답과 같았습니다. 완전탐색 쪽이 틀린 것으로 보이지만 완전탐색을 다시 고치는 단계가 없어 무작위 입력 대조를 끝내지 못했습니다.')
-          if (!(bruteOk && !solOk)) endUnverified('풀이와 완전탐색이 다른 답을 냈고, 따로 계산한 답으로도 어느 쪽이 틀렸는지 정하지 못했습니다.')
-          setActivity('따로 계산한 답과 다른 풀이를 고치고 있습니다')
-          pair = takeSolve(await stage(my, 'solve', { mode: 'repair', failure: failureOf('stress', { input: cex.input, expected, actual: cex.solution }) }), pair)
+          if (solOk && !bruteOk) {
+            // 완전탐색이 틀렸으면 그 입력과 따로 계산한 답을 붙여 완전탐색만 1회 고치고, 고친 완전탐색으로 대조를 이어 간다.
+            // 서버가 이 mode 를 모르면(400) 고칠 단계가 없으므로 검증 불가로 끝낸다
+            setActivity('따로 계산한 답과 다른 완전탐색 코드를 고치고 있습니다')
+            const fixed = bruteFixed ? null : await bruteRepair(my, failureOf('stress', { input: cex.input, expected, actual: cex.brute }))
+            if (!fixed || !fixed.code) endUnverified('풀이와 완전탐색이 다른 답을 냈고, 따로 계산한 답은 풀이의 답과 같았습니다. 완전탐색 쪽이 틀린 것으로 보이지만 완전탐색을 고치지 못해 무작위 입력 대조를 끝내지 못했습니다.')
+            bruteFixed = true
+            pair = { ...pair, brute: fixed }
+          } else {
+            if (!(bruteOk && !solOk)) endUnverified('풀이와 완전탐색이 다른 답을 냈고, 따로 계산한 답으로도 어느 쪽이 틀렸는지 정하지 못했습니다.')
+            setActivity('따로 계산한 답과 다른 풀이를 고치고 있습니다')
+            pair = takeSolve(await stage(my, 'solve', { mode: 'repair', failure: failureOf('stress', { input: cex.input, expected, actual: cex.solution }) }), pair)
+          }
         }
       } else {
         const kind = cex.status === 'recursion' ? 'recursion' : g.failed

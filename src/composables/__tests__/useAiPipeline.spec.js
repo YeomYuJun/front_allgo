@@ -256,6 +256,25 @@ describe('useAiPipeline with the fake server', () => {
     }])
   }, 30000)
 
+  it('fixes the brute force once when the arbiter sides with the solution and finishes the stress check', async () => {
+    const { p, modes } = recorded({ scenario: 'brutefix' })
+    await p.start(problem)
+    expect([p.state.phase, p.state.end, p.state.repairs.solve]).toEqual(['done', null, 1])
+    expect(p.state.brute.code).toBe(DEMO.brute.code)
+    expect(modes('solve')).toEqual(['first', 'requery', 'arbitrate', 'bruteRepair'])
+  }, 30000)
+
+  it('ends as unverified when the server does not know the brute force repair, without marking the server as legacy', async () => {
+    const reject = (url, body) => (body.mode === 'bruteRepair'
+      ? Object.assign(new Error('x'), { response: { status: 400, data: { error: 'INVALID_REQUEST', reason: 'body/mode must be equal to one of the allowed values' }, headers: {} } })
+      : null)
+    const { p, modes } = recorded({ scenario: 'brutefix' }, reject)
+    await p.start(problem)
+    expect([p.state.phase, p.state.end.kind, p.state.legacyServer]).toEqual(['ended', 'unverified', false])
+    expect(p.state.end.message).toContain('완전탐색을 고치지 못해')
+    expect(modes('solve')).toEqual(['first', 'requery', 'arbitrate', 'bruteRepair'])
+  }, 30000)
+
   describe('automatic retry when the server is busy', () => {
     const busy = (code) => Object.assign(new Error('x'), { response: { status: 429, data: { error: code }, headers: {} } })
     function busyPipeline(intercept, wrapGet) {
