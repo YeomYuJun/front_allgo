@@ -232,6 +232,30 @@ describe('useAiPipeline with the fake server', () => {
     expect(q.state.gates.A.checks.map((c) => c.check)).toContain('constraintCheck')
   }, 30000)
 
+  it('sends the rule and line of each instrumentable violation with the solution repair', async () => {
+    let n = 0
+    const http = createFakeAiHttp({ scenario: 'ok', delayMs: 0 })
+    const bodies = []
+    const wrapped = {
+      async post(url, body) { if (url.endsWith('/stages/solve')) bodies.push(body); return http.post(url, body) },
+      async get(url) {
+        const r = await http.get(url)
+        const a = r.data.result && r.data.result.artifact
+        if (a && a.stage === 'solution' && n++ === 0) a.data = { ...a.data, code: a.data.code.replace('const n = Number(input[0]);', 'const n = Number(input[0]); const z = 0;') }
+        return r
+      },
+    }
+    const p = useAiPipeline({ api: createAiApi({ http: wrapped }), runner: { run: fakeRun, dispose() {} }, pollMs: 0 })
+    await p.start(problem)
+    const repair = bodies.find((b) => b.mode === 'repair')
+    expect(p.state.phase).toBe('done')
+    expect(repair.failure.kind).toBe('instrumentable')
+    expect(JSON.parse(repair.failure.detail)).toEqual([{
+      rule: 'one-statement-per-line', line: 2, message: 'more than one statement starts on this line',
+      text: 'const n = Number(input[0]); const z = 0;',
+    }])
+  }, 30000)
+
   it('keeps working against a server that knows none of the new fields', async () => {
     const { p, modes, bodies } = recorded({ scenario: 'trace', legacy: true })
     await p.start(problem)

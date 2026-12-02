@@ -93,6 +93,20 @@ function failureOf(kind, f = {}, detailMax = LEGACY_DETAIL_MAX) {
   return out
 }
 
+// acorn 과 같은 줄 나눔(CRLF, LF, CR, U+2028, U+2029)
+const LINE_BREAK = new RegExp(`${String.fromCharCode(13, 10)}|[${String.fromCharCode(10, 13, 0x2028, 0x2029)}]`)
+
+/* 게이트 B 의 형식 검사(syntax, instrumentable) 실패의 위반 목록({ rule?, line, message, text })을 max 자 안의 JSON 으로.
+   text 는 풀이 코드의 그 줄(200자까지). 위반 목록이 없는 실패는 검사 이름만 */
+function shapeDetail(g, code, max) {
+  const c = (g.checks || []).find((x) => x.check === g.failed && !x.ok)
+  const d = !c || !c.detail ? null : g.failed === 'syntax' ? [c.detail.solution].filter(Boolean) : c.detail
+  if (!Array.isArray(d) || !d.length) return g.failed
+  const lines = String(code || '').split(LINE_BREAK)
+  const items = d.map((v) => (Number.isInteger(v.line) && lines[v.line - 1] != null ? { ...v, text: clip(lines[v.line - 1], 200) } : v))
+  return repairDetail({ detail: items }, max)
+}
+
 /* 게이트 C 실패를 수정 요청의 failure 로. detail 은 위반을 통째로 넣어 max 자 안에 맞춘다 */
 function traceFailure(g, max) {
   return failureOf(g.failed, { detail: repairDetail(g.repair, max) }, max)
@@ -447,10 +461,11 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
       } else {
         const kind = cex.status === 'recursion' ? 'recursion' : g.failed
         setActivity('검사에 실패한 입력을 붙여 풀이를 고치고 있습니다')
-        pair = takeSolve(await stage(my, 'solve', {
+        const repairBody = (max) => ({
           mode: 'repair',
-          failure: failureOf(kind, { input: cex.input, expected: cex.expected, actual: cex.actual, detail: cex.error ? `${cex.error.name || ''}: ${cex.error.message || ''}` : g.failed }),
-        }), pair)
+          failure: failureOf(kind, { input: cex.input, expected: cex.expected, actual: cex.actual, detail: cex.error ? `${cex.error.name || ''}: ${cex.error.message || ''}` : shapeDetail(g, pair.solution && pair.solution.code, max) }, max),
+        })
+        pair = takeSolve(await stageCompat(my, 'solve', repairBody(DETAIL_MAX), repairBody(LEGACY_DETAIL_MAX)), pair)
       }
       g = await gateB(my, pair.solution, pair.brute, STRESS_FRESH)
     }
