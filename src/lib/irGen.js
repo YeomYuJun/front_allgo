@@ -200,6 +200,9 @@ export function countVars(ir) {
     }
   }
   if (ir.multiTest && ir.multiTest.countVar) acc.add(ir.multiTest.countVar)
+  // 그래프 구조의 정점 수 변수는 간선 끝점의 상한으로만 쓰여도 개수 변수로 넣어 간선 수와 함께 줄인다.
+  const plan = graphPlan(ir)
+  if (plan) acc.add(plan.nVar)
   for (const name of [...acc]) if (!vars.has(name)) acc.delete(name)
   return acc
 }
@@ -543,13 +546,15 @@ export function generate(ir, seed, scale = 1, opts = {}) {
   }
 
   function countValue(v) {
-    let [lo, hi] = intBounds(v, env)
-    hi = scaledHi(lo, hi, scale)
+    let [lo, fullHi] = intBounds(v, env)
+    let hi = scaledHi(lo, fullHi, scale)
     if (plan && plan.mVar === v.name && env[plan.nVar] !== undefined) {
       const n = env[plan.nVar]
       const cap = (n * (n - 1n)) / 2n
       if (plan.kind === 'connected_graph' && lo < n - 1n) lo = n - 1n
       if (hi > cap) hi = cap
+      // 줄인 상한이 n-1 보다 작아도 원래 상한이 허용하면 연결에 필요한 n-1 까지 올린다
+      if (plan.kind === 'connected_graph' && hi < lo && lo <= fullHi && lo <= cap) hi = lo
     }
     if (hi < lo) throw new IrError('GEN_CONFLICT', `${v.name}: empty range [${lo}, ${hi}]`)
     return countsAt === 'max' ? hi : rng.big(lo, hi)

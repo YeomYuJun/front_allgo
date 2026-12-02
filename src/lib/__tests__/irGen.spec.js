@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { validate, generate, countVars, fitsScale, evalExpr, IrError } from '../irGen.js'
+import { validate, generate, countVars, fitsScale, evalExpr, IrError, STRESS_LADDER } from '../irGen.js'
 
 const tree = {
   vars: [
@@ -87,6 +87,45 @@ describe('irGen', () => {
       expect(m).toBeGreaterThanOrEqual(n - 1)
       expect(m).toBeLessThanOrEqual((n * (n - 1)) / 2)
     }
+  })
+
+  it('scales the vertex count of connected graphs and dags with the edge count', () => {
+    const edgeVars = (max) => [{ name: 'u', type: 'int', min: 1, max }, { name: 'v', type: 'int', min: 1, max }]
+    const dense = {
+      vars: [{ name: 'N', type: 'int', min: 2, max: 1000 }, { name: 'M', type: 'int', min: 'N-1', max: 'N*(N-1)/2' }, ...edgeVars('N')],
+      input: [{ line: ['N', 'M'] }, { repeat: 'M', body: [{ line: ['u', 'v'] }] }],
+      structure: { kind: 'connected_graph' },
+    }
+    // 끝점 상한이 변수가 아닌 숫자인 형태
+    const literal = {
+      vars: [{ name: 'N', type: 'int', min: 2, max: 1000 }, { name: 'M', type: 'int', min: 1, max: 5000 }, ...edgeVars(1000)],
+      input: [{ line: ['N', 'M'] }, { repeat: 'M', body: [{ line: ['u', 'v'] }] }],
+      structure: { kind: 'connected_graph' },
+    }
+    const connected = (text) => {
+      const lines = text.trim().split('\n')
+      const [n] = lines[0].split(' ').map(Number)
+      const parent = Array.from({ length: n + 1 }, (_, i) => i)
+      const find = (x) => (parent[x] === x ? x : (parent[x] = find(parent[x])))
+      for (const l of lines.slice(1)) { const [a, b] = l.split(' ').map(Number); parent[find(a)] = find(b) }
+      return new Set(Array.from({ length: n }, (_, i) => find(i + 1))).size === 1
+    }
+    for (const g of [dense, literal]) {
+      expect(countVars(g).has('N')).toBe(true)
+      for (const scale of STRESS_LADDER) {
+        for (const counts of ['random', 'max']) {
+          for (let i = 0; i < 5; i++) {
+            const t = generate(g, `c${i}`, scale, { counts })
+            expect(validate(g, t).ok).toBe(true)
+            expect(connected(t)).toBe(true)
+            expect(fitsScale(g, t, scale)).toBe(true)
+          }
+        }
+      }
+    }
+    const dag = { ...literal, structure: { kind: 'dag' } }
+    expect(countVars(dag).has('N')).toBe(true)
+    expect(Number(generate(dag, 'd', STRESS_LADDER[0], { counts: 'max' }).split(' ')[0])).toBeLessThanOrEqual(8)
   })
 
   it('throws INPUT_TOO_LARGE past the byte cap', () => {
