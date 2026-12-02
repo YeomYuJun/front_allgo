@@ -1,0 +1,182 @@
+// 평가 도구 하네스. 실제 페이지와 같은 useAiPipeline, 게이트 A~C, sandbox 로 문제 하나를 끝까지 돌리고
+// 결과를 직렬화해 돌려준다. scripts/ai-eval.mjs 가 Playwright 로 window.__agmEval 을 부른다.
+
+import { useAiPipeline } from '../src/composables/useAiPipeline.js'
+import { createAiApi, pollJob, AiApiError } from '../src/services/aiApi.js'
+import { createSandboxRunner } from '../src/lib/sandbox/host.js'
+import { runTraceGate } from '../src/lib/gates/traceGate.js'
+
+const api = createAiApi()
+const runner = createSandboxRunner()
+const MAX_AUDIT_REPAIRS = 2
+const RANK = { NONE: 0, PARTIAL: 1, FULL: 2 }
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+const DETAIL_MAX = 6000
+
+function clip(s, n = 2000) {
+  const t = String(s == null ? '' : s)
+  return t.length > n ? t.slice(0, n) : t
+}
+
+// JSON 으로 옮길 수 있는 사본. 직렬화가 DETAIL_MAX 자를 넘으면 잘린 문자열로 남긴다
+function plain(x) {
+  if (x == null) return null
+  let s
+  try {
+    s = JSON.stringify(x)
+  } catch {
+    return { unserializable: String(x) }
+  }
+  return s.length > DETAIL_MAX ? { truncated: s.slice(0, DETAIL_MAX) } : JSON.parse(s)
+}
+
+/* 게이트 결과 요약. 실패한 검사는 게이트가 돌려준 detail 과 수정 요청용 repair 를 그대로 담는다 */
+function gateOf(g) {
+  if (!g) return null
+  return {
+    ok: !!g.ok,
+    failed: g.failed || null,
+    checks: (g.checks || []).map((c) => (c.ok ? { check: c.check, ok: true } : { check: c.check, ok: false, detail: plain(c.detail) })),
+    repair: g.ok ? null : plain(g.repair),
+  }
+}
+
+/* 단계 요청(모드, 보낸 실패 정보)과 끝난 작업(모델, 산출물, 오류)을 차례대로 기록하는 API 래퍼 */
+function recordingApi(base) {
+  const trail = []
+  const seen = new Set()
+  const api = {
+    ...base,
+    async requestStage(hash, stage, body) {
+      const r = await base.requestStage(hash, stage, body)
+      trail.push({ kind: 'request', stage, mode: body.mode, failure: plain(body.failure), basedOn: plain(body.basedOn), jobs: r.jobs.map((j) => ({ jobId: j.jobId, task: j.task, model: j.model })) })
+      return r
+    },
+    async getJob(jobId) {
+      const j = await base.getJob(jobId)
+      if ((j.status === 'done' || j.status === 'failed') && !seen.has(jobId)) {
+        seen.add(jobId)
+        const a = j.artifact
+        trail.push({
+          kind: 'job', jobId, task: j.task, status: j.status, error: plain(j.error),
+          artifact: a ? { stage: a.stage, ver: a.ver, model: a.model, data: plain(a.data) } : null,
+          data: plain(j.data),
+        })
+      }
+      return j
+    },
+  }
+  return { api, trail }
+}
+
+function errorOf(e) {
+  if (e instanceof AiApiError) return { status: e.status, code: e.code, reason: e.reason }
+  return { status: null, code: 'ERROR', reason: e && e.message ? e.message : String(e) }
+}
+
+/* problem: { statement, samples: [{ input, output }] }. 반환: 파이프라인 최종 상태 요약과 산출물 */
+async function runProblem(problem, opts = {}) {
+  const rec = recordingApi(api)
+  const p = useAiPipeline({ api: rec.api, runner, pollMs: opts.pollMs || 700 })
+  const t0 = performance.now()
+  await p.start({ statement: problem.statement, samples: problem.samples })
+  const s = p.state
+  // 정수 범위 조건에 걸린 문제는 완료 직후 Python 번역을 스스로 요청한다. 다음 문제가 RUN_ACTIVE 에 걸리지 않게 끝을 기다린다
+  const until = Date.now() + (opts.pythonWaitMs || 90000)
+  while (s.python.state === 'loading' && Date.now() < until) await sleep(500)
+  const out = {
+    phase: s.phase,
+    hash: s.hash,
+    runId: s.runId,
+    cache: s.cache,
+    grade: s.grade,
+    reasons: (s.reasons || []).map((r) => r.code),
+    notShown: s.notShown || [],
+    viewTypes: s.plan && Array.isArray(s.plan.views) ? s.plan.views.map((v) => v.type) : [],
+    gates: { A: gateOf(s.gates.A), B: gateOf(s.gates.B), C: gateOf(s.gates.C) },
+    repairs: { ...s.repairs },
+    downgraded: s.downgraded,
+    end: s.end ? { kind: s.end.kind, title: s.end.title, message: s.end.message, gate: s.end.gate || null } : null,
+    versions: { ...s.versions },
+    warnings: (s.warnings || []).map((w) => w.kind),
+    frames: (s.envelopes || []).map((e) => e.frames.length),
+    unverifiedViews: s.unverifiedViews || [],
+    python: s.python.state,
+    ms: Math.round(performance.now() - t0),
+    artifacts: { ir: s.ir, solution: s.solution, brute: s.brute, plan: s.plan },
+    trail: rec.trail,
+  }
+  p.cancel()
+  return out
+}
+
+async function waitJob(a, jobId, pollMs) {
+  const job = await pollJob(a, jobId, { intervalMs: pollMs })
+  if (job.status === 'failed') throw new AiApiError(0, (job.error && job.error.code) || 'FAILED', job.error && job.error.reason)
+  return job
+}
+
+async function postAudit(hash, body) {
+  const res = await fetch(`/api/ai/eval/problems/${hash}/audit`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  const d = await res.json().catch(() => ({}))
+  if (!res.ok) throw new AiApiError(res.status, d.error || null, d.reason || null)
+  return d
+}
+
+/*
+ * 거짓 거절 감사(docs/10 6.5절). 원판정이 NONE·PARTIAL 인 문제에 상위 모델의 추적 계획을 받아
+ * 단계 4 와 게이트 C 를 다시 돌린다. 계획 등급이 원판정보다 높고 게이트 C 를 통과하면 거짓 거절이다.
+ * r: runProblem 결과. 반환: { status: 'falseRefusal'|'confirmed'|'error', ... }
+ */
+async function audit(problem, r, opts = {}) {
+  const pollMs = opts.pollMs || 700
+  const v = r.versions || {}
+  const rec = recordingApi(api)
+  const a = rec.api
+  // 계측 시도마다의 게이트 C 결과(마지막만이 아니라 전부)
+  const attempts = []
+  try {
+    // 캐시 적중 접수로 새 실행을 연다(실행별 단계 한도를 원래 실행과 나눈다)
+    const intake = await a.intake({ statement: problem.statement, samples: problem.samples, cid: null })
+    const runId = intake.runId
+    const started = await postAudit(r.hash, { runId, basedOn: { ir: v.ir, solution: v.solution, plan: v.plan } })
+    const planJob = await waitJob(a, started.jobs[0].jobId, pollMs)
+    const plan = planJob.artifact.data
+    const planVer = planJob.artifact.ver
+    const base = { runId, auditGrade: plan.grade, auditViewTypes: (plan.views || []).map((x) => x.type), auditPlan: plan, attempts, trail: rec.trail }
+    // 원판정보다 높은 등급의 계획이 아니면 단계 4 를 부르지 않는다
+    if (RANK[plan.grade] <= RANK[r.grade]) return { status: 'confirmed', ...base, gateC: null }
+
+    const solutionCode = r.artifacts.solution.code
+    const examples = problem.samples
+    let st = await a.requestStage(r.hash, 'instrument', { runId, mode: 'first', basedOn: { solution: v.solution, plan: planVer } })
+    let job = await waitJob(a, st.jobs[0].jobId, pollMs)
+    let g = null
+    for (let attempt = 0; ; attempt++) {
+      g = await runTraceGate({
+        solutionCode, plan, insertions: job.artifact.data, examples, run: runner.run, seed: `${r.hash}:C`,
+      })
+      attempts.push({ insertionsVer: job.artifact.ver, gate: gateOf(g) })
+      if (g.ok) return { status: 'falseRefusal', ...base, gateC: gateOf(g), repairs: attempt, frames: g.envelopes.map((e) => e.frames.length) }
+      if (attempt >= MAX_AUDIT_REPAIRS) break
+      st = await a.requestStage(r.hash, 'instrument', {
+        runId,
+        mode: 'repair',
+        failure: { kind: String(g.failed).slice(0, 60), detail: clip(JSON.stringify(g.repair ? g.repair.detail : null)) },
+        basedOn: { solution: v.solution, plan: planVer, insertions: job.artifact.ver },
+      })
+      job = await waitJob(a, st.jobs[0].jobId, pollMs)
+    }
+    return { status: 'confirmed', ...base, gateC: gateOf(g), repairs: MAX_AUDIT_REPAIRS }
+  } catch (e) {
+    return { status: 'error', error: errorOf(e), attempts, trail: rec.trail }
+  }
+}
+
+window.__agmEval = { ready: true, runProblem, audit }

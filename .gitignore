@@ -26,5 +26,8 @@ scripts/out/
 *.sw?
 # 빌드 시 scripts/og-images.mjs 가 재생성
 public/og/
+# AI 평가 세트와 평가 결과(scripts/ai-eval.mjs). 평가 세트를 git 에 올릴지는 따로 정한다
+eval/problems/
+eval/out/
 # Pyodide 자체 호스팅 파일. S3 의 /vendor/ 에 따로 올리고 git 에 넣지 않는다
 public/vendor/
