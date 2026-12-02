@@ -203,6 +203,35 @@ describe('useAiPipeline with the fake server', () => {
     expect(modes('instrument')).toEqual(['first', 'repair', 'repair', 'escalate', 'first', 'repair', 'repair'])
   }, 30000)
 
+  it('shows code only when the daily repair limit stops the instrument ladder', async () => {
+    const limit = (url, body) => (body.mode === 'escalate'
+      ? Object.assign(new Error('x'), { response: { status: 429, data: { error: 'REPAIR_LIMIT', reason: 'hash' }, headers: {} } })
+      : null)
+    const { p, modes } = recorded({ scenario: 'none' }, limit)
+    await p.start(problem)
+    expect([p.state.phase, p.state.grade, p.state.end, p.state.escalated]).toEqual(['done', 'NONE', null, false])
+    expect(modes('plan')).toEqual(['first', 'revise'])
+  }, 30000)
+
+  it('reanalyzes when the constraint check rejects an example', async () => {
+    let n = 0
+    // 첫 IR 의 constraintCheck 는 예제 0 을 거절하고, 재분석한 IR 에는 constraintCheck 가 없다
+    const http = createFakeAiHttp({ scenario: 'ok', delayMs: 0 })
+    const wrapped = {
+      post: http.post,
+      async get(url) {
+        const r = await http.get(url)
+        const a = r.data.result && r.data.result.artifact
+        if (a && a.stage === 'ir' && n++ === 0) a.data = { ...a.data, constraintCheck: "function check(input) { return !input.startsWith('10') }" }
+        return r
+      },
+    }
+    const q = useAiPipeline({ api: createAiApi({ http: wrapped }), runner: { run: fakeRun, dispose() {} }, pollMs: 0 })
+    await q.start(problem)
+    expect([q.state.phase, q.state.repairs.analyze]).toEqual(['done', 1])
+    expect(q.state.gates.A.checks.map((c) => c.check)).toContain('constraintCheck')
+  }, 30000)
+
   it('keeps working against a server that knows none of the new fields', async () => {
     const { p, modes, bodies } = recorded({ scenario: 'trace', legacy: true })
     await p.start(problem)
