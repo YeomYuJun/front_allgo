@@ -256,6 +256,51 @@ describe('useAiPipeline with the fake server', () => {
     }])
   }, 30000)
 
+  describe('automatic retry when the server is busy', () => {
+    const busy = (code) => Object.assign(new Error('x'), { response: { status: 429, data: { error: code }, headers: {} } })
+    function busyPipeline(intercept, wrapGet) {
+      const http = createFakeAiHttp({ scenario: 'ok', delayMs: 0 })
+      const posts = []
+      const wrapped = {
+        async post(url, body) { posts.push(url); const r = intercept(url, body); if (r) throw r; return http.post(url, body) },
+        get: wrapGet ? (url) => wrapGet(url, http) : http.get,
+      }
+      const p = useAiPipeline({ api: createAiApi({ http: wrapped }), runner: { run: fakeRun, dispose() {} }, pollMs: 0, busyWaitMs: 0 })
+      return { p, posts }
+    }
+
+    it('requests the same stage again after two QUEUE_FULL answers and finishes', async () => {
+      let n = 0
+      const { p, posts } = busyPipeline((url) => (url.endsWith('/stages/plan') && n++ < 2 ? busy('QUEUE_FULL') : null))
+      await p.start(problem)
+      expect([p.state.phase, p.state.end]).toEqual(['done', null])
+      expect(posts.filter((u) => u.endsWith('/stages/plan'))).toHaveLength(3)
+    }, 30000)
+
+    it('requests the stage again when a job fails with an upstream rate limit', async () => {
+      let failed = false
+      const { p, posts } = busyPipeline(() => null, async (url, http) => {
+        const r = await http.get(url)
+        if (r.data.task === 'solution' && !failed) {
+          failed = true
+          return { ...r, data: { ...r.data, status: 'failed', result: null, error: { code: 'RATE_LIMITED' } } }
+        }
+        return r
+      })
+      await p.start(problem)
+      expect(p.state.phase).toBe('done')
+      expect(posts.filter((u) => u.endsWith('/stages/solve'))).toHaveLength(2)
+    }, 30000)
+
+    it('gives up after two minutes of waiting in one stage', async () => {
+      const { p, posts } = busyPipeline((url) => (url.endsWith('/stages/plan') ? busy('RATE_LIMITED') : null))
+      await p.start(problem)
+      expect([p.state.phase, p.state.end.title]).toEqual(['ended', '요청이 너무 잦습니다'])
+      // 대기 2, 4, 8 초 뒤 10초씩 10번: 합계 114초. 다음 10초는 2분을 넘으므로 14번째 요청에서 멈춘다
+      expect(posts.filter((u) => u.endsWith('/stages/plan'))).toHaveLength(14)
+    }, 30000)
+  })
+
   it('keeps working against a server that knows none of the new fields', async () => {
     const { p, modes, bodies } = recorded({ scenario: 'trace', legacy: true })
     await p.start(problem)

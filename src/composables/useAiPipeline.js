@@ -3,7 +3,7 @@ import { aiApi, pollJob, gateSignals, isLegacyReject, AiApiError } from '../serv
 import { createSandboxRunner, consumeAbnormalExit } from '../lib/sandbox/host.js'
 import { runFormatGate, runConstraintCheck } from '../lib/gates/formatGate.js'
 import { runSolutionGate, parseJs, compareOutput, judgeOutputs, maxRunTimeout, EXAMPLE_TIMEOUT_MS } from '../lib/gates/solutionGate.js'
-import { runTraceGate, tracerPrelude, observeSamples, repairDetail, failureCodeOf } from '../lib/gates/traceGate.js'
+import { runTraceGate, tracerPrelude, observeSamples, repairDetail, failureCodeOf, categoriesOf } from '../lib/gates/traceGate.js'
 import { validateTrace } from '../lib/tracer/schema.js'
 import { runTranslationGate } from '../lib/gates/translationGate.js'
 
@@ -191,8 +191,15 @@ function initial() {
 
 const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms))
 
+// 대기열 초과·속도 제한 자동 재시도(whenServed)
+const BUSY_CODES = new Set(['QUEUE_FULL', 'RATE_LIMITED'])
+const BUSY_FIRST_MS = 2000
+const BUSY_MAX_STEP_MS = 10000
+export const BUSY_TOTAL_MS = 120000
+
 // activeWaitMs: RUN_ACTIVE 뒤 다시 요청하기까지의 대기. null 이면 서버의 Retry-After 를 쓴다.
-export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, activeWaitMs = null } = {}) {
+// busyWaitMs: 대기열 초과·속도 제한 뒤 실제로 기다리는 시간(시험용). null 이면 계산한 대기를 쓴다. 합계 한도는 계산한 대기로 센다
+export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, activeWaitMs = null, busyWaitMs = null } = {}) {
   const state = reactive(initial())
   // 오늘 남은 새 지문 횟수. remaining 이 null 이면 모른다(조회 실패, 서비스 꺼짐)
   const quota = reactive({ remaining: null, limit: null, resetInSec: null })
@@ -272,19 +279,43 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
 
   // 단계 요청 후 그 단계의 작업 전부를 기다린다. 반환: { [task]: job }
   // 지문이 필요한 단계(analyze, solve)는 지문과 예제를 다시 보낸다
+  // 서버가 대기열 초과나 속도 제한으로 거절하면(요청의 429, 또는 작업 실패 코드 RATE_LIMITED) 같은 요청을 다시 한다.
+  // 대기는 Retry-After, 없으면 2초부터 두 배(최대 10초). 한 단계에서 대기 합계 BUSY_TOTAL_MS 까지. 진행 문구는 바꾸지 않는다
+  async function whenServed(my, fn) {
+    let waited = 0
+    let step = BUSY_FIRST_MS
+    for (;;) {
+      try {
+        return await fn()
+      } catch (e) {
+        const busy = (e instanceof AiApiError && e.status === 429 && BUSY_CODES.has(e.code)) || (e instanceof StageFailed && e.code === 'RATE_LIMITED')
+        if (!busy) throw e
+        const ms = e.retryAfterSec ? e.retryAfterSec * 1000 : step
+        if (waited + ms > BUSY_TOTAL_MS) throw e
+        check(my)
+        await sleepMs(busyWaitMs != null ? busyWaitMs : ms)
+        check(my)
+        waited += ms
+        step = Math.min(BUSY_MAX_STEP_MS, step * 2)
+      }
+    }
+  }
+
   async function stageJobs(my, name, body = {}) {
     const withText = name === 'analyze' || name === 'solve'
-    const b = { runId: state.runId, ...body }
-    if (withText) { b.statement = state.problem.statement; b.samples = state.problem.samples; b.cid = clientId() }
-    const on = basedOn()
-    if (on) b.basedOn = on
-    const r = await whenFree(my, () => api.requestStage(state.hash, name, b))
-    check(my)
-    if (r.runId) state.runId = r.runId
-    const jobs = await Promise.all(r.jobs.map((j) => waitJob(my, j.jobId)))
-    const byTask = {}
-    r.jobs.forEach((j, i) => { byTask[j.task] = jobs[i] })
-    return byTask
+    return whenServed(my, async () => {
+      const b = { runId: state.runId, ...body }
+      if (withText) { b.statement = state.problem.statement; b.samples = state.problem.samples; b.cid = clientId() }
+      const on = basedOn()
+      if (on) b.basedOn = on
+      const r = await whenFree(my, () => api.requestStage(state.hash, name, b))
+      check(my)
+      if (r.runId) state.runId = r.runId
+      const jobs = await Promise.all(r.jobs.map((j) => waitJob(my, j.jobId)))
+      const byTask = {}
+      r.jobs.forEach((j, i) => { byTask[j.task] = jobs[i] })
+      return byTask
+    })
   }
 
   // 작업이 하나인 단계의 결과
@@ -328,6 +359,16 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
     return { ...g, ok: c.ok, failed: c.failed, repair: c.repair, checks: [...g.checks, ...c.checks] }
   }
 
+  // 접수가 만든 분석 작업의 결과. 상류 속도 제한으로 실패하면 분석 단계를 다시 요청한다(stage 가 재시도한다)
+  async function firstAnalysis(my, jobId) {
+    try {
+      return await wait(my, jobId)
+    } catch (e) {
+      if (!(e instanceof StageFailed && e.code === 'RATE_LIMITED')) throw e
+      return stage(my, 'analyze', { mode: 'first' })
+    }
+  }
+
   async function analyze(my, firstJobId, correction) {
     state.stage = 'analyze'
     const examples = state.problem.samples
@@ -343,7 +384,7 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
       setActivity('문제를 분석하고 있습니다')
       ir = correction
         ? await stage(my, 'analyze', { mode: 'correction', correction })
-        : firstJobId ? await wait(my, firstJobId) : await stage(my, 'analyze', { mode: 'first' })
+        : firstJobId ? await firstAnalysis(my, firstJobId) : await stage(my, 'analyze', { mode: 'first' })
       gate = ir && ir.screen && (!ir.screen.isProblem || ir.screen.interactive) ? null : await gateA(my, ir, examples)
       if (gate && !gate.ok && state.repairs.analyze < 1) {
         state.repairs.analyze++
@@ -685,7 +726,7 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
     setActivity('문제를 접수하고 있습니다')
     let r
     try {
-      r = await whenFree(my, () => api.intake({ statement: problem.statement, samples: state.problem.samples, cid: clientId() }))
+      r = await whenServed(my, () => whenFree(my, () => api.intake({ statement: problem.statement, samples: state.problem.samples, cid: clientId() })))
     } catch (e) {
       if (e instanceof AiApiError && e.code === 'NEW_PROBLEM_LIMIT') { quotaSeq++; quota.remaining = 0 }
       if (e instanceof Cancelled || my !== gen) return
@@ -793,7 +834,11 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
     else if (traced.status !== 'ok' || !env || traced.stdout !== sol.stdout) out.traceWhy = 'run'
     else if (!env.frames.length) out.traceWhy = 'empty'
     else if (validateTrace(env).length || (env.meta.verify || []).some((r) => !r.ok)) out.traceWhy = 'schema'
-    else out.envelope = env
+    else {
+      const categories = categoriesOf(state.plan)
+      if (categories) env.meta.categories = categories
+      out.envelope = env
+    }
     return out
   }
 
