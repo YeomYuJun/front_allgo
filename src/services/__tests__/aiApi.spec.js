@@ -15,6 +15,18 @@ function recorder(responses) {
 const H = 'a'.repeat(64)
 
 describe('aiApi', () => {
+  it('reads the remaining new problems with the cid in the query', async () => {
+    const cid = '11111111-1111-4111-8111-111111111111'
+    const { calls, http } = recorder({
+      [`get /quota?cid=${cid}`]: { status: 200, data: { newProblem: { remaining: 2, limit: 3, resetInSec: 100 } } },
+      'get /quota': { status: 200, data: {} },
+    })
+    const api = createAiApi({ http })
+    expect(await api.getQuota(cid)).toEqual({ remaining: 2, limit: 3, resetInSec: 100 })
+    expect(calls[0].url).toBe(`/quota?cid=${cid}`)
+    expect((await api.getQuota().catch((e) => e)).code).toBe('BAD_RESPONSE')
+  })
+
   it('sends samples as { in, out } and reads intake, stage, job responses', async () => {
     let n = 0
     const { calls, http } = recorder({

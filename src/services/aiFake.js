@@ -121,6 +121,8 @@ export const DEMO = {
   translation: { language: 'python', code: PYTHON, lineMap: [[1, 1], [2, 3], [3, 4], [4, 5], [5, 6], [6, 7], [7, 8], [8, 9], [9, 10], [10, 11], [13, 12]], notes: [] },
 }
 
+const FAKE_QUOTA = 3
+
 function hexHash(s) {
   let h = 0x811c9dc5
   let out = ''
@@ -141,6 +143,18 @@ export function createFakeAiHttp({ scenario = 'ok', delayMs = 900 } = {}) {
   const versions = {}
   const runId = uuid()
   let hash = null
+  // 새 지문 하루 한도. 실행에서 처음 작업을 만들 때 1 줄고(전부 적중은 줄지 않음) 페이지를 다시 열면 처음 값으로 돌아간다
+  let quotaLeft = FAKE_QUOTA
+  let charged = false
+  // 지문 해시별 단계 산출물(최신 버전부터 3개). 같은 지문을 다시 접수하면 적중으로 돌려준다
+  const store = {}
+
+  function charge() {
+    if (charged) return
+    if (quotaLeft <= 0) throw reject(429, 'NEW_PROBLEM_LIMIT')
+    quotaLeft--
+    charged = true
+  }
 
   function reject(status, error, reason) {
     return Object.assign(new Error(error), { response: { status, data: reason ? { error, reason } : { error }, headers: {} } })
@@ -155,6 +169,8 @@ export function createFakeAiHttp({ scenario = 'ok', delayMs = 900 } = {}) {
       if (sp.artifactStage) {
         versions[sp.artifactStage] = (versions[sp.artifactStage] || 0) + 1
         artifact = { stage: sp.artifactStage, ver: versions[sp.artifactStage], model: 'fake', alias: 'fake', promptVersion: 'fake', createdAt: new Date().toISOString(), data: sp.data }
+        const byStage = store[hash] || (store[hash] = {})
+        byStage[sp.artifactStage] = [artifact, ...(byStage[sp.artifactStage] || [])].slice(0, 3)
       }
       jobs.set(id, { id, stage: sp.stage, task: sp.task, doneAt: Date.now() + delayMs, artifact, data: sp.artifactStage ? null : sp.data })
       out.push({ jobId: id, task: sp.task, model: 'fake' })
@@ -164,7 +180,7 @@ export function createFakeAiHttp({ scenario = 'ok', delayMs = 900 } = {}) {
 
   function solveSpecs(mode, failure) {
     const buggyFirst = scenario === 'repair' || scenario === 'fail' || scenario === 'noarbiter'
-    if (mode === 'first' || mode === 'regenerate') {
+    if (mode === 'first') {
       return [
         { stage: 'solve', task: 'solution', artifactStage: 'solution', data: buggyFirst ? DEMO.buggy : DEMO.solution },
         { stage: 'solve', task: 'brute', artifactStage: 'brute', data: DEMO.brute },
@@ -189,7 +205,18 @@ export function createFakeAiHttp({ scenario = 'ok', delayMs = 900 } = {}) {
   async function post(url, body = {}) {
     if (url === '/fetch') throw reject(422, 'UNSUPPORTED_SITE', '가져오기 허용 목록이 비어 있습니다.')
     if (url === '/problems') {
-      hash = hexHash(body.statement || '')
+      const h = hexHash(body.statement || '')
+      const have = store[h] || {}
+      if (have.ir) {
+        // 서버와 같이 핵심 단계가 모두 있으면 hit, 아니면 partial. 적중 접수는 줄이지 않고 그 실행의 첫 단계 요청에서 줄인다
+        hash = h
+        charged = false
+        const full = ['ir', 'solution', 'brute', 'plan', 'insertions'].every((s) => have[s])
+        return { status: 200, data: { problemHash: h, cache: full ? 'hit' : 'partial', artifacts: { ...have }, jobId: null, runId } }
+      }
+      charged = false
+      charge()
+      hash = h
       const r = enqueue([{ stage: 'analyze', task: 'analyze', artifactStage: 'ir', data: DEMO.ir }])
       return { status: 202, data: { problemHash: hash, cache: 'miss', artifacts: {}, jobId: r.data.jobs[0].jobId, runId } }
     }
@@ -198,6 +225,7 @@ export function createFakeAiHttp({ scenario = 'ok', delayMs = 900 } = {}) {
     if (m[2] === 'signals' || m[2] === 'feedback') return { status: 204, data: '' }
     const stage = m[3]
     const mode = body.mode
+    charge()
     if (stage === 'analyze') return enqueue([{ stage, task: mode === 'first' ? 'analyze' : 'reanalyze', artifactStage: 'ir', data: DEMO.ir }])
     if (stage === 'solve') return enqueue(solveSpecs(mode, body.failure))
     if (stage === 'plan') {
@@ -215,6 +243,7 @@ export function createFakeAiHttp({ scenario = 'ok', delayMs = 900 } = {}) {
   }
 
   async function get(url) {
+    if (/^\/quota(\?|$)/.test(url)) return { status: 200, data: { newProblem: { remaining: quotaLeft, limit: FAKE_QUOTA, resetInSec: 3600 } } }
     const m = /^\/jobs\/(.+)$/.exec(url)
     const j = m && jobs.get(m[1])
     if (!j) throw reject(404, 'JOB_NOT_FOUND')

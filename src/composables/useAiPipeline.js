@@ -163,6 +163,9 @@ const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms))
 // activeWaitMs: RUN_ACTIVE 뒤 다시 요청하기까지의 대기. null 이면 서버의 Retry-After 를 쓴다.
 export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, activeWaitMs = null } = {}) {
   const state = reactive(initial())
+  // 오늘 남은 새 지문 횟수. remaining 이 null 이면 모른다(조회 실패, 서비스 꺼짐)
+  const quota = reactive({ remaining: null, limit: null, resetInSec: null })
+  let quotaSeq = 0
   let gen = 0
   let sandbox = runner
   let cached = {}
@@ -533,6 +536,17 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
     replayReported = false
   }
 
+  /* 남은 횟수를 서버에서 다시 읽는다. 늦게 도착한 이전 응답은 버린다 */
+  async function refreshQuota() {
+    const seq = ++quotaSeq
+    try {
+      const q = await api.getQuota(clientId())
+      if (seq === quotaSeq) Object.assign(quota, q)
+    } catch {
+      if (seq === quotaSeq) Object.assign(quota, { remaining: null, limit: null, resetInSec: null })
+    }
+  }
+
   /* problem: { statement, samples: [{ input, output }], site?, number?, title? } */
   async function start(problem) {
     const my = ++gen
@@ -542,6 +556,7 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
     try {
       r = await whenFree(my, () => api.intake({ statement: problem.statement, samples: state.problem.samples, cid: clientId() }))
     } catch (e) {
+      if (e instanceof AiApiError && e.code === 'NEW_PROBLEM_LIMIT') { quotaSeq++; quota.remaining = 0 }
       if (e instanceof Cancelled || my !== gen) return
       state.phase = 'ended'
       state.finishedAt = Date.now()
@@ -645,5 +660,5 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
     sandbox = null
   }
 
-  return { state, start, correct, cancel, requestPython, reportReplay, sendFeedback, dispose }
+  return { state, quota, refreshQuota, start, correct, cancel, requestPython, reportReplay, sendFeedback, dispose }
 }

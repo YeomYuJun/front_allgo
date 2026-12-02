@@ -96,6 +96,14 @@ export function createAiApi({ http } = {}) {
       return { problemHash: d.problemHash, cache: d.cache || 'miss', artifacts: d.artifacts || {}, jobId: d.jobId || null, runId: d.runId || null }
     },
 
+    /* 오늘 남은 새 지문 횟수. 서버가 IP 와 cid 중 작은 값을 준다. 반환: { remaining, limit, resetInSec } */
+    async getQuota(cid = null) {
+      const d = await call('get', cid ? `/quota?cid=${encodeURIComponent(cid)}` : '/quota')
+      const q = d && d.newProblem
+      if (!q || !Number.isInteger(q.remaining)) throw new AiApiError(0, 'BAD_RESPONSE', 'quota')
+      return { remaining: q.remaining, limit: Number.isInteger(q.limit) ? q.limit : null, resetInSec: Number.isFinite(q.resetInSec) ? q.resetInSec : null }
+    },
+
     /* 다음 단계 요청. body 는 { runId, mode, ... }. samples 는 화면 형식으로 받는다. 반환: { runId, jobs: [{ jobId, task, model }] } */
     async requestStage(hash, stage, body) {
       if (!STAGES.includes(stage)) throw new AiApiError(0, 'BAD_STAGE', `unknown stage ${stage}`)

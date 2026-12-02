@@ -111,6 +111,19 @@ describe('useAiPipeline with the fake server', () => {
     expect(p.state.python.state).toBe('unavailable')
   }, 30000)
 
+  it('counts only new problems, reopens a cached one at zero, and ends a new one with NEW_PROBLEM_LIMIT', async () => {
+    const p = pipelineFor('ok')
+    await p.refreshQuota()
+    expect([p.quota.remaining, p.quota.limit]).toEqual([3, 3])
+    for (let i = 0; i < 3; i++) await p.start({ ...problem, statement: `${problem.statement}\n${i}` })
+    await p.refreshQuota()
+    expect(p.quota.remaining).toBe(0)
+    await p.start({ ...problem, statement: `${problem.statement}\n0` })
+    expect([p.state.cache, p.state.phase, p.state.end]).toEqual(['hit', 'done', null])
+    await p.start(problem)
+    expect([p.state.phase, p.state.end.title, p.quota.remaining]).toEqual(['ended', '오늘 새 문제 한도를 다 썼습니다', 0])
+  }, 60000)
+
   it('flags a solution without loops or self calls as having no state', () => {
     expect(preVerdict('const a = 1;\nconsole.log(a + 1);')).toEqual({ noState: true, scale: false })
     expect(preVerdict(DEMO.solution.code).noState).toBe(false)

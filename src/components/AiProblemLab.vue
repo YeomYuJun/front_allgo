@@ -78,6 +78,20 @@ async function fetchUrl() {
   }
 }
 
+// ---------- 오늘 남은 새 문제 횟수 ----------
+const Q = pipe.quota
+const quotaOut = computed(() => Q.remaining === 0)
+const quotaReset = computed(() => {
+  const s = Q.resetInSec
+  if (!s) return '한국 시간 자정에 초기화됩니다.'
+  const h = Math.floor(s / 3600)
+  const m = Math.max(1, Math.ceil((s % 3600) / 60))
+  return `한국 시간 자정(${h ? `${h}시간 ` : ''}${m}분 뒤)에 초기화됩니다.`
+})
+onMounted(() => pipe.refreshQuota())
+// 입력 화면으로 돌아올 때마다 다시 읽는다(접수와 첫 단계 요청에서 줄어든다)
+watch(() => S.phase, (p) => { if (p === 'input') pipe.refreshQuota() })
+
 function start() {
   if (!canStart.value) return
   tab.value = 'statement'
@@ -622,6 +636,11 @@ onBeforeUnmount(() => {
         <template v-if="S.phase === 'input'">
           <ControlPanel number="01" title="시작">
             <div class="col">
+              <div v-if="Q.remaining != null" class="ap-quota" :class="{ out: quotaOut }" aria-live="polite">
+                <div class="row"><span>오늘 남은 새 문제</span><b>{{ Q.remaining }}<template v-if="Q.limit"> / {{ Q.limit }}</template>회</b></div>
+                <p v-if="quotaOut">오늘 새 문제는 모두 썼습니다. 이미 만든 문제는 다시 열 수 있습니다. {{ quotaReset }}</p>
+                <p v-else>처음 분석하는 문제를 시작할 때 1회 줄어듭니다. 이미 분석된 문제는 줄지 않습니다.</p>
+              </div>
               <AppButton :disabled="!canStart" class="start" @click="start">시각화 만들기</AppButton>
               <div class="ap-facts">
                 <div><b>분석</b><span>문제와 예제를 Claude API(Anthropic, 미국)로 보냅니다.</span></div>
@@ -813,6 +832,12 @@ onBeforeUnmount(() => {
 .ap-link{align-self:flex-start;font-size:12px;color:var(--fg-dim);background:none;border:0;border-bottom:1px solid var(--line-2);padding:0 0 1px;cursor:pointer;}
 .ap-link:hover{color:var(--acc);border-color:var(--acc);}
 
+.ap-quota{display:flex;flex-direction:column;gap:6px;border:1px solid var(--line);border-radius:var(--r-ctrl);padding:12px 14px;}
+.ap-quota .row{display:flex;justify-content:space-between;align-items:baseline;gap:10px;font-size:13px;color:var(--fg-dim);}
+.ap-quota b{font-family:var(--mono);font-size:15px;font-weight:600;color:var(--fg);}
+.ap-quota p{margin:0;font-size:12px;line-height:1.55;color:var(--fg-mute);}
+.ap-quota.out{border-color:color-mix(in srgb,var(--warn) 40%,transparent);}
+.ap-quota.out b,.ap-quota.out p{color:var(--warn);}
 .ap-facts{display:flex;flex-direction:column;gap:12px;}
 .ap-facts div{display:grid;grid-template-columns:44px 1fr;gap:10px;font-size:13px;line-height:1.55;color:var(--fg-dim);}
 .ap-facts b{font-weight:600;color:var(--fg);}
