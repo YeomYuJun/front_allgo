@@ -1,5 +1,5 @@
 // 게이트 C: 삽입 목록 검사(호출 형식, 인자 순수성, 위치, 정적 검사), 출력 동일, 프레임 수, 기록 스키마,
-// 뷰 커버리지, 뷰 일치, 결정성을 예제마다 검사한다. 프레임 상한을 넘은 예제는 빼고 남은 예제로 판정한다.
+// 뷰 커버리지, 뷰 일치, 결정성을 예제마다 검사한다. 프레임이 없거나 규모 한도를 넘은 예제는 빼고 남은 예제로 판정한다.
 // run(lang, { code, stdin, timeoutMs, seed, prelude }) 는 sandbox 실행 함수다(host.js 의 createSandboxRunner).
 
 import schemaSrc from '../tracer/schema.js?raw'
@@ -81,7 +81,7 @@ function clip(s, n = 2000) { return typeof s === 'string' && s.length > n ? s.sl
  * examples: [{ input, output }]
  * 결과: { ok, failed, checks, warnings, envelopes, code, unverifiedViews, repair, excluded }
  * envelopes 의 meta.sample 이 예제 번호다(빠진 예제가 있으면 배열 위치와 다르다).
- * repair 는 삽입 목록 수정 요청에 붙일 위반 목록이다. excluded 는 프레임 상한을 넘어 뺀 예제 번호다.
+ * repair 는 삽입 목록 수정 요청에 붙일 위반 목록이다. excluded 는 프레임이 없거나 규모 한도를 넘어 뺀 예제 번호다.
  */
 export async function runTraceGate({
   solutionCode, plan, insertions, examples, run,
@@ -146,7 +146,13 @@ export async function runTraceGate({
     if (!env) return fail('recordSchema', { example: i, message: traced.extra && traced.extra.collectError ? traced.extra.collectError : 'no trace returned' })
 
     const n = env.frames.length
-    if (n < 1 || n > maxFrames) return fail('frameCount', { example: i, frames: n, max: maxFrames })
+    // 기록할 단계가 없는 예제(경계 사례 등)도 재생 목록에서 빼고 다음 예제로 간다
+    if (n < 1) {
+      excluded.push(i)
+      warnings.push({ kind: 'no-frames', example: i })
+      continue
+    }
+    if (n > maxFrames) return fail('frameCount', { example: i, frames: n, max: maxFrames })
     if (n > TARGET_FRAMES) warnings.push({ kind: 'many-frames', example: i, frames: n })
 
     const violations = validateTrace(env)
@@ -166,7 +172,7 @@ export async function runTraceGate({
     }
     envelopes.push(env)
   }
-  if (!envelopes.length) return fail('frameCount', { excluded, max: maxFrames, message: 'every example exceeded the frame, size or sync limit' })
+  if (!envelopes.length) return fail('frameCount', { excluded, max: maxFrames, message: 'no example left to replay: every example recorded no frames or exceeded the frame, size or sync limit' })
   pass('outputSame')
   pass('frameCount', { frames: envelopes.map((e) => e.frames.length), excluded })
   pass('recordSchema')

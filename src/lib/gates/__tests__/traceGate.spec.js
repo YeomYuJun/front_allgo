@@ -68,6 +68,19 @@ describe('trace gate', () => {
     expect(c.warnings).toContainEqual({ kind: 'frame-limit', example: 0, code: 'FRAME_LIMIT' })
   })
 
+  it('drops an example that records no frames and passes on the others', async () => {
+    const plan = { grade: 'FULL', views: [{ id: 'v', type: 'scalars', bind: null, bindScope: 'top' }] }
+    const insertions = { insertions: [{ afterLine: 4, call: "__t.view('v', 'scalars')" }, { afterLine: 8, call: "__t.set('v', 'i', i)" }], notes: [] }
+    const two = [{ input: '1\n5\n', output: '5\n' }, examples[1]]
+    const c = await runTraceGate({ solutionCode: DEMO.solution.code, plan, insertions, examples: two, run: fakeRun })
+    expect(c.failed).toBeNull()
+    expect(c.excluded).toEqual([0])
+    expect(c.envelopes.map((e) => e.meta.sample)).toEqual([1])
+    expect(c.warnings).toContainEqual({ kind: 'no-frames', example: 0 })
+    const none = await runTraceGate({ solutionCode: DEMO.solution.code, plan, insertions, examples: [two[0]], run: fakeRun })
+    expect(none.failed).toBe('frameCount')
+  })
+
   it('runs __t.sync through the sandbox prelude and passes the view match', async () => {
     const plan = { grade: 'FULL', views: [{ id: 'dp', type: 'array1d', bind: 'dp', bindScope: 'top' }] }
     const insertions = {
