@@ -37,6 +37,20 @@ describe('ai-eval pass criteria', () => {
     expect(judgeRow(row(withArray, { views: [] })).pass).toBe(true)
   })
 
+  it('accepts any alternative in an expected view joined by |', () => {
+    const arr2 = result([{ id: 'cost', type: 'array2d', changes: 5 }])
+    expect(judgeRow(row(arr2, { views: ['graph|array2d'] })).pass).toBe(true)
+    const none = result([{ id: 'd', type: 'array1d', changes: 5 }])
+    expect(judgeRow(row(none, { views: ['graph|array2d'] })).reason).toBe('views.missing.graph|array2d')
+  })
+
+  it('leaves retired problems out of the totals', () => {
+    const ok = result([{ id: 'a', type: 'array1d', changes: 3 }])
+    const s = passSummary([row(ok, { id: 'r', category: 'retired' }), row(ok, { id: 'p' })])
+    expect(s.total).toBe(1)
+    expect(s.categories.map((c) => c.category)).toEqual(['binary-search'])
+  })
+
   it('fails when no view of the expected type changes twice', () => {
     const r = result([{ id: 'a', type: 'array1d', changes: 1, valueChanges: 1 }])
     expect(judgeRow(row(r)).reason).toBe('views.static.array1d')
@@ -116,7 +130,9 @@ describe('ai-eval pass criteria', () => {
     }
     const t = trendRows(cat)
     expect(t[0]).toMatchObject({ baseline: true, regressed: null, fixed: null })
-    expect(t[2]).toMatchObject({ prevRunId: 'a', regressed: 1, fixed: 1 })
+    expect(t[1]).toMatchObject({ prevRunId: 'a', regressed: 0, fixed: 0, fresh: 0 })
+    // c 는 같은 세트의 바로 앞 실행 b 와 겹치는 p 만 비교하고, b 에 없던 q 는 새 문제로 센다
+    expect(t[2]).toMatchObject({ prevRunId: 'b', regressed: 1, fixed: 0, fresh: 1 })
   })
 
   it('sums the amount column of the spend ledger and collects violation codes', () => {

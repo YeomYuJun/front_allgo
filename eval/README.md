@@ -99,6 +99,7 @@ node scripts/ai-eval.mjs --dry-run
 4. `expected.views` 의 유형마다, 그 유형의 뷰 중 하나 이상이 재생 기록 중 하나 이상에서 화면 상태가 바뀐 프레임을 2개 이상 가진다.
    - 화면 상태가 바뀐 프레임: 프레임을 적용하기 전과 후의 뷰 상태(값, tag, mark, pointer, 그래프의 `current` 포함)를 비교해 다르면 센다. 같은 값을 다시 쓰는 프레임은 세지 않는다. 입력 배열을 한 번 채운 뒤 pointer 와 mark 로 진행을 보여 주는 뷰도 센다.
    - 같은 유형에 움직이지 않는 뷰가 함께 있어도 실패로 세지 않는다. 기대 유형의 뷰가 기록에 없으면(예: scalars 만 남음) 실패다.
+   - 원소에 `graph|array2d` 처럼 `|` 로 대안을 적으면, 대안 유형 중 하나의 뷰라도 위 조건을 만족하면 된다. 실패 사유에는 원소 전체(`views.missing.graph|array2d`)를 적는다.
    - `expected.views` 가 비어 있으면 scalars, log 가 아닌 뷰 중 하나 이상이 같은 조건(화면 상태가 바뀐 프레임 2개 이상)을 만족해야 한다. 아니면 `views.noStructure` 로 실패다.
    - `results.json` 의 `result.viewStats` 에 기록마다 뷰별 `changes`(화면 상태)와 `valueChanges`(tag, mark, pointer, `current` 를 뺀 값만)가 있다.
 
@@ -189,7 +190,7 @@ node scripts/ai-eval.mjs --import-boj 1003,9095 --category dp-1d --tier easy
 | `statement`, `samples` | 예 | 지문과 예제 1~5개. 예제 출력은 운영자가 확인한 정답 |
 | `expected.grade` | 예 | 운영자가 정한 기대 등급(이 어휘로 그릴 수 있는가): `FULL`, `PARTIAL`, `NONE` |
 | `expected.views` | 예 | 기대 뷰 유형 목록. `NONE` 이면 빈 배열 |
-| `category` | 아니오 | 분류 id(`impl-sim`, `sorting`, `binary-search`, `parametric-search`, `two-pointers`, `sliding-window`, `prefix-sum`, `greedy`, `dp-1d`, `dp-2d`, `dp-knapsack`, `dp-interval`, `grid-search`, `graph-traversal`, `shortest-path`, `mst`, `topo-sort`, `union-find`, `range-tree`, `stack`, `queue-deque`, `heap`, `string`, `number-theory`, `backtracking`) 또는 `negative` |
+| `category` | 아니오 | `retired` 면 교체해 뺀 문제다. `--only` 로 직접 고르지 않으면 실행하지 않고, 통과 집계와 카탈로그 집계에서 빼며, 카탈로그 6.3절과 이력에만 남긴다. 다시 판정할 때 결과 행의 분류와 기대 값은 지금 문제 파일의 값을 쓴다. 그 밖의 값은 분류 id(`impl-sim`, `sorting`, `binary-search`, `parametric-search`, `two-pointers`, `sliding-window`, `prefix-sum`, `greedy`, `dp-1d`, `dp-2d`, `dp-knapsack`, `dp-interval`, `grid-search`, `graph-traversal`, `shortest-path`, `mst`, `topo-sort`, `union-find`, `range-tree`, `stack`, `queue-deque`, `heap`, `string`, `number-theory`, `backtracking`) 또는 `negative` |
 | `tier` | 아니오 | `easy` 또는 `medium` |
 | `dryRun` | 아니오 | dry-run 에서 가짜 게이트웨이가 돌려줄 단계별 산출물. 스키마는 `allgomath-ai/src/schemas/stages.ts`. `auditPlan`, `auditInsertions` 는 감사 단계의 답이다(없으면 `plan`, `insertions`) |
 

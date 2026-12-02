@@ -18,6 +18,8 @@ export const CATEGORIES = [
   'mst', 'topo-sort', 'union-find', 'range-tree', 'stack', 'queue-deque', 'heap', 'string', 'number-theory', 'backtracking',
 ]
 const NEGATIVE = 'negative'
+// 교체해 평가 세트에서 뺀 문제. 실행과 집계에서 빼고 카탈로그 이력에만 남긴다
+const RETIRED = 'retired'
 const SOURCES = ['operator', 'licensed', 'boj']
 const BOJ_INTERVAL_MS = 2000
 const TIERS = ['easy', 'medium']
@@ -129,8 +131,8 @@ export function checkProblem(p, file) {
   })
   const e = p.expected || {}
   if (!GRADES.includes(e.grade)) errs.push(`${file}: expected.grade must be one of ${GRADES.join(', ')}`)
-  if (!Array.isArray(e.views) || e.views.some((v) => !VIEW_TYPES.includes(v))) errs.push(`${file}: expected.views must list view types (${VIEW_TYPES.join(', ')})`)
-  if (p.category != null && p.category !== NEGATIVE && !CATEGORIES.includes(p.category)) errs.push(`${file}: category must be one of the category ids or "${NEGATIVE}"`)
+  if (!Array.isArray(e.views) || e.views.some((v) => typeof v !== 'string' || !v.split('|').every((x) => VIEW_TYPES.includes(x)))) errs.push(`${file}: expected.views must list view types (${VIEW_TYPES.join(', ')}), alternatives joined by |`)
+  if (p.category != null && p.category !== NEGATIVE && p.category !== RETIRED && !CATEGORIES.includes(p.category)) errs.push(`${file}: category must be one of the category ids, "${NEGATIVE}" or "${RETIRED}"`)
   if (p.tier != null && !TIERS.includes(p.tier)) errs.push(`${file}: tier must be ${TIERS.join(' or ')}`)
   return errs
 }
@@ -466,9 +468,11 @@ export function judgeRow(row) {
     const moved = stats.some((s) => s.views.some((v) => v.type !== 'scalars' && v.type !== 'log' && v.changes >= 2))
     return moved ? { pass: true, reason: null } : { pass: false, reason: 'views.noStructure' }
   }
+  // 원소 "graph|array2d" 는 대안 중 하나라도 조건을 만족하면 된다
   for (const t of exp.views) {
+    const alts = new Set(t.split('|'))
     const best = new Map()
-    for (const s of stats) for (const v of s.views) if (v.type === t) best.set(v.id, Math.max(best.get(v.id) || 0, v.changes))
+    for (const s of stats) for (const v of s.views) if (alts.has(v.type)) best.set(v.id, Math.max(best.get(v.id) || 0, v.changes))
     if (!best.size) return { pass: false, reason: `views.missing.${t}` }
     if (![...best.values()].some((n) => n >= 2)) return { pass: false, reason: `views.static.${t}` }
   }
@@ -478,8 +482,9 @@ export function judgeRow(row) {
 /* 통과 집계: 분류별, 전체(negative 제외), negative, 실패 사유와 위반 코드 분포, 무작위 대조 수 */
 export function passSummary(rows) {
   const judged = rows.map((row) => ({ row, j: row.judge || judgeRow(row) }))
-  const main = judged.filter((x) => !isNegative(x.row))
-  const neg = judged.filter((x) => isNegative(x.row))
+  const live = judged.filter((x) => x.row.category !== RETIRED)
+  const main = live.filter((x) => !isNegative(x.row))
+  const neg = live.filter((x) => isNegative(x.row))
   const cats = new Map()
   for (const x of main) {
     const k = x.row.category || '(none)'
@@ -769,6 +774,13 @@ function annotate(rows, byId) {
     if (p) {
       if (r.category == null) r.category = p.category ?? null
       if (r.tier == null) r.tier = p.tier ?? null
+      // 지금 뺀 문제는 실행 당시 분류 대신 retired 로 센다
+      if (p.category === RETIRED && r.category !== RETIRED) {
+        r.originalCategory = r.category
+        r.category = RETIRED
+      }
+      // 기대 뷰는 지금 문제 파일의 값으로 판정한다
+      r.expected = { grade: p.expected.grade, views: p.expected.views }
     }
     r.judge = judgeRow(r)
   }
@@ -835,7 +847,7 @@ const GEN_START = '<!-- generated:start -->'
 const GEN_END = '<!-- generated:end -->'
 const TIER_TEXT = { easy: '쉬움', medium: '중간' }
 
-const setOf = (p) => (p.source === 'boj' ? 'main' : p.category === NEGATIVE ? 'negative' : 'aux')
+const setOf = (p) => (p.category === RETIRED ? 'retired' : p.source === 'boj' ? 'main' : p.category === NEGATIVE ? 'negative' : 'aux')
 const cell = (s) => String(s == null ? '' : s).replace(/\|/g, '/').replace(/\s*\n\s*/g, ' ')
 
 function catalogJsonPath() {
@@ -956,18 +968,21 @@ export function trendRows(cat) {
     byRun.get(h.runId).set(p.id, h.pass)
   }
   const runs = [...cat.runs].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))
+  // 직전 비교 대상: 같은 세트를 돌린 바로 앞 실행. 두 실행에 모두 있는 문제만 비교하고 새 문제 수는 따로 센다
   return runs.map((r, i) => {
-    const key = [...(r.ids || [])].sort().join(',')
-    const prev = runs.slice(0, i).reverse().find((x) => [...(x.ids || [])].sort().join(',') === key)
+    const prev = runs.slice(0, i).reverse().find((x) => x.set === r.set && (x.ids || []).some((id) => (r.ids || []).includes(id)))
     let regressed = null
     let fixed = null
-    if (prev && key) {
+    let fresh = null
+    if (prev) {
       const a = byRun.get(prev.runId) || new Map()
       const b = byRun.get(r.runId) || new Map()
-      regressed = (r.ids || []).filter((id) => a.get(id) === true && b.get(id) === false).length
-      fixed = (r.ids || []).filter((id) => a.get(id) === false && b.get(id) === true).length
+      const common = (r.ids || []).filter((id) => (prev.ids || []).includes(id))
+      regressed = common.filter((id) => a.get(id) === true && b.get(id) === false).length
+      fixed = common.filter((id) => a.get(id) === false && b.get(id) === true).length
+      fresh = (r.ids || []).length - common.length
     }
-    return { runId: r.runId, at: r.at, set: r.set, baseline: !!r.baseline, pass: r.pass, judged: r.judged, prevRunId: prev ? prev.runId : null, regressed, fixed }
+    return { runId: r.runId, at: r.at, set: r.set, baseline: !!r.baseline, pass: r.pass, judged: r.judged, prevRunId: prev ? prev.runId : null, regressed, fixed, fresh }
   })
 }
 
@@ -978,10 +993,10 @@ export function renderCatalog(cat) {
     const xs = cat.problems.filter((p) => p.set === set)
     return `${xs.filter((p) => p.last && p.last.pass).length}/${xs.length}`
   }
-  out.push('## 개선 추이', '', '실행마다의 통과 수. "직전 대비" 는 같은 문제 묶음을 돌린 바로 앞 실행과 비교한 문제 수다.', '')
-  out.push('| 시각 | 세트 | 코드 | 통과/판정 | 통과율 | 직전 대비 통과→실패 | 직전 대비 실패→통과 |', '| --- | --- | --- | --- | --- | --- | --- |')
+  out.push('## 개선 추이', '', '실행마다의 통과 수(실행 당시 판정 대상, 지금 기준으로 다시 판정). "직전 대비" 는 같은 세트를 돌린 바로 앞 실행과 두 실행에 모두 있는 문제만 비교한 수이고, "비교 안 한 새 문제" 는 앞 실행에 없던 문제 수다.', '')
+  out.push('| 시각 | 세트 | 코드 | 통과/판정 | 통과율 | 직전 대비 통과→실패 | 직전 대비 실패→통과 | 비교 안 한 새 문제 |', '| --- | --- | --- | --- | --- | --- | --- | --- |')
   for (const t of trendRows(cat)) {
-    out.push(`| ${t.at} | ${t.set} | ${t.baseline ? '개선 전' : '작업 브랜치'} | ${t.pass}/${t.judged} | ${pct(t.pass, t.judged)} | ${t.regressed ?? '-'} | ${t.fixed ?? '-'} |`)
+    out.push(`| ${t.at} | ${t.set} | ${t.baseline ? '개선 전' : '작업 브랜치'} | ${t.pass}/${t.judged} | ${pct(t.pass, t.judged)} | ${t.regressed ?? '-'} | ${t.fixed ?? '-'} | ${t.fresh ?? '-'} |`)
   }
   out.push('')
   out.push('## 5. 유형별 결과', '', `갱신 ${cat.updatedAt}. 통과 수는 문제별 최근 결과로 센다("-" 는 실행한 문제가 없음). "처음 실행 대비" 는 그 유형·세트 문제가 처음 들어간 실행의 통과/실행 수에서 지금의 통과/실행 수로 바뀐 것이다.`, '')
@@ -1006,6 +1021,8 @@ export function renderCatalog(cat) {
   sections('aux', false)
   const neg = cat.problems.filter((p) => p.set === 'negative')
   if (neg.length) out.push(`#### 6.2.${CATEGORIES.length + 1} 그릴 수 없는 문제 (\`negative\`)`, '', problemTable(neg, false), '')
+  const retired = cat.problems.filter((p) => p.set === 'retired')
+  if (retired.length) out.push('### 6.3 교체해 뺀 문제', '', '집계에서 빼고 이력만 남긴다.', '', problemTable(retired, true), '')
   out.push('## 7. 실행 기록', '', '| 시각 | 세트 | 코드 | 문제 수 | 통과 | 금액 | 결과 폴더 |', '| --- | --- | --- | --- | --- | --- | --- |')
   for (const r of [...cat.runs].reverse()) out.push(`| ${r.at} | ${r.set} | ${r.baseline ? '개선 전' : '작업 브랜치'} | ${r.problems} | ${r.pass}/${r.judged} | $${Number(r.usd || 0).toFixed(4)} | \`${r.outDir}\` |`)
   out.push('')
@@ -1018,17 +1035,19 @@ function catalogRunOf(all, { rows, meta, outDir, usdSpent }) {
   annotate(rows, byId)
   const inSet = rows.filter((r) => byId.has(r.id))
   if (!inSet.length) return null
-  const sets = new Set(inSet.map((r) => setOf(byId.get(r.id))))
+  // 통과 수와 ids 는 지금 세트에 남은 문제만 센다(뺀 문제는 이력에만 남는다)
+  const live = inSet.filter((r) => r.category !== RETIRED)
+  const sets = new Set(live.map((r) => setOf(byId.get(r.id))))
   const label = { main: '주', aux: '보조', negative: 'negative' }
   const run = {
     runId: path.basename(outDir), at: meta.startedAt, outDir: path.relative(ROOT, outDir).replace(/\\/g, '/'),
     set: [...sets].map((s) => label[s]).join('+'), problems: inSet.length,
-    pass: inSet.filter((r) => r.judge.pass).length, judged: inSet.length, usd: usdSpent,
+    pass: live.filter((r) => r.judge.pass).length, judged: live.length, usd: usdSpent,
     // --code 로 정한 값이 우선이고, 없으면 다른 FE 폴더(예: origin/main 워크트리)로 돈 실행을 개선 전 코드로 본다
     baseline: meta.code ? meta.code === 'baseline' : path.resolve(meta.feRoot || ROOT) !== ROOT,
     feHead: meta.feHead || null,
     aiHead: meta.aiHead || null,
-    ids: inSet.map((r) => r.id),
+    ids: live.map((r) => r.id),
   }
   return { run, rows: inSet }
 }
@@ -1255,6 +1274,8 @@ async function main() {
   if (o.only) problems = problems.filter((p) => o.only.has(p.id))
   if (o.category) problems = problems.filter((p) => o.category.has(p.category))
   if (o.tier) problems = problems.filter((p) => o.tier.has(p.tier))
+  // 뺀 문제는 --only 로 직접 고른 경우에만 돌린다
+  if (!o.only) problems = problems.filter((p) => p.category !== RETIRED)
   if (o.dryRun) {
     const without = problems.filter((p) => !p.dryRun).map((p) => p.id)
     if (without.length) console.log(`dry-run: skipping ${without.length} problem(s) without a dryRun block: ${without.join(', ')}`)
