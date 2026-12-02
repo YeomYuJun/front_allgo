@@ -1,7 +1,6 @@
 // 유형(계획의 categories 첫 값)별 배치 규칙. 같은 유형이면 선언 순서와 상관없이 같은 자리에 그린다.
 // main: 넓은 왼쪽 열에 위에서부터 놓을 뷰 유형. 나머지 뷰는 오른쪽 열에 SIDE_ORDER 순서로 놓는다.
-// 유형마다 main 은 주 구조 뷰 유형이다. 유형 14~25 는 가이드북 유형 문서 머리 표(requiredViews),
-// 유형 1~13 은 prompts/recipes/<유형>.md 의 Views 절을 따른다.
+// 유형마다 main 은 가이드북 유형 문서 머리 표(requiredViews)의 주 구조 뷰 유형이다(흔한 쪽이 앞).
 
 export const CATEGORY_LAYOUT = {
   'impl-sim': { main: ['array2d', 'array1d'] },
@@ -10,11 +9,11 @@ export const CATEGORY_LAYOUT = {
   'parametric-search': { main: ['array1d'] },
   'two-pointers': { main: ['array1d'] },
   'sliding-window': { main: ['array1d'] },
-  'prefix-sum': { main: ['array2d', 'array1d'] },
+  'prefix-sum': { main: ['array1d', 'array2d'] },
   greedy: { main: ['array1d'] },
   'dp-1d': { main: ['array1d', 'map'] },
   'dp-2d': { main: ['array2d'] },
-  'dp-knapsack': { main: ['array2d', 'array1d'] },
+  'dp-knapsack': { main: ['array1d', 'array2d', 'map'] },
   'dp-interval': { main: ['array2d', 'array1d'] },
   'grid-search': { main: ['array2d'] },
   'graph-traversal': { main: ['graph'] },
