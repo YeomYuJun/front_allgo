@@ -73,6 +73,12 @@ function viewIdsOf(frames) {
   return ids
 }
 
+/* 계획의 유형 id(문자열 2개까지). 렌더러가 유형별 배치에 쓰도록 봉투 meta.categories 에 싣는다 */
+export function categoriesOf(plan) {
+  const list = plan && Array.isArray(plan.categories) ? plan.categories.filter((c) => typeof c === 'string' && c.length <= 40).slice(0, 2) : []
+  return list.length ? list : null
+}
+
 function clip(s, n = 2000) { return typeof s === 'string' && s.length > n ? s.slice(0, n) : s }
 
 /*
@@ -170,6 +176,8 @@ export async function runTraceGate({
     if (!again.extra || JSON.stringify(again.extra.frames) !== JSON.stringify(env.frames)) {
       return fail('determinism', { example: i })
     }
+    const categories = categoriesOf(plan)
+    if (categories) env.meta.categories = categories
     envelopes.push(env)
   }
   if (!envelopes.length) return fail('frameCount', { excluded, max: maxFrames, message: 'no example left to replay: every example recorded no frames or exceeded the frame, size or sync limit' })

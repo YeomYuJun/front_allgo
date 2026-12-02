@@ -82,7 +82,7 @@ describe('trace gate', () => {
   })
 
   it('runs __t.sync through the sandbox prelude and passes the view match', async () => {
-    const plan = { grade: 'FULL', views: [{ id: 'dp', type: 'array1d', bind: 'dp', bindScope: 'top' }] }
+    const plan = { grade: 'FULL', categories: ['dp-1d'], views: [{ id: 'dp', type: 'array1d', bind: 'dp', bindScope: 'top' }] }
     const insertions = {
       insertions: [
         { afterLine: 4, call: "__t.view('dp', 'array1d')" },
@@ -94,6 +94,7 @@ describe('trace gate', () => {
     const c = await runTraceGate({ solutionCode: DEMO.solution.code, plan, insertions, examples, run: fakeRun })
     expect(c.failed).toBeNull()
     expect(c.envelopes[0].meta.views[0].size).toBe(10)
+    expect(c.envelopes[0].meta.categories).toEqual(['dp-1d'])
     expect(c.unverifiedViews).toEqual([])
   })
 

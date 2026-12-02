@@ -16,6 +16,7 @@ import scalars from './scalars.js'
 import intervals from './intervals.js'
 import log from './log.js'
 import { fmt, leftText, sans, fgMute, TITLE_H } from './style.js'
+import { arrangeViews } from './layoutRules.js'
 
 export const SNAPSHOT_EVERY = 256
 
@@ -53,20 +54,20 @@ function stackColumn(list, x, y, w, h, out) {
   }
 }
 
-/* 뷰별 그리기 영역. 넓은 화면에서 큰 뷰(main)와 작은 뷰가 함께 있으면 두 열, 아니면 한 열 */
-export function layoutBoxes(decls, W, H) {
+/* 뷰별 그리기 영역. 유형별 배치 규칙(layoutRules.js)으로 넓은 열(main)과 오른쪽 열을 정한다.
+   넓은 화면에서 두 열 모두에 뷰가 있으면 두 열, 아니면 main 뒤에 나머지를 이어 한 열 */
+export function layoutBoxes(decls, W, H, categories = null) {
   const out = new Map()
   const vs = decls.filter((d) => VIEW_MODULES[d.type]?.draw)
   if (!vs.length) return out
-  const main = vs.filter((d) => VIEW_MODULES[d.type].main)
-  const side = vs.filter((d) => !VIEW_MODULES[d.type].main)
+  const { main, side } = arrangeViews(vs, categories)
   const iw = W - 2 * PAD, ih = H - 2 * PAD
   if (main.length && side.length && W >= 560) {
     const mw = Math.round((iw - GAP) * 0.66)
     stackColumn(main, PAD, PAD, mw, ih, out)
     stackColumn(side, PAD + mw + GAP, PAD, iw - mw - GAP, ih, out)
   } else {
-    stackColumn(vs, PAD, PAD, iw, ih, out)
+    stackColumn([...main, ...side], PAD, PAD, iw, ih, out)
   }
   return out
 }
@@ -139,7 +140,7 @@ export function createGenericRenderer() {
       prepare(view)
       if (!c.decls.length) return
       if (c.W !== view.W || c.H !== view.H || !c.boxes) {
-        c.boxes = layoutBoxes(c.decls, view.W, view.H)
+        c.boxes = layoutBoxes(c.decls, view.W, view.H, view.meta && view.meta.categories)
         c.W = view.W; c.H = view.H
       }
       const head = Math.min(view.head, c.frames.length)

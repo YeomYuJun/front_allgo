@@ -1,6 +1,7 @@
 // array1d: 가로 칸 배열. 위에 인덱스, 아래에 포인터 이름
 
 import { drawCell, fitText, titleBox, mono, fmt, fgMute, stColor } from './style.js'
+import { sortPointerNames } from './layoutRules.js'
 
 const PTR_H = 16
 
@@ -13,7 +14,7 @@ export default {
     // 크기를 생략하고 sync 로 정하지 않은 뷰는 칸이 없다
     const n = decl.size || 0
     if (!n) return
-    const ptrNames = Object.keys(st.pointers)
+    const ptrNames = sortPointerNames(Object.keys(st.pointers))
     const byAt = new Map()
     for (const name of ptrNames) {
       const at = st.pointers[name]
