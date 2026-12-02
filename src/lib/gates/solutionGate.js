@@ -18,6 +18,24 @@ const CLIP = 2000
 
 const clip = (s) => (s == null ? s : String(s).slice(0, CLIP))
 
+// 완전탐색 시간 초과 뒤 2차 대조의 크기 구간. 0 은 개수 변수를 하한 근처(SCALE_FLOOR)까지 줄인다
+const SMALL_LADDER = [0, STRESS_LADDER[0], STRESS_LADDER[1]]
+const GEN_TRIES = 8
+
+// 범위 충돌(예: 정점 1개에 간선 하한 1)로 생성이 실패하면 시드를 바꿔 다시 만든다
+function genRetry(ir, seed, scale, opts) {
+  let last
+  for (let t = 0; t < GEN_TRIES; t++) {
+    try {
+      return generate(ir, t ? `${seed}:t${t}` : seed, scale, opts)
+    } catch (e) {
+      if (!(e instanceof IrError)) throw e
+      last = e
+    }
+  }
+  throw last
+}
+
 // ---------- 구문과 계측 가능 형식 ----------
 
 // allowReturn: 최상위 return 허용. 풀이는 계측기(tracer/insert.js)와 같은 규칙으로 읽어야 해서 허용하지 않는다.
@@ -247,27 +265,30 @@ export async function runSolutionGate({
   pass('examples', { solution: stats.examples, brute: stats.bruteExamples })
   if (examples.length === 1) warnings.push({ kind: 'single-example' })
 
-  // 입력 조건 검사로 무작위 후보를 거른다. pool[rung] 은 그 크기 구간에서 통과한 입력
-  let pool = null
-  if (checkSrc && brute) {
-    const per = splitCount(CONSTRAINT_CANDIDATES, STRESS_LADDER.length)
+  // 입력 조건 검사로 무작위 후보를 거른다. 반환 pool[rung] 은 그 크기 구간에서 통과한 입력
+  const buildPool = async (tag, values, ladder) => {
+    const per = splitCount(CONSTRAINT_CANDIDATES, ladder.length)
     const cands = []
-    for (let rung = 0; rung < STRESS_LADDER.length; rung++) {
-      for (let k = 0; k < per[rung]; k++) {
-        try { cands.push({ rung, input: generate(ir, `${seed}:c${rung}:${k}`, STRESS_LADDER[rung]) }) } catch (e) {
-          return fail('stress', { rung, message: e instanceof IrError ? e.message : String(e && e.message) }, 'generator')
-        }
-      }
+    for (let rung = 0; rung < ladder.length; rung++) {
+      for (let k = 0; k < per[rung]; k++) cands.push({ rung, input: genRetry(ir, `${seed}:${tag}${rung}:${k}`, ladder[rung], { values }) })
     }
     onProgress({ phase: 'constraint', done: 0, total: cands.length })
     const r = await runConstraintInputs(run, checkSrc, cands.map((c) => c.input))
     const passed = r.ok ? cands.filter((_, i) => r.results[i]) : []
-    stats.constraint = { generated: cands.length, passed: passed.length, error: r.ok ? null : r.error }
-    if (passed.length < CONSTRAINT_MIN_PASSED) {
+    return { generated: cands.length, passed: passed.length, error: r.ok ? null : r.error, pool: ladder.map((_, rung) => passed.filter((c) => c.rung === rung).map((c) => c.input)) }
+  }
+  let pool = null
+  if (checkSrc && brute) {
+    let built
+    try { built = await buildPool('c', 'full', STRESS_LADDER) } catch (e) {
+      return fail('stress', { message: e instanceof IrError ? e.message : String(e && e.message) }, 'generator')
+    }
+    stats.constraint = { generated: built.generated, passed: built.passed, error: built.error }
+    if (built.passed < CONSTRAINT_MIN_PASSED) {
       examplesOnly = true
-      warnings.push({ kind: 'constraint-check-few', generated: cands.length, passed: passed.length })
+      warnings.push({ kind: 'constraint-check-few', generated: built.generated, passed: built.passed })
     } else {
-      pool = STRESS_LADDER.map((_, rung) => passed.filter((c) => c.rung === rung).map((c) => c.input))
+      pool = built.pool
     }
   }
 
@@ -276,22 +297,21 @@ export async function runSolutionGate({
   } else {
     // 스트레스 비교
     if (brute) {
-      const per = pool
-        ? pool.map((xs, rung) => Math.min(xs.length, splitCount(stressCount, STRESS_LADDER.length)[rung]))
-        : splitCount(stressCount, STRESS_LADDER.length)
       // 거른 입력으로 대조할 때는 통과분 수가 기준이다(30 이상이면 대조한다)
       const required = pool ? Math.min(minExecuted, CONSTRAINT_MIN_PASSED) : minExecuted
       const mismatches = []
-      // 한 번의 대조 패스. values 가 'scaled' 면 값 변수 범위도 줄인 입력을 쓴다. 생성 실패면 실패 결과를 돌려준다
-      const stressPass = async (tag, values) => {
-        for (let rung = 0; rung < STRESS_LADDER.length && mismatches.length < mismatchCap; rung++) {
-          const scale = STRESS_LADDER[rung]
-          for (let k = 0; k < per[rung] && mismatches.length < mismatchCap; k++) {
+      // 한 번의 대조 패스. inputs 가 있으면 그 입력(구간별)을, 없으면 ladder 의 크기로 만든 입력을 쓴다
+      const stressPass = async (tag, values, ladder, inputs) => {
+        const quota = splitCount(stressCount, ladder.length)
+        for (let rung = 0; rung < ladder.length && mismatches.length < mismatchCap; rung++) {
+          const scale = ladder[rung]
+          const count = inputs ? Math.min(inputs[rung].length, quota[rung]) : quota[rung]
+          for (let k = 0; k < count && mismatches.length < mismatchCap; k++) {
             onProgress({ phase: 'stress', done: stats.stressExecuted, total: stressCount })
             let input
-            if (pool) input = pool[rung][k]
+            if (inputs) input = inputs[rung][k]
             else {
-              try { input = generate(ir, `${seed}:${tag}${rung}:${k}`, scale, { values }) } catch (e) {
+              try { input = genRetry(ir, `${seed}:${tag}${rung}:${k}`, scale, { values }) } catch (e) {
                 return fail('stress', { rung, message: e instanceof IrError ? e.message : String(e && e.message) }, 'generator')
               }
             }
@@ -308,11 +328,15 @@ export async function runSolutionGate({
         }
         return null
       }
-      const firstFail = await stressPass('s', 'full')
+      const firstFail = await stressPass('s', 'full', STRESS_LADDER, pool)
       if (firstFail) return firstFail
-      // 완전탐색이 큰 값에서 시간 초과로 멈춰 대조 수가 모자라면, 값 범위도 줄인 입력으로 한 번 더 대조한다
-      if (!pool && !mismatches.length && stats.stressExecuted < required && stats.stressSkippedRungs.length) {
-        const againFail = await stressPass('v', 'scaled')
+      // 완전탐색이 시간 초과로 멈춰 대조 수가 모자라면, 개수와 값 범위를 모두 줄인 입력으로 한 번 더 대조한다
+      if (!mismatches.length && stats.stressExecuted < required && stats.stressSkippedRungs.length) {
+        let inputs = null
+        if (pool) {
+          try { inputs = (await buildPool('w', 'scaled', SMALL_LADDER)).pool } catch { inputs = SMALL_LADDER.map(() => []) }
+        }
+        const againFail = await stressPass('v', 'scaled', SMALL_LADDER, inputs)
         if (againFail) return againFail
       }
       if (stats.stressSkippedRungs.length) warnings.push({ kind: 'stress-rung-skipped', rungs: stats.stressSkippedRungs })

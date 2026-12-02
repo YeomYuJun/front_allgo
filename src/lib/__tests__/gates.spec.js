@@ -153,6 +153,18 @@ describe('solutionGate', () => {
     expect(r.stats.stressScaledValues).toBeGreaterThanOrEqual(50)
   })
 
+  it('retries stress with counts near the floor when an exponential brute force times out', async () => {
+    const base = fakeRun()
+    const slowOnLongArrays = async (lang, req) => {
+      if (req.code === BRUTE && Number(String(req.stdin).trim().split(/\s+/)[0]) > 10) return { status: 'timeout', stdout: '', stderr: '', error: null, timeMs: 1000 }
+      return base(lang, req)
+    }
+    const wide = { ...ir, vars: [{ ...ir.vars[0], min: 1, max: 1000000 }, ir.vars[1]] }
+    const r = await runSolutionGate({ ir: wide, solution: { code: SOLUTION }, brute: { code: BRUTE }, examples: [examples[1]], run: slowOnLongArrays })
+    expect(r.failed).toBe(null)
+    expect(r.stats.stressExecuted).toBeGreaterThanOrEqual(50)
+  })
+
   it('falls back to examples only when fewer than 30 random inputs pass constraintCheck', async () => {
     const never = { ...ir, unmodeledConstraints: ['impossible'], constraintCheck: 'function check(input) { return input.length < 0 }' }
     const r = await runSolutionGate({ ir: never, solution: { code: SOLUTION }, brute: { code: BRUTE }, examples, run: fakeRun() })
