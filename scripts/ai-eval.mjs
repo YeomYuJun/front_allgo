@@ -304,7 +304,7 @@ function costsFor(rows, hash, auditRunId) {
   const pick = (pred) => {
     const calls = rows
       .filter((x) => x.event === 'stage' && x.hash === hash && pred(x))
-      .map((x) => ({ task: x.task, model: x.model, inputTokens: x.inputTokens || 0, outputTokens: x.outputTokens || 0, usd: x.costUsd || 0, outcome: x.outcome }))
+      .map((x) => ({ task: x.task, model: x.model, inputTokens: x.inputTokens || 0, outputTokens: x.outputTokens || 0, cacheReadTokens: x.cacheReadTokens || 0, cacheWriteTokens: x.cacheWriteTokens || 0, usd: x.costUsd || 0, outcome: x.outcome }))
     return { usd: calls.reduce((s, c) => s + c.usd, 0), calls }
   }
   return {
@@ -354,9 +354,18 @@ export function spendSummary(rows, { ledgerTotalUsd = null, totalCap = TOTAL_CAP
   const avg = per.length ? sum / per.length : 0
   const byTask = new Map()
   const truncated = new Map()
+  // 작업별 호출 수, 입력 토큰, 캐시 읽기·쓰기 토큰
+  const cache = new Map()
   for (const r of rows) {
     for (const c of [...r.cost.pipeline.calls, ...r.cost.audit.calls]) {
       byTask.set(c.task, (byTask.get(c.task) || 0) + c.usd)
+      const e = cache.get(c.task) || { task: c.task, calls: 0, hits: 0, inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 }
+      e.calls++
+      if (c.cacheReadTokens > 0) e.hits++
+      e.inputTokens += c.inputTokens || 0
+      e.cacheReadTokens += c.cacheReadTokens || 0
+      e.cacheWriteTokens += c.cacheWriteTokens || 0
+      cache.set(c.task, e)
       if (c.outcome === 'TRUNCATED') truncated.set(c.task, (truncated.get(c.task) || 0) + 1)
     }
   }
@@ -365,6 +374,7 @@ export function spendSummary(rows, { ledgerTotalUsd = null, totalCap = TOTAL_CAP
   return {
     problems: per.length, usd: sum, avg, max: per.length ? Math.max(...per) : 0,
     byTask: [...byTask.entries()].sort((a, b) => b[1] - a[1]),
+    cache: [...cache.values()].filter((e) => e.cacheReadTokens || e.cacheWriteTokens).sort((a, b) => b.cacheReadTokens - a.cacheReadTokens),
     truncated: [...truncated.entries()],
     fullRunEstimate: full, ledgerTotal: ledgerTotalUsd, remaining,
     fullRunsLeft: remaining != null && full > 0 ? Math.floor(remaining / full) : null,
@@ -425,6 +435,10 @@ function renderSpend(s) {
   lines.push(`- 100문제 전체 실행 1회 예상: ${usd(s.fullRunEstimate)}`)
   if (s.ledgerTotal != null) lines.push(`- 누계 ${usd(s.ledgerTotal)}, 상한까지 남은 금액 ${usd(s.remaining)}, 남은 금액으로 가능한 전체 실행 ${s.fullRunsLeft ?? '-'}회`)
   lines.push(`- 출력 상한에 걸려 잘린 호출(TRUNCATED): ${s.truncated.map(([k, n]) => `${k} ${n}`).join(', ') || '없음'}`)
+  if (s.cache && s.cache.length) {
+    lines.push('', '| 작업 | 호출 | 캐시 읽은 호출 | 입력 토큰 | 캐시 읽기 토큰 | 캐시 쓰기 토큰 |', '|---|---|---|---|---|---|')
+    for (const e of s.cache) lines.push(`| ${e.task} | ${e.calls} | ${e.hits} | ${e.inputTokens} | ${e.cacheReadTokens} | ${e.cacheWriteTokens} |`)
+  } else lines.push('- 프롬프트 캐시: 감사 로그에 캐시 읽기·쓰기 토큰이 없다')
   lines.push('', '| 작업 | 금액 |', '|---|---|')
   for (const [k, v] of s.byTask) lines.push(`| ${k} | ${usd(v)} |`)
   lines.push('')
