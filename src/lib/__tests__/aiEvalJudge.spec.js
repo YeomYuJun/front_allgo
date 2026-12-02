@@ -171,7 +171,19 @@ describe('ai-eval pass criteria', () => {
     expect(t[0]).toMatchObject({ baseline: true, regressed: null, fixed: null })
     expect(t[1]).toMatchObject({ prevRunId: 'a', regressed: 0, fixed: 0, fresh: 0 })
     // c 는 같은 세트의 바로 앞 실행 b 와 겹치는 p 만 비교하고, b 에 없던 q 는 새 문제로 센다
-    expect(t[2]).toMatchObject({ prevRunId: 'b', regressed: 1, fixed: 0, fresh: 1 })
+    expect(t[2]).toMatchObject({ prevRunId: 'b', regressed: 1, fixed: 0, fresh: 1, common: 1, passSame: 0 })
+  })
+
+  it('counts runs that repeat the pass result and the view combo of the previous run', () => {
+    const cat = {
+      runs: [{ runId: 'a', at: '1', set: 'x', ids: ['p', 'q', 'r'] }, { runId: 'b', at: '2', set: 'x', ids: ['p', 'q', 'r'] }],
+      problems: [
+        { id: 'p', history: [{ runId: 'a', pass: true, combo: 'array1d' }, { runId: 'b', pass: true, combo: 'array1d' }] },
+        { id: 'q', history: [{ runId: 'a', pass: true, combo: 'array2d' }, { runId: 'b', pass: false, combo: 'array1d' }] },
+        { id: 'r', history: [{ runId: 'a', pass: false, combo: null }, { runId: 'b', pass: false, combo: 'graph' }] },
+      ],
+    }
+    expect(trendRows(cat)[1]).toMatchObject({ common: 3, passSame: 2, comboPairs: 2, comboSame: 1 })
   })
 
   it('sums the amount column of the spend ledger and collects violation codes', () => {

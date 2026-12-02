@@ -1043,9 +1043,12 @@ function firstText(s) {
 /* 실행마다 통과율과, 같은 문제 묶음을 돌린 직전 실행 대비 통과에서 실패, 실패에서 통과로 바뀐 수 */
 export function trendRows(cat) {
   const byRun = new Map()
+  const comboByRun = new Map()
   for (const p of cat.problems) for (const h of p.history || []) {
     if (!byRun.has(h.runId)) byRun.set(h.runId, new Map())
     byRun.get(h.runId).set(p.id, h.pass)
+    if (!comboByRun.has(h.runId)) comboByRun.set(h.runId, new Map())
+    comboByRun.get(h.runId).set(p.id, h.combo || null)
   }
   const runs = [...cat.runs].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))
   // 직전 비교 대상: 같은 세트를 돌린 바로 앞 실행. 두 실행에 모두 있는 문제만 비교하고 새 문제 수는 따로 센다
@@ -1054,15 +1057,26 @@ export function trendRows(cat) {
     let regressed = null
     let fixed = null
     let fresh = null
+    let common = []
+    let passSame = null
+    let comboPairs = null
+    let comboSame = null
     if (prev) {
       const a = byRun.get(prev.runId) || new Map()
       const b = byRun.get(r.runId) || new Map()
-      const common = (r.ids || []).filter((id) => (prev.ids || []).includes(id))
+      common = (r.ids || []).filter((id) => (prev.ids || []).includes(id))
       regressed = common.filter((id) => a.get(id) === true && b.get(id) === false).length
       fixed = common.filter((id) => a.get(id) === false && b.get(id) === true).length
       fresh = (r.ids || []).length - common.length
+      // 재현율: 겹치는 문제 중 통과 여부가 같은 수, 두 실행 모두 계획이 있는 문제 중 뷰 조합이 같은 수
+      passSame = common.filter((id) => a.get(id) === b.get(id)).length
+      const ca = comboByRun.get(prev.runId) || new Map()
+      const cb = comboByRun.get(r.runId) || new Map()
+      const both = common.filter((id) => ca.get(id) && cb.get(id))
+      comboPairs = both.length
+      comboSame = both.filter((id) => ca.get(id) === cb.get(id)).length
     }
-    return { runId: r.runId, at: r.at, set: r.set, baseline: !!r.baseline, pass: r.pass, judged: r.judged, prevRunId: prev ? prev.runId : null, regressed, fixed, fresh }
+    return { runId: r.runId, at: r.at, set: r.set, baseline: !!r.baseline, pass: r.pass, judged: r.judged, prevRunId: prev ? prev.runId : null, regressed, fixed, fresh, common: common.length, passSame, comboPairs, comboSame }
   })
 }
 
@@ -1074,9 +1088,12 @@ export function renderCatalog(cat) {
     return `${xs.filter((p) => p.last && p.last.pass).length}/${xs.length}`
   }
   out.push('## 개선 추이', '', '실행마다의 통과 수(실행 당시 판정 대상, 지금 기준으로 다시 판정). "직전 대비" 는 같은 세트를 돌린 바로 앞 실행과 두 실행에 모두 있는 문제만 비교한 수이고, "비교 안 한 새 문제" 는 앞 실행에 없던 문제 수다.', '')
-  out.push('| 시각 | 세트 | 코드 | 통과/판정 | 통과율 | 직전 대비 통과→실패 | 직전 대비 실패→통과 | 비교 안 한 새 문제 |', '| --- | --- | --- | --- | --- | --- | --- | --- |')
-  for (const t of trendRows(cat)) {
-    out.push(`| ${t.at} | ${t.set} | ${t.baseline ? '개선 전' : '작업 브랜치'} | ${t.pass}/${t.judged} | ${pct(t.pass, t.judged)} | ${t.regressed ?? '-'} | ${t.fixed ?? '-'} | ${t.fresh ?? '-'} |`)
+  out.push('"통과 여부 같음" 과 "뷰 조합 같음" 은 겹치는 문제 중 직전 실행과 결과가 같은 비율이다(뷰 조합은 두 실행 모두 계획이 있는 문제만). 코드가 같은 두 실행이면 측정 잡음, 다르면 변경 효과와 잡음이 섞인 값이다.', '')
+  out.push('| 시각 | 세트 | 코드 | 통과/판정 | 통과율 | 직전 대비 통과→실패 | 직전 대비 실패→통과 | 비교 안 한 새 문제 | 통과 여부 같음 | 뷰 조합 같음 |', '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |')
+  for (const t of cat.trend || trendRows(cat)) {
+    const same = t.passSame == null ? '-' : `${t.passSame}/${t.common} ${pct(t.passSame, t.common)}`
+    const combo = t.comboSame == null || !t.comboPairs ? '-' : `${t.comboSame}/${t.comboPairs} ${pct(t.comboSame, t.comboPairs)}`
+    out.push(`| ${t.at} | ${t.set} | ${t.baseline ? '개선 전' : '작업 브랜치'} | ${t.pass}/${t.judged} | ${pct(t.pass, t.judged)} | ${t.regressed ?? '-'} | ${t.fixed ?? '-'} | ${t.fresh ?? '-'} | ${same} | ${combo} |`)
   }
   out.push('')
   out.push('## 5. 유형별 결과', '', `갱신 ${cat.updatedAt}. 통과 수는 문제별 최근 결과로 센다("-" 는 실행한 문제가 없음). "처음 실행 대비" 는 그 유형·세트 문제가 처음 들어간 실행의 통과/실행 수에서 지금의 통과/실행 수로 바뀐 것이다.`, '')
@@ -1134,6 +1151,8 @@ function catalogRunOf(all, { rows, meta, outDir, usdSpent }) {
 
 function writeCatalog(o, cat) {
   const jsonFile = catalogJsonPath()
+  // 대시보드가 실행별 추이와 재현율을 바로 읽도록 계산해 둔다
+  cat.trend = trendRows(cat)
   writeFileSync(jsonFile, JSON.stringify(cat, null, 2), 'utf8')
   const docText = existsSync(o.catalog) ? readFileSync(o.catalog, 'utf8') : null
   if (docText == null) {
