@@ -140,6 +140,19 @@ describe('solutionGate', () => {
     expect(r.stats.stressExecuted).toBeGreaterThan(0)
   })
 
+  it('retries stress with scaled value ranges when the brute force times out on large values', async () => {
+    // 값 변수 V 가 크면 완전탐색이 시간 초과로 끝나는 sandbox
+    const base = fakeRun()
+    const slowOnBigValues = async (lang, req) => {
+      if (req.code === BRUTE && Number(String(req.stdin).trim().split(/\s+/)[1]) > 5000) return { status: 'timeout', stdout: '', stderr: '', error: null, timeMs: 1000 }
+      return base(lang, req)
+    }
+    const big = { ...ir, vars: [{ ...ir.vars[0], max: 1 }, { ...ir.vars[1], max: 1000000000 }] }
+    const r = await runSolutionGate({ ir: big, solution: { code: SOLUTION }, brute: { code: BRUTE }, examples: [examples[1]], run: slowOnBigValues })
+    expect(r.failed).toBe(null)
+    expect(r.stats.stressScaledValues).toBeGreaterThanOrEqual(50)
+  })
+
   it('falls back to examples only when fewer than 30 random inputs pass constraintCheck', async () => {
     const never = { ...ir, unmodeledConstraints: ['impossible'], constraintCheck: 'function check(input) { return input.length < 0 }' }
     const r = await runSolutionGate({ ir: never, solution: { code: SOLUTION }, brute: { code: BRUTE }, examples, run: fakeRun() })

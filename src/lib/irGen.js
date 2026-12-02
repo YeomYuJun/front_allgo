@@ -250,6 +250,9 @@ function intBounds(v, env) {
 
 // 줄인 상한의 하한. 상한이 작은 문제(N <= 20 등)에서 비율만 곱하면 개수가 전부 최솟값이 된다.
 export const SCALE_FLOOR = 8n
+// values: 'scaled' 일 때 값 변수가 하한 위로 가질 수 있는 최대 폭
+export const VALUE_SPAN_CAP = 1000n
+const minBig = (a, b) => (a < b ? a : b)
 
 function scaledHi(lo, hi, scale) {
   if (scale >= 1 || hi <= lo) return hi
@@ -525,6 +528,7 @@ function makeEdges(plan, n, m, base, rng, shape) {
 // scale: 개수 변수의 상한을 min + (max - min) * scale 로 줄인다(값 변수는 줄이지 않는다).
 // opts.shape: 'random' | 'sorted'(배열 정렬, 그래프는 일자형) | 'same'(값 변수마다 같은 값)
 // opts.counts: 'random' | 'max'(개수 변수를 줄인 상한으로)
+// opts.values: 'full'(기본) | 'scaled'(정수 값 변수의 상한도 같은 비율로 줄인다. 줄인 값도 원래 범위 안이다)
 export function generate(ir, seed, scale = 1, opts = {}) {
   const shape = opts.shape || 'random'
   const countsAt = opts.counts || 'random'
@@ -567,7 +571,8 @@ export function generate(ir, seed, scale = 1, opts = {}) {
     if (shape === 'same' && sameVal.has(name)) return sameVal.get(name)
     let out
     if (v.type === 'int') {
-      const [lo, hi] = intBounds(v, env)
+      const [lo, fullHi] = intBounds(v, env)
+      const hi = opts.values === 'scaled' ? minBig(scaledHi(lo, fullHi, scale), lo + VALUE_SPAN_CAP) : fullHi
       const r = rng.u32() % 20
       out = r === 0 ? lo : r === 1 ? hi : rng.big(lo, hi)
     } else if (v.type === 'real') {

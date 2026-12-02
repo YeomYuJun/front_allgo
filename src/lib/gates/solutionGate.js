@@ -282,26 +282,38 @@ export async function runSolutionGate({
       // 거른 입력으로 대조할 때는 통과분 수가 기준이다(30 이상이면 대조한다)
       const required = pool ? Math.min(minExecuted, CONSTRAINT_MIN_PASSED) : minExecuted
       const mismatches = []
-      for (let rung = 0; rung < STRESS_LADDER.length && mismatches.length < mismatchCap; rung++) {
-        const scale = STRESS_LADDER[rung]
-        for (let k = 0; k < per[rung] && mismatches.length < mismatchCap; k++) {
-          onProgress({ phase: 'stress', done: stats.stressExecuted, total: stressCount })
-          let input
-          if (pool) input = pool[rung][k]
-          else {
-            try { input = generate(ir, `${seed}:s${rung}:${k}`, scale) } catch (e) {
-              return fail('stress', { rung, message: e instanceof IrError ? e.message : String(e && e.message) }, 'generator')
+      // 한 번의 대조 패스. values 가 'scaled' 면 값 변수 범위도 줄인 입력을 쓴다. 생성 실패면 실패 결과를 돌려준다
+      const stressPass = async (tag, values) => {
+        for (let rung = 0; rung < STRESS_LADDER.length && mismatches.length < mismatchCap; rung++) {
+          const scale = STRESS_LADDER[rung]
+          for (let k = 0; k < per[rung] && mismatches.length < mismatchCap; k++) {
+            onProgress({ phase: 'stress', done: stats.stressExecuted, total: stressCount })
+            let input
+            if (pool) input = pool[rung][k]
+            else {
+              try { input = generate(ir, `${seed}:${tag}${rung}:${k}`, scale, { values }) } catch (e) {
+                return fail('stress', { rung, message: e instanceof IrError ? e.message : String(e && e.message) }, 'generator')
+              }
             }
+            const b = await run('js', { code: brute.code, stdin: input, timeoutMs: STRESS_TIMEOUT_MS, seed })
+            if (b.status === 'timeout') { stats.stressSkippedRungs.push({ rung, scale, at: k, values }); break }
+            const s = await run('js', { code: solution.code, stdin: input, timeoutMs: STRESS_TIMEOUT_MS, seed })
+            stats.stressExecuted++
+            if (values === 'scaled') stats.stressScaledValues = (stats.stressScaledValues || 0) + 1
+            if (b.status !== 'ok') { mismatches.push({ input, who: 'brute', status: b.status, error: b.error, brute: b.stdout, solution: s.stdout }); continue }
+            if (s.status !== 'ok') { mismatches.push({ input, who: 'solution', status: s.status, error: s.error, brute: b.stdout, solution: s.stdout }); continue }
+            const j = await judgeOutputs({ ir, run, checker, input, reference: b.stdout, actual: s.stdout })
+            if (!j.ok) mismatches.push({ input, who: 'either', why: j.why, brute: b.stdout, solution: s.stdout })
           }
-          const b = await run('js', { code: brute.code, stdin: input, timeoutMs: STRESS_TIMEOUT_MS, seed })
-          if (b.status === 'timeout') { stats.stressSkippedRungs.push({ rung, scale, at: k }); break }
-          const s = await run('js', { code: solution.code, stdin: input, timeoutMs: STRESS_TIMEOUT_MS, seed })
-          stats.stressExecuted++
-          if (b.status !== 'ok') { mismatches.push({ input, who: 'brute', status: b.status, error: b.error, brute: b.stdout, solution: s.stdout }); continue }
-          if (s.status !== 'ok') { mismatches.push({ input, who: 'solution', status: s.status, error: s.error, brute: b.stdout, solution: s.stdout }); continue }
-          const j = await judgeOutputs({ ir, run, checker, input, reference: b.stdout, actual: s.stdout })
-          if (!j.ok) mismatches.push({ input, who: 'either', why: j.why, brute: b.stdout, solution: s.stdout })
         }
+        return null
+      }
+      const firstFail = await stressPass('s', 'full')
+      if (firstFail) return firstFail
+      // 완전탐색이 큰 값에서 시간 초과로 멈춰 대조 수가 모자라면, 값 범위도 줄인 입력으로 한 번 더 대조한다
+      if (!pool && !mismatches.length && stats.stressExecuted < required && stats.stressSkippedRungs.length) {
+        const againFail = await stressPass('v', 'scaled')
+        if (againFail) return againFail
       }
       if (stats.stressSkippedRungs.length) warnings.push({ kind: 'stress-rung-skipped', rungs: stats.stressSkippedRungs })
       if (mismatches.length) {
