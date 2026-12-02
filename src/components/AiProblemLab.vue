@@ -409,6 +409,7 @@ const WARN_TEXT = {
   'max-input-not-generated': '최대 크기 입력 일부를 만들지 못했습니다.',
   'big-not-compared': 'Python 번역이 최대 크기 입력에서 시간 안에 끝나지 않아 그 입력은 대조하지 못했습니다.',
   'frame-limit': '일부 예제는 실행 기록이 프레임 상한을 넘어 재생 목록에서 뺐습니다.',
+  'no-frames': '일부 예제는 기록할 단계가 없어 재생 목록에서 뺐습니다.',
   'constraint-check-few': '입력 조건 검사를 통과한 무작위 입력이 적어 예제 대조만 했습니다.',
   'max-input-filtered': '최대 크기 입력 일부가 입력 조건 검사를 통과하지 못해 실행하지 않았습니다.',
 }

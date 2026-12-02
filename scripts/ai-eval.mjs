@@ -18,6 +18,8 @@ export const CATEGORIES = [
   'mst', 'topo-sort', 'union-find', 'range-tree', 'stack', 'queue-deque', 'heap', 'string', 'number-theory', 'backtracking',
 ]
 const NEGATIVE = 'negative'
+const SOURCES = ['operator', 'licensed', 'boj']
+const BOJ_INTERVAL_MS = 2000
 const TIERS = ['easy', 'medium']
 // 실제 API 총액 상한(금액 원장 eval/out/spend-YYYY-MM.md 의 누계 기준). --total-cap 으로 바꾼다
 const TOTAL_CAP_USD = 50
@@ -50,6 +52,8 @@ function parseArgs(argv) {
     feRoot: ROOT,
     envFile: null,
     totalCap: TOTAL_CAP_USD,
+    importBoj: null,
+    catalog: path.resolve(ROOT, '..', 'docs', 'ai-eval-catalog.md'),
   }
   const list = (s) => new Set(s.split(',').map((x) => x.trim()).filter(Boolean))
   const need = (i) => {
@@ -79,6 +83,9 @@ function parseArgs(argv) {
     else if (a === '--fe-root') o.feRoot = path.resolve(need(i++))
     else if (a === '--env-file') o.envFile = path.resolve(need(i++))
     else if (a === '--total-cap') o.totalCap = Number(need(i++))
+    else if (a === '--import-boj') o.importBoj = need(i++).split(',').map((s) => s.trim()).filter(Boolean)
+    else if (a === '--catalog') o.catalog = path.resolve(need(i++))
+    else if (a === '--no-catalog') o.catalog = null
     else if (a === '--help' || a === '-h') o.help = true
     else throw new Error(`unknown option ${a}`)
   }
@@ -87,6 +94,11 @@ function parseArgs(argv) {
   if (!(o.totalCap > 0)) throw new Error('--total-cap must be positive')
   for (const c of o.category || []) if (c !== NEGATIVE && !CATEGORIES.includes(c)) throw new Error(`unknown category ${c}`)
   for (const t of o.tier || []) if (!TIERS.includes(t)) throw new Error(`--tier must be ${TIERS.join(' or ')}`)
+  if (o.importBoj) {
+    if (!o.importBoj.every((n) => /^\d{1,6}$/.test(n))) throw new Error('--import-boj takes problem numbers separated by commas')
+    if (!o.category || o.category.size !== 1 || o.category.has(NEGATIVE)) throw new Error('--import-boj needs one --category id')
+    if (!o.tier || o.tier.size !== 1) throw new Error('--import-boj needs one --tier (easy or medium)')
+  }
   if (!o.envFile) o.envFile = path.join(o.aiDir, '.env')
   return o
 }
@@ -98,7 +110,9 @@ export function checkProblem(p, file) {
   const errs = []
   if (!p || typeof p !== 'object') return [`${file}: not an object`]
   if (typeof p.id !== 'string' || !/^[a-z0-9][a-z0-9-]{0,40}$/.test(p.id)) errs.push(`${file}: id must match ^[a-z0-9][a-z0-9-]{0,40}$`)
-  if (p.source !== 'operator' && p.source !== 'licensed') errs.push(`${file}: source must be "operator" or "licensed"`)
+  if (!SOURCES.includes(p.source)) errs.push(`${file}: source must be one of ${SOURCES.join(', ')}`)
+  if (p.source === 'boj' && (typeof p.url !== 'string' || !/^https:\/\/www\.acmicpc\.net\/problem\/\d+$/.test(p.url))) errs.push(`${file}: boj problems need url https://www.acmicpc.net/problem/<number>`)
+  if (p.summary != null && typeof p.summary !== 'string') errs.push(`${file}: summary must be a string`)
   if (typeof p.statement !== 'string' || !p.statement.trim()) errs.push(`${file}: statement is empty`)
   if (!Array.isArray(p.samples) || p.samples.length < 1 || p.samples.length > 5) errs.push(`${file}: samples must have 1-5 items`)
   else p.samples.forEach((s, i) => {
@@ -438,6 +452,11 @@ export function judgeRow(row) {
   if (!playable) return { pass: false, reason: 'C.noRecord' }
   if ((RANK[r.grade] ?? -1) < RANK[exp.grade]) return { pass: false, reason: `grade.${r.grade}<${exp.grade}` }
   if (!stats) return { pass: false, reason: 'views.undetermined', undetermined: true }
+  // 기대 뷰가 비었으면 scalars, log 가 아닌 뷰 하나 이상이 움직여야 한다
+  if (!exp.views.length) {
+    const moved = stats.some((s) => s.views.some((v) => v.type !== 'scalars' && v.type !== 'log' && v.changes >= 2))
+    return moved ? { pass: true, reason: null } : { pass: false, reason: 'views.noStructure' }
+  }
   for (const t of exp.views) {
     const best = new Map()
     for (const s of stats) for (const v of s.views) if (v.type === t) best.set(v.id, Math.max(best.get(v.id) || 0, v.changes))
@@ -786,8 +805,287 @@ function rescore(o) {
   const report = `> 지금의 통과 기준으로 다시 판정한 결과(${new Date().toISOString()}).\n\n${renderReport(meta, data.configs)}`
   writeFileSync(path.join(o.rescore, 'rescore.md'), report, 'utf8')
   writeFileSync(path.join(o.rescore, 'rescored.json'), JSON.stringify({ meta, configs: data.configs }, null, 2), 'utf8')
+  // 실제 실행 결과만 카탈로그에 넣는다
+  if (!data.meta.dryRun) updateCatalog(o, { rows: data.configs[0].rows, meta: data.meta, outDir: o.rescore, usdSpent: spentIn(o.rescore) })
   for (const c of data.configs) console.log(`[${c.label}] pass ${c.pass.pass}/${c.pass.total}, negative ${c.pass.negative.pass}/${c.pass.negative.n}`)
   console.log(`report: ${path.join(o.rescore, 'rescore.md')}`)
+}
+
+// ---------- 평가 카탈로그 ----------
+
+const CATEGORY_LABEL = {
+  'impl-sim': '구현, 시뮬레이션', sorting: '정렬과 정렬 뒤 처리', 'binary-search': '정렬된 배열에서의 이분 탐색',
+  'parametric-search': '답에 대한 이분 탐색과 판정 함수', 'two-pointers': '투 포인터', 'sliding-window': '슬라이딩 윈도우',
+  'prefix-sum': '누적 합, 차분 배열', greedy: '그리디', 'dp-1d': '1차원 DP', 'dp-2d': '2차원 DP(격자, 두 수열)',
+  'dp-knapsack': '냅색', 'dp-interval': '구간 DP, LIS 류', 'grid-search': '격자 BFS·DFS', 'graph-traversal': '그래프 BFS·DFS, 연결 요소',
+  'shortest-path': '다익스트라, 벨만-포드, 플로이드', mst: '최소 신장 트리', 'topo-sort': '위상 정렬', 'union-find': '유니온 파인드',
+  'range-tree': '세그먼트 트리, 펜윅 트리', stack: '스택, 단조 스택', 'queue-deque': '큐, 덱', heap: '우선순위 큐',
+  string: '문자열 처리, 패턴 매칭', 'number-theory': '정수론, 조합', backtracking: '백트래킹',
+}
+const GEN_START = '<!-- generated:start -->'
+const GEN_END = '<!-- generated:end -->'
+const TIER_TEXT = { easy: '쉬움', medium: '중간' }
+
+const setOf = (p) => (p.source === 'boj' ? 'main' : p.category === NEGATIVE ? 'negative' : 'aux')
+const cell = (s) => String(s == null ? '' : s).replace(/\|/g, '/').replace(/\s*\n\s*/g, ' ')
+
+function catalogJsonPath() {
+  return path.join(ROOT, 'eval', 'out', 'catalog.json')
+}
+
+// 문서 표의 "묻는 것" 칸(id 열 다음 셋째 칸). 문제 파일에 summary 가 없을 때 쓴다
+function summariesFromDoc(text) {
+  const m = new Map()
+  for (const line of String(text || '').replace(/\r/g, '').split('\n')) {
+    if (!line.startsWith('|')) continue
+    const c = line.split('|').slice(1, -1).map((x) => x.trim())
+    const id = (c[0] || '').replace(/^\[([^\]]+)\].*$/, '$1')
+    if (/^[a-z0-9][a-z0-9-]*$/.test(id) && c.length >= 5 && c[3] && c[3] !== '---') m.set(id, c[3])
+  }
+  return m
+}
+
+/* 결과 행으로 catalog.json 을 갱신한다. 실행에 없던 문제는 이전 결과를 둔다. 반환: 새 카탈로그 */
+export function mergeCatalog(prev, { problems, rows, run, docSummaries = new Map() }) {
+  const old = new Map(((prev && prev.problems) || []).map((p) => [p.id, p]))
+  const byRow = new Map(rows.map((r) => [r.id, r]))
+  const list = problems.map((p) => {
+    const o = old.get(p.id) || {}
+    const r = byRow.get(p.id)
+    let last = o.last || null
+    if (r) {
+      const j = r.judge || judgeRow(r)
+      last = { runId: run.runId, at: run.at, pass: j.pass, stage: j.reason || null, code: violationCodes(r.result).final[0] || null }
+    }
+    return {
+      id: p.id, set: setOf(p), url: p.url || null, title: p.title || null, tier: p.tier || null,
+      category: p.category || null, summary: p.summary || docSummaries.get(p.id) || o.summary || '',
+      expectedViews: p.expected.views, expectedGrade: p.expected.grade, last,
+    }
+  })
+  const tally = (items) => {
+    const t = new Map()
+    for (const p of items) {
+      if (!p.category) continue
+      const k = `${p.set}|${p.category}`
+      const e = t.get(k) || { pass: 0, total: 0, run: 0 }
+      e.total++
+      if (p.last) e.run++
+      if (p.last && p.last.pass) e.pass++
+      t.set(k, e)
+    }
+    return t
+  }
+  const before = tally([...old.values()])
+  const after = tally(list)
+  const side = (set, c) => {
+    const a = after.get(`${set}|${c}`) || { pass: 0, total: 0, run: 0 }
+    const b = before.get(`${set}|${c}`)
+    return { pass: a.pass, total: a.total, run: a.run, prev: b && b.run ? b.pass : null }
+  }
+  const categories = CATEGORIES.map((id) => {
+    const fails = list.filter((p) => p.category === id && p.last && !p.last.pass)
+    const counts = new Map()
+    for (const p of fails) {
+      const k = p.last.code ? `${p.last.stage} (${p.last.code})` : p.last.stage
+      counts.set(k, (counts.get(k) || 0) + 1)
+    }
+    const top = [...counts.entries()].sort((a, b) => b[1] - a[1])[0] || null
+    return { id, content: CATEGORY_LABEL[id], main: side('main', id), aux: side('aux', id), topFailure: top ? { reason: top[0], count: top[1] } : null }
+  })
+  const runs = ((prev && prev.runs) || []).filter((x) => x.runId !== run.runId)
+  runs.push(run)
+  return { updatedAt: new Date().toISOString(), categories, negative: side('negative', NEGATIVE), problems: list, runs }
+}
+
+function passText(s) {
+  return s.run ? `${s.pass}/${s.total}` : '-'
+}
+
+function deltaText(s) {
+  if (s.prev == null || !s.run) return '-'
+  const d = s.pass - s.prev
+  return d > 0 ? `+${d}` : String(d)
+}
+
+function resultText(last) {
+  if (!last) return '미실행'
+  return last.pass ? '통과' : '실패'
+}
+
+function problemTable(items, main) {
+  const lines = [`| ${main ? '번호' : 'id'} | 제목 | 난이도 | 묻는 것 | 기대 | 결과 | 실패 사유 | 최근 실행 |`, '| --- | --- | --- | --- | --- | --- | --- | --- |']
+  for (const p of items) {
+    const name = main && p.url ? `[${p.id.replace(/^boj-/, '')}](${p.url})` : p.id
+    const expect = p.set === 'negative' ? p.expectedGrade : p.expectedViews.join(', ') || '-'
+    const why = p.last && !p.last.pass ? `${p.last.stage}${p.last.code ? ` (${p.last.code})` : ''}` : '-'
+    lines.push(`| ${name} | ${cell(p.title)} | ${TIER_TEXT[p.tier] || '-'} | ${cell(p.summary) || '-'} | ${expect} | ${resultText(p.last)} | ${cell(why)} | ${p.last ? p.last.at : '-'} |`)
+  }
+  return lines.join('\n')
+}
+
+/* catalog.json 으로 문서의 생성 구간(5~7절)을 만든다 */
+export function renderCatalog(cat) {
+  const out = []
+  const total = (set) => {
+    const xs = cat.problems.filter((p) => p.set === set)
+    return `${xs.filter((p) => p.last && p.last.pass).length}/${xs.length}`
+  }
+  out.push('## 5. 유형별 결과', '', `갱신 ${cat.updatedAt}. 통과 수는 문제별 최근 결과로 센다("-" 는 실행한 문제가 없음).`, '')
+  out.push('| 유형 | 내용 | 주 세트 | 보조 세트 | 직전 대비(주/보조) | 가장 많은 실패 사유 |', '| --- | --- | --- | --- | --- | --- |')
+  for (const c of cat.categories) {
+    out.push(`| \`${c.id}\` | ${c.content} | ${passText(c.main)} | ${passText(c.aux)} | ${deltaText(c.main)} / ${deltaText(c.aux)} | ${c.topFailure ? `${cell(c.topFailure.reason)} ${c.topFailure.count}건` : '-'} |`)
+  }
+  out.push(`| 합계 | | ${total('main')} | ${total('aux')} | | negative ${total('negative')} |`, '')
+  out.push('## 6. 문제별 결과', '', '### 6.1 주 세트(백준)', '')
+  const sections = (set, main) => {
+    let n = 0
+    for (const id of CATEGORIES) {
+      n++
+      const items = cat.problems.filter((p) => p.set === set && p.category === id)
+      if (!items.length) continue
+      out.push(`#### ${main ? '6.1' : '6.2'}.${n} \`${id}\` ${CATEGORY_LABEL[id]}`, '', problemTable(items, main), '')
+    }
+  }
+  if (cat.problems.some((p) => p.set === 'main')) sections('main', true)
+  else out.push('문제 파일 없음.', '')
+  out.push('### 6.2 보조 세트(직접 쓴 문제)', '')
+  sections('aux', false)
+  const neg = cat.problems.filter((p) => p.set === 'negative')
+  if (neg.length) out.push(`#### 6.2.${CATEGORIES.length + 1} 그릴 수 없는 문제 (\`negative\`)`, '', problemTable(neg, false), '')
+  out.push('## 7. 실행 기록', '', '| 시각 | 세트 | 문제 수 | 통과 | 금액 | 결과 폴더 |', '| --- | --- | --- | --- | --- | --- |')
+  for (const r of [...cat.runs].reverse()) out.push(`| ${r.at} | ${r.set} | ${r.problems} | ${r.pass}/${r.judged} | $${Number(r.usd || 0).toFixed(4)} | \`${r.outDir}\` |`)
+  out.push('')
+  return out.join('\n')
+}
+
+/* 실제 실행(또는 실제 실행 결과의 재판정) 뒤에 catalog.json 과 문서 생성 구간을 갱신한다 */
+function updateCatalog(o, { rows, meta, outDir, usdSpent }) {
+  if (!o.catalog) return
+  const all = loadProblems(path.join(ROOT, 'eval', 'problems'))
+  const ids = new Set(all.map((p) => p.id))
+  const inSet = rows.filter((r) => ids.has(r.id))
+  if (!inSet.length) {
+    console.log('catalog: no result for problems in eval/problems, not updated')
+    return
+  }
+  const sets = new Set(inSet.map((r) => setOf(all.find((p) => p.id === r.id))))
+  const label = { main: '주', aux: '보조', negative: 'negative' }
+  const run = {
+    runId: path.basename(outDir), at: meta.startedAt, outDir: path.relative(ROOT, outDir).replace(/\\/g, '/'),
+    set: [...sets].map((s) => label[s]).join('+'), problems: inSet.length,
+    pass: inSet.filter((r) => (r.judge || judgeRow(r)).pass).length, judged: inSet.length, usd: usdSpent,
+  }
+  const jsonFile = catalogJsonPath()
+  const prev = existsSync(jsonFile) ? JSON.parse(readFileSync(jsonFile, 'utf8').replace(/^﻿/, '')) : null
+  const docText = existsSync(o.catalog) ? readFileSync(o.catalog, 'utf8') : null
+  const cat = mergeCatalog(prev, { problems: all, rows: inSet, run, docSummaries: summariesFromDoc(docText) })
+  writeFileSync(jsonFile, JSON.stringify(cat, null, 2), 'utf8')
+  if (docText == null) {
+    console.log(`catalog: ${o.catalog} not found, wrote ${jsonFile} only`)
+    return
+  }
+  // 표식은 그 줄에 표식만 있는 줄로 찾는다(설명 문장 속 표식 문자열은 건너뛴다)
+  const lineAt = (marker, from = 0) => {
+    const m = new RegExp(`^${marker.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\r?$`, 'm').exec(docText.slice(from))
+    return m ? from + m.index : -1
+  }
+  const s = lineAt(GEN_START)
+  const e = s < 0 ? -1 : lineAt(GEN_END, s)
+  if (s < 0 || e < s) {
+    console.log(`catalog: markers not found in ${o.catalog}, wrote ${jsonFile} only`)
+    return
+  }
+  const eol = docText.includes('\r\n') ? '\r\n' : '\n'
+  const body = renderCatalog(cat).replace(/\n/g, eol)
+  writeFileSync(o.catalog, `${docText.slice(0, s + GEN_START.length)}${eol}${eol}${body}${eol}${docText.slice(e)}`, 'utf8')
+  console.log(`catalog: ${o.catalog}, ${jsonFile}`)
+}
+
+// ---------- 백준 가져오기 ----------
+
+// 여러 프로세스가 동시에 가져와도 백준 요청 간격을 지키도록 잠금 파일과 마지막 요청 시각을 쓴다
+async function withBojSlot(fn) {
+  const dir = path.join(ROOT, 'eval', 'out')
+  mkdirSync(dir, { recursive: true })
+  const lock = path.join(dir, '.boj-fetch.lock')
+  const last = path.join(dir, '.boj-fetch.last')
+  const { openSync, closeSync, statSync, unlinkSync } = await import('node:fs')
+  for (;;) {
+    try {
+      closeSync(openSync(lock, 'wx'))
+      break
+    } catch {
+      try { if (Date.now() - statSync(lock).mtimeMs > 60000) unlinkSync(lock) } catch { /* 다른 프로세스가 먼저 지웠다 */ }
+      await sleep(250)
+    }
+  }
+  try {
+    const prev = existsSync(last) ? Number(readFileSync(last, 'utf8')) || 0 : 0
+    const wait = prev + BOJ_INTERVAL_MS - Date.now()
+    if (wait > 0) await sleep(wait)
+    try {
+      return await fn()
+    } finally {
+      writeFileSync(last, String(Date.now()), 'utf8')
+    }
+  } finally {
+    try { unlinkSync(lock) } catch { /* 이미 없다 */ }
+  }
+}
+
+/* --import-boj: allgomath-ai 의 백준 파서로 문제를 받아 eval/problems/boj-<번호>.json 을 만든다. 있는 파일은 두고 건너뛴다 */
+async function importBoj(o) {
+  const fetcherJs = path.join(o.aiDir, 'dist', 'fetch', 'fetcher.js')
+  if (!existsSync(fetcherJs)) throw new Error(`${fetcherJs} not found. Run npm run build in ${o.aiDir}`)
+  const { pathToFileURL } = await import('node:url')
+  const { ProblemFetcher } = await import(pathToFileURL(fetcherJs).href)
+  const { SITE_PARSERS } = await import(pathToFileURL(path.join(o.aiDir, 'dist', 'fetch', 'sites.js')).href)
+  const fetcher = new ProblemFetcher({
+    cfg: {
+      sites: [{ name: 'boj', hosts: ['acmicpc.net', 'www.acmicpc.net'], parser: 'boj', intervalMs: BOJ_INTERVAL_MS }],
+      maxBytes: 2097152, timeoutMs: 10000, maxRedirects: 3, minIntervalMs: BOJ_INTERVAL_MS, userAgent: 'allgomath-ai-fetch/1',
+    },
+    parsers: SITE_PARSERS,
+  })
+  const category = [...o.category][0]
+  const tier = [...o.tier][0]
+  mkdirSync(o.problems, { recursive: true })
+  const failed = []
+  for (const n of o.importBoj) {
+    const id = `boj-${n}`
+    const file = path.join(o.problems, `${id}.json`)
+    if (existsSync(file)) {
+      console.log(`${id}: exists, skipped`)
+      continue
+    }
+    const url = `https://www.acmicpc.net/problem/${n}`
+    const r = await withBojSlot(() => fetcher.fetch(url))
+    if (!r.ok) {
+      failed.push(n)
+      console.log(`${id}: failed ${r.error} ${r.outcome} ${r.reason}`)
+      continue
+    }
+    const p = {
+      id, source: 'boj', url, title: r.title, category, tier, summary: '',
+      statement: r.statement,
+      samples: r.samples.map((s) => ({ input: s.in, output: s.out })),
+      expected: { grade: 'FULL', views: [] },
+      notes: '',
+    }
+    const errs = checkProblem(p, `${id}.json`)
+    if (errs.length) {
+      failed.push(n)
+      console.log(`${id}: parsed but invalid: ${errs.join('; ')}`)
+      continue
+    }
+    writeFileSync(file, JSON.stringify(p, null, 2) + '\n', { encoding: 'utf8', flag: 'wx' })
+    console.log(`${id}: ${r.title} (${p.samples.length} samples) -> ${file}`)
+  }
+  if (failed.length) {
+    process.exitCode = 1
+    console.log(`failed: ${failed.join(',')}`)
+  }
 }
 
 // ---------- 실행 ----------
@@ -798,6 +1096,7 @@ async function main() {
     console.log(readFileSync(path.join(ROOT, 'eval', 'README.md'), 'utf8'))
     return
   }
+  if (o.importBoj) return importBoj(o)
   if (o.rescore) return rescore(o)
   let problems = loadProblems(o.problems)
   if (o.only) problems = problems.filter((p) => o.only.has(p.id))
@@ -915,6 +1214,7 @@ async function main() {
   }
   writeFileSync(path.join(outDir, 'results.json'), JSON.stringify({ meta, configs: results }, null, 2), 'utf8')
   writeFileSync(path.join(outDir, 'report.md'), `${renderReport(meta, results)}\n${renderSpend(spend)}`, 'utf8')
+  if (!o.dryRun && results.length) updateCatalog(o, { rows: results[0].rows, meta, outDir, usdSpent: spend.usd })
   for (const c of results) {
     const s = c.summary
     console.log(`[${c.label}] pass ${c.pass.pass}/${c.pass.total}${c.pass.negative.n ? `, negative ${c.pass.negative.pass}/${c.pass.negative.n}` : ''}, gates ${pct(s.gatesPassed, s.problems)}, avg ${s.avgPipelineUsd == null ? '-' : usd(s.avgPipelineUsd)}/problem`)

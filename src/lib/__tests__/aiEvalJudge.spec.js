@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { judgeRow, passSummary, compareRuns, ledgerTotal, collectCodes } from '../../../scripts/ai-eval.mjs'
+import { judgeRow, passSummary, compareRuns, ledgerTotal, collectCodes, mergeCatalog, renderCatalog } from '../../../scripts/ai-eval.mjs'
 
 const NO_COST = { pipeline: { usd: 0, calls: [] }, audit: { usd: 0, calls: [] } }
 
@@ -30,6 +30,13 @@ describe('ai-eval pass criteria', () => {
     expect(judgeRow(row(r)).reason).toBe('views.missing.array1d')
   })
 
+  it('needs a moving non-scalar view when expected views are empty', () => {
+    const scalarsOnly = result([{ id: 's', type: 'scalars', changes: 9 }, { id: 'l', type: 'log', changes: 4 }])
+    expect(judgeRow(row(scalarsOnly, { views: [] })).reason).toBe('views.noStructure')
+    const withArray = result([{ id: 's', type: 'scalars', changes: 9 }, { id: 'pick', type: 'array1d', changes: 2 }])
+    expect(judgeRow(row(withArray, { views: [] })).pass).toBe(true)
+  })
+
   it('fails when no view of the expected type changes twice', () => {
     const r = result([{ id: 'a', type: 'array1d', changes: 1, valueChanges: 1 }])
     expect(judgeRow(row(r)).reason).toBe('views.static.array1d')
@@ -56,6 +63,31 @@ describe('ai-eval pass criteria', () => {
     const good = row(result([{ id: 'a', type: 'array1d', changes: 3 }]), { id: 'p' })
     const bad = row(result([{ id: 'a', type: 'array1d', changes: 0 }]), { id: 'p' })
     expect(compareRuns([good], [bad])[0].regressed).toBe(true)
+  })
+
+  it('merges run results into the catalog, keeps earlier results and renders category and problem tables', () => {
+    const problems = [
+      { id: 'boj-1003', source: 'boj', url: 'https://www.acmicpc.net/problem/1003', title: 'F', category: 'dp-1d', tier: 'easy', summary: 's', expected: { grade: 'FULL', views: ['array1d'] } },
+      { id: 'dp-1d-1', source: 'operator', title: 'G', category: 'dp-1d', tier: 'easy', expected: { grade: 'FULL', views: ['array1d'] } },
+      { id: 'neg-1', source: 'operator', title: 'N', category: 'negative', tier: 'easy', expected: { grade: 'NONE', views: [] } },
+    ]
+    const pass = row(result([{ id: 'a', type: 'array1d', changes: 3 }]), { id: 'boj-1003', category: 'dp-1d' })
+    const fail = row(result([{ id: 'a', type: 'array1d', changes: 0 }]), { id: 'dp-1d-1', category: 'dp-1d' })
+    const c1 = mergeCatalog(null, { problems, rows: [pass, fail], run: { runId: 'r1', at: 't1' }, docSummaries: new Map([['dp-1d-1', 'from doc']]) })
+    const dp = c1.categories.find((c) => c.id === 'dp-1d')
+    expect(dp.main).toMatchObject({ pass: 1, total: 1, prev: null })
+    expect(dp.aux).toMatchObject({ pass: 0, total: 1 })
+    expect(dp.topFailure.reason).toBe('views.static.array1d')
+    expect(c1.problems.find((p) => p.id === 'dp-1d-1').summary).toBe('from doc')
+    const fixed = row(result([{ id: 'a', type: 'array1d', changes: 4 }]), { id: 'dp-1d-1', category: 'dp-1d' })
+    const c2 = mergeCatalog(c1, { problems, rows: [fixed], run: { runId: 'r2', at: 't2' } })
+    const dp2 = c2.categories.find((c) => c.id === 'dp-1d')
+    expect(dp2.aux).toMatchObject({ pass: 1, prev: 0 })
+    expect(c2.problems.find((p) => p.id === 'boj-1003').last.runId).toBe('r1')
+    expect(c2.runs.map((r) => r.runId)).toEqual(['r1', 'r2'])
+    const md = renderCatalog(c2)
+    expect(md).toContain('[1003](https://www.acmicpc.net/problem/1003)')
+    expect(md).toContain('| neg-1 | N | 쉬움 | - | NONE | 미실행 |')
   })
 
   it('sums the amount column of the spend ledger and collects violation codes', () => {

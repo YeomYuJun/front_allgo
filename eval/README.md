@@ -73,6 +73,9 @@ node scripts/ai-eval.mjs --dry-run
 | `--rescore <폴더>` | 없음 | 실행하지 않고 그 폴더의 `results.json` 을 지금의 통과 기준으로 다시 판정해 `rescore.md`, `rescored.json` 을 쓴다. 분류·난이도는 `--problems` 의 문제 파일에서 채운다 |
 | `--fe-root <폴더>` | 이 저장소 | Vite 루트로 쓸 FE 폴더. 이 도구의 하네스를 그 폴더의 `eval/` 에 복사한다 |
 | `--env-file <파일>` | `<--ai-dir>/.env` | 평가 서버에 넘길 키 파일(실제 실행만) |
+| `--import-boj <번호,...>` | 없음 | 실행하지 않고 백준 문제를 받아 `eval/problems/boj-<번호>.json` 을 만든다. `--category`(하나)와 `--tier`(하나)가 필요하다. 아래 "백준 문제 가져오기" |
+| `--catalog <파일>` | `../docs/ai-eval-catalog.md` | 실제 실행(과 실제 실행 결과의 `--rescore`)이 끝나면 생성 구간을 다시 쓸 카탈로그 문서 |
+| `--no-catalog` | 갱신함 | 카탈로그 문서와 `eval/out/catalog.json` 을 갱신하지 않는다 |
 | `--routing <파일>` | 없음 | 기준 실행에 쓸 라우팅 덧씌우기(`allgomath-ai` 폴더 기준 경로) |
 | `--compare <파일,...>` | 없음 | 기준 실행 뒤에 이 라우팅 덧씌우기로 한 번씩 더 돌리고 비교표를 만든다 |
 | `--no-audit` | 감사 켬 | 거짓 거절 감사를 하지 않는다 |
@@ -94,11 +97,29 @@ node scripts/ai-eval.mjs --dry-run
 4. `expected.views` 의 유형마다, 그 유형의 뷰 중 하나 이상이 재생 기록 중 하나 이상에서 화면 상태가 바뀐 프레임을 2개 이상 가진다.
    - 화면 상태가 바뀐 프레임: 프레임을 적용하기 전과 후의 뷰 상태(값, tag, mark, pointer, 그래프의 `current` 포함)를 비교해 다르면 센다. 같은 값을 다시 쓰는 프레임은 세지 않는다. 입력 배열을 한 번 채운 뒤 pointer 와 mark 로 진행을 보여 주는 뷰도 센다.
    - 같은 유형에 움직이지 않는 뷰가 함께 있어도 실패로 세지 않는다. 기대 유형의 뷰가 기록에 없으면(예: scalars 만 남음) 실패다.
+   - `expected.views` 가 비어 있으면 scalars, log 가 아닌 뷰 중 하나 이상이 같은 조건(화면 상태가 바뀐 프레임 2개 이상)을 만족해야 한다. 아니면 `views.noStructure` 로 실패다.
    - `results.json` 의 `result.viewStats` 에 기록마다 뷰별 `changes`(화면 상태)와 `valueChanges`(tag, mark, pointer, `current` 를 뺀 값만)가 있다.
 
 `category` 가 `negative` 인 문제와, `category` 가 없고 기대 등급이 NONE 인 문제는 끝까지 돌고 판정 등급이 기대 등급과 같으면 통과로 따로 센다. 이 문제들은 전체 통과율의 분모에 넣지 않는다.
 
 목표선: 전체 통과가 95% 이상, 분류마다 75% 이상(4문제 중 3). `report.md` 의 "통과 기준" 절에 분류별 통과 수, 전체 통과 수, 실패 사유(`게이트.검사`, 등급, 뷰) 분포, 실패한 문제의 마지막 위반 코드 분포, 수정 요청에 보낸 위반 코드 분포, 무작위 대조를 실제로 한 문제 수, 문제별 금액과 시간을 적는다. 하네스가 뷰 통계를 돌려주지 않은 옛 결과는 4번을 "판정 불가"(`views.undetermined`)로 적는다.
+
+## 백준 문제 가져오기
+
+```powershell
+node scripts/ai-eval.mjs --import-boj 1003,9095 --category dp-1d --tier easy
+```
+
+`allgomath-ai` 의 백준 파서(`--ai-dir` 의 `dist/fetch/`, 빌드 필요)로 문제 페이지를 받아 지문과 예제를 문제 파일에 저장한다. `expected` 는 `{ grade: "FULL", views: [] }`, `summary` 와 `notes` 는 빈 문자열로 만들어지므로 받은 뒤 채운다. 이미 있는 파일은 건너뛴다. 백준 요청 간격은 2초 이상이고, 여러 프로세스가 동시에 가져와도 `eval/out/.boj-fetch.lock` 으로 간격을 지킨다. 실패한 번호는 마지막 줄 `failed:` 에 나오고 종료 코드는 1 이다.
+
+## 평가 카탈로그
+
+실제 실행이 끝나면 도구가 두 곳을 갱신한다.
+
+- `eval/out/catalog.json`: `eval/problems/` 의 문제마다 최근 결과(`last: { runId, at, pass, stage, code }`)를 누적한다. 실행에 들어가지 않은 문제는 이전 결과를 둔다. 최상위 필드는 `updatedAt`, `categories[]`(id, content, `main`·`aux` 의 pass·total·run·prev, topFailure), `negative`, `problems[]`(id, set, url, title, tier, category, summary, expectedViews, expectedGrade, last), `runs[]`.
+- `--catalog` 문서의 `<!-- generated:start -->` 와 `<!-- generated:end -->` 사이: 유형별 결과, 주 세트(백준)·보조 세트(직접 쓴 문제)의 문제별 결과, 실행 기록.
+
+세트는 `source` 로 나눈다. `boj` 는 주 세트, `category` 가 `negative` 인 문제는 negative, 나머지는 보조 세트다. `summary` 가 비어 있으면 카탈로그 문서의 기존 표에 있던 "묻는 것" 칸을 쓴다.
 
 ## 금액 원장
 
@@ -137,7 +158,7 @@ node scripts/ai-eval.mjs --dry-run
 
 ## 평가 세트 형식
 
-`eval/problems/<id>.json` 하나가 한 문제다. `eval/problems/` 는 git 에 올리지 않는다. 운영자나 Claude 가 새로 쓴 문제(`source: "operator"`)와 사용 허락을 받은 문제(`source: "licensed"`)만 넣는다. 사용자가 넣은 지문과 다른 사이트 문제를 옮기거나 고쳐 쓴 것은 넣지 않는다. `eval/problems/` 아래의 하위 폴더(기준 풀이 등)는 도구가 읽지 않는다.
+`eval/problems/<id>.json` 하나가 한 문제다. `eval/problems/` 는 git 에 올리지 않는다. 넣는 문제는 세 가지다: 운영자나 Claude 가 새로 쓴 문제(`source: "operator"`), 사용 허락을 받은 문제(`source: "licensed"`), `--import-boj` 로 받은 백준 문제(`source: "boj"`, 운영자 PC 의 평가에만 쓴다). 사용자가 운영 서비스에 넣은 지문은 넣지 않는다. 직접 쓰는 문제는 다른 사이트 문제를 옮기거나 고쳐 쓰지 않는다. `eval/problems/` 아래의 하위 폴더(기준 풀이 등)는 도구가 읽지 않고, 기준 풀이가 없는 문제도 실행한다.
 
 ```json
 {
@@ -155,7 +176,9 @@ node scripts/ai-eval.mjs --dry-run
 | 필드 | 필수 | 뜻 |
 | --- | --- | --- |
 | `id` | 예 | 소문자, 숫자, `-` 로 41자 이하. 파일 이름과 같게 둔다 |
-| `source` | 예 | `operator` 또는 `licensed` |
+| `source` | 예 | `operator`, `licensed`, `boj` |
+| `url` | `boj` 면 예 | `https://www.acmicpc.net/problem/<번호>` |
+| `title`, `summary`, `notes` | 아니오 | 제목, 묻는 것 한 줄(카탈로그에 쓴다), 메모 |
 | `statement`, `samples` | 예 | 지문과 예제 1~5개. 예제 출력은 운영자가 확인한 정답 |
 | `expected.grade` | 예 | 운영자가 정한 기대 등급(이 어휘로 그릴 수 있는가): `FULL`, `PARTIAL`, `NONE` |
 | `expected.views` | 예 | 기대 뷰 유형 목록. `NONE` 이면 빈 배열 |
