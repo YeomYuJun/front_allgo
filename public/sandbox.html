@@ -132,13 +132,29 @@
     }
 
     // Node 호환 대체 구현: require('fs'), console, process
-    const stdinBox = { toString: () => input, get length() { return input.length } }
+    // 인코딩 없이 읽은 표준 입력: Node 의 Buffer 처럼 인덱스로 UTF-8 바이트를 읽고 toString(인코딩, 시작, 끝)으로 글자를 얻는다.
+    // 아래 표시 사이의 함수는 src/lib/sandbox/__tests__/stdinBuffer.spec.js 가 꺼내 시험한다
+    // STDIN-BUFFER-BEGIN
+    function stdinBuffer(text) {
+      class StdinBuffer extends Uint8Array {
+        toString(encoding, start, end) {
+          return new TextDecoder().decode(this.subarray(start == null ? 0 : start, end == null ? this.length : end))
+        }
+      }
+      const bytes = new TextEncoder().encode(text)
+      return new StdinBuffer(bytes.buffer, bytes.byteOffset, bytes.length)
+    }
+    // STDIN-BUFFER-END
+    let stdinBytes = null
     const fs = {
       readFileSync(fd, opt) {
         if (!(fd === 0 || fd === '/dev/stdin' || fd === 'dev/stdin')) {
           const e = new Error("ENOENT: no such file or directory, open '" + fd + "'"); e.code = 'ENOENT'; throw e
         }
-        return opt ? input : stdinBox
+        const encoding = typeof opt === 'string' ? opt : opt && opt.encoding
+        if (encoding) return input
+        if (!stdinBytes) stdinBytes = stdinBuffer(input)
+        return stdinBytes
       },
     }
     const lineHandlers = { line: [], close: [] }
