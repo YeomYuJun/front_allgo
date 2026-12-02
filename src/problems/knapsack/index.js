@@ -1,5 +1,14 @@
 import { accent, accentA, cell as cellColor } from '../../lib/theme.js'
-import { LABS } from '../../content/labs.js'
+
+// 화면 머리와 설명 문구. 문제 화면은 라우트에 연결되어 있지 않다.
+const CONTENT = {
+  index: 'P1',
+  heading: 'Knapsack',
+  subtitle: '0/1 배낭 - 무게 축 DP 테이블로 최적 가치를 계산하는 과정 시각화.',
+  tags: ['DP', 'knapsack', 'interactive'],
+  eq: 'dp[i][w] = max(dp[i-1][w], dp[i-1][w-wᵢ]+vᵢ)',
+  explain: '각 아이템은 "안 넣은 경우의 최적(위 칸)"과 "넣은 경우의 최적(왼쪽 위 칸+가치)" 중 큰 쪽을 취한다. 테이블이 다 차면 오른쪽 아래에서 역추적해 어떤 아이템을 넣었는지 복원한다.',
+}
 
 let ACC = accent()
 
@@ -125,14 +134,14 @@ function randomItems(count) {
 
 export default {
   id: 'knapsack',
-  index: LABS['/problems/knapsack'].index,
-  title: LABS['/problems/knapsack'].heading,
-  subtitle: LABS['/problems/knapsack'].subtitle,
-  tags: LABS['/problems/knapsack'].tags,
-  eq: LABS['/problems/knapsack'].eq,
+  index: CONTENT.index,
+  title: CONTENT.heading,
+  subtitle: CONTENT.subtitle,
+  tags: CONTENT.tags,
+  eq: CONTENT.eq,
   parent: { route: '/dynamic-programming', label: 'Dynamic Programming' },
   viewportHint: '아이템 행을 클릭하면 무게(왼쪽)/가치(오른쪽)가 바뀝니다',
-  explain: LABS['/problems/knapsack'].explain,
+  explain: CONTENT.explain,
   params: [
     { key: 'capacity', label: 'Capacity', min: 5, max: 20, step: 1, default: 12 },
     { key: 'count', label: 'Items', min: 3, max: 8, step: 1, default: 5 },

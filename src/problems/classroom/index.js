@@ -1,5 +1,14 @@
 import { accent, bg } from '../../lib/theme.js'
-import { LABS } from '../../content/labs.js'
+
+// 화면 머리와 설명 문구. 문제 화면은 라우트에 연결되어 있지 않다.
+const CONTENT = {
+  index: 'P2',
+  heading: 'Classroom Assignment',
+  subtitle: '강의실 배정 - 최소힙 기반 탐욕 배정으로 필요 강의실 수를 계산하는 과정 시각화.',
+  tags: ['greedy', 'min-heap', 'interactive'],
+  eq: 'reuse if min(roomEnd) ≤ start, else open new room',
+  explain: '겹치는 강의는 같은 방에 둘 수 없으므로, 필요한 강의실 수는 "동시에 진행 중인 강의의 최대 개수"다. 시작시각 순으로 보며 가장 일찍 끝나는 방이 비어 있으면 재사용하고 아니면 새 방을 연다. 최소힙 하나로 최적이 보장되는 탐욕이다.',
+}
 
 let ACC = accent()
 const T = 100
@@ -132,14 +141,14 @@ function randomLectures(count) {
 
 export default {
   id: 'classroom',
-  index: LABS['/problems/classroom'].index,
-  title: LABS['/problems/classroom'].heading,
-  subtitle: LABS['/problems/classroom'].subtitle,
-  tags: LABS['/problems/classroom'].tags,
-  eq: LABS['/problems/classroom'].eq,
+  index: CONTENT.index,
+  title: CONTENT.heading,
+  subtitle: CONTENT.subtitle,
+  tags: CONTENT.tags,
+  eq: CONTENT.eq,
   parent: { route: '/greedy', label: 'Greedy Scheduling' },
   viewportHint: '강의 막대를 좌우로 드래그해 시간을 옮겨 보세요',
-  explain: LABS['/problems/classroom'].explain,
+  explain: CONTENT.explain,
   params: [
     { key: 'count', label: 'Lectures', min: 3, max: 12, step: 1, default: 6 },
   ],

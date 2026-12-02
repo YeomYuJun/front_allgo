@@ -6,6 +6,8 @@ import { resetTokenCache } from '../lib/theme.js';
 import { sendPageview } from '../services/telemetry.js';
 import { applyPageMeta } from '../composables/usePageMeta.js';
 
+const PROBLEM_PARENTS = { knapsack: '/dynamic-programming', classroom: '/greedy' };
+
 // 랜딩만 즉시 로드, 나머지는 라우트별 지연 로드(초기 번들 축소)
 const routes = [
   {
@@ -93,11 +95,10 @@ const routes = [
     name: 'Sorting',
     component: () => import('../components/Sorting.vue'),
   },
+  // 문제 예시 화면은 열지 않는다. 옛 주소는 상위 알고리즘 페이지로 보낸다.
   {
     path: '/problems/:problemId',
-    name: 'ProblemLab',
-    component: () => import('../components/ProblemLab.vue'),
-    props: true,
+    redirect: (to) => PROBLEM_PARENTS[to.params.problemId] ?? '/',
   },
   ...(AI_LAB_ENABLED
     ? [{
@@ -125,11 +126,9 @@ const router = createRouter({
 });
 
 // 도메인 테마: 라우트별 data-theme을 :root에 주입 (lime은 기본값 = 속성 제거)
-const PROBLEM_THEMES = { '/problems/knapsack': 'cyan', '/problems/classroom': 'cyan' };
-
 router.afterEach((to, from) => {
   const lab = ALL_LABS.find((a) => a.route === to.path);
-  const theme = lab?.theme || PROBLEM_THEMES[to.path];
+  const theme = lab?.theme;
   if (theme) document.documentElement.dataset.theme = theme;
   else delete document.documentElement.dataset.theme;
   resetTokenCache();

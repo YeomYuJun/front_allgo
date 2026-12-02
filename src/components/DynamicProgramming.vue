@@ -118,9 +118,7 @@ function applyPreset(p) {
     </template>
 
     <template #explain>
-      <LabExplain :text="content.explain">
-        <template #link><RouterLink to="/problems/knapsack">실전 문제로: 평범한 배낭 (백준 12865) →</RouterLink></template>
-      </LabExplain>
+      <LabExplain :text="content.explain" />
       <ApplicationCards :cards="APP_CARDS" @apply="applyPreset" />
     </template>
   </AlgorithmLayout>
