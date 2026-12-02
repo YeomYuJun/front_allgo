@@ -2,7 +2,7 @@
 // (allgomath-ai 의 dist/eval/main.js)와 헤드리스 chromium 의 실제 게이트·sandbox 로 돌리고 결과를 eval/out/ 에 쓴다.
 // 사용법과 옵션은 eval/README.md.
 
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
@@ -53,6 +53,7 @@ function parseArgs(argv) {
     envFile: null,
     totalCap: TOTAL_CAP_USD,
     importBoj: null,
+    concurrency: 1,
     catalog: path.resolve(ROOT, '..', 'docs', 'ai-eval-catalog.md'),
   }
   const list = (s) => new Set(s.split(',').map((x) => x.trim()).filter(Boolean))
@@ -83,6 +84,8 @@ function parseArgs(argv) {
     else if (a === '--fe-root') o.feRoot = path.resolve(need(i++))
     else if (a === '--env-file') o.envFile = path.resolve(need(i++))
     else if (a === '--total-cap') o.totalCap = Number(need(i++))
+    else if (a === '--concurrency') o.concurrency = Number(need(i++))
+    else if (a === '--code') o.code = need(i++)
     else if (a === '--import-boj') o.importBoj = need(i++).split(',').map((s) => s.trim()).filter(Boolean)
     else if (a === '--catalog') o.catalog = path.resolve(need(i++))
     else if (a === '--no-catalog') o.catalog = null
@@ -96,6 +99,8 @@ function parseArgs(argv) {
   if (o.limit != null && !(Number.isInteger(o.limit) && o.limit > 0)) throw new Error('--limit must be a positive integer')
   if (o.maxUsd != null && !(o.maxUsd > 0)) throw new Error('--max-usd must be positive')
   if (!(o.totalCap > 0)) throw new Error('--total-cap must be positive')
+  if (!(Number.isInteger(o.concurrency) && o.concurrency >= 1 && o.concurrency <= 16)) throw new Error('--concurrency must be an integer from 1 to 16')
+  if (o.code != null && o.code !== 'baseline' && o.code !== 'branch') throw new Error('--code must be baseline or branch')
   for (const c of o.category || []) if (c !== NEGATIVE && !CATEGORIES.includes(c)) throw new Error(`unknown category ${c}`)
   for (const t of o.tier || []) if (!TIERS.includes(t)) throw new Error(`--tier must be ${TIERS.join(' or ')}`)
   if (o.importBoj) {
@@ -1019,8 +1024,10 @@ function catalogRunOf(all, { rows, meta, outDir, usdSpent }) {
     runId: path.basename(outDir), at: meta.startedAt, outDir: path.relative(ROOT, outDir).replace(/\\/g, '/'),
     set: [...sets].map((s) => label[s]).join('+'), problems: inSet.length,
     pass: inSet.filter((r) => r.judge.pass).length, judged: inSet.length, usd: usdSpent,
-    // 다른 FE 폴더(예: origin/main 워크트리)로 돈 실행은 개선 전 코드다
-    baseline: path.resolve(meta.feRoot || ROOT) !== ROOT,
+    // --code 로 정한 값이 우선이고, 없으면 다른 FE 폴더(예: origin/main 워크트리)로 돈 실행을 개선 전 코드로 본다
+    baseline: meta.code ? meta.code === 'baseline' : path.resolve(meta.feRoot || ROOT) !== ROOT,
+    feHead: meta.feHead || null,
+    aiHead: meta.aiHead || null,
     ids: inSet.map((r) => r.id),
   }
   return { run, rows: inSet }
@@ -1179,6 +1186,62 @@ async function importBoj(o) {
 
 // ---------- 실행 ----------
 
+// 폴더의 git 커밋(짧은 해시, 작업 폴더에 바뀐 파일이 있으면 +dirty). git 이 없으면 null
+function gitHead(dir) {
+  try {
+    const run = (args) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
+    return `${run(['rev-parse', '--short', 'HEAD'])}${run(['status', '--porcelain', '--untracked-files=no']) ? '+dirty' : ''}`
+  } catch {
+    return null
+  }
+}
+
+// 서버가 잠시 뒤 다시 하라고 거절한 경우(동시 실행, 요청 빈도, 대기열, 상류 호출 한도)는 같은 문제를 다시 돌린다
+const RETRY_CODES = new Set(['RUN_ACTIVE', 'RATE_LIMITED', 'QUEUE_FULL'])
+const MAX_RETRIES = 4
+
+/* 다시 시도할 거절이면 기다릴 초, 아니면 null. 마지막 API 거절과 실패한 작업의 오류를 본다 */
+export function retryDelayOf(r) {
+  if (!r || r.phase !== 'ended') return null
+  const trail = r.trail || []
+  for (let k = trail.length - 1; k >= 0; k--) {
+    const t = trail[k]
+    if (t.kind === 'apiError') return RETRY_CODES.has(t.code) ? t.retryAfterSec || 10 : null
+    if (t.kind === 'job' && t.status === 'failed') {
+      const e = t.error || {}
+      return RETRY_CODES.has(e.code) || e.retryAfterSec ? e.retryAfterSec || 10 : null
+    }
+  }
+  return null
+}
+
+/* 문제 하나를 페이지 하나에서 끝까지 돌리고 판정한 행을 돌려준다 */
+async function runOne(o, page, p, server) {
+  const problem = { statement: p.statement, samples: p.samples }
+  const row = { id: p.id, category: p.category ?? null, tier: p.tier ?? null, expected: { grade: p.expected.grade, views: p.expected.views }, result: null, audit: { status: 'skipped' }, error: null, retries: 0 }
+  try {
+    for (;;) {
+      row.result = await page.evaluate(([pr]) => window.__agmEval.runProblem(pr), [problem])
+      const wait = retryDelayOf(row.result)
+      if (wait == null || row.retries >= MAX_RETRIES) break
+      row.retries++
+      await sleep(Math.min(120, wait) * 1000)
+    }
+    const r = row.result
+    if (o.audit && r.phase === 'done' && (r.grade === 'NONE' || r.grade === 'PARTIAL') && r.versions.ir && r.versions.solution && r.versions.plan) {
+      row.audit = await page.evaluate(([pr, rr]) => window.__agmEval.audit(pr, rr), [problem, r])
+    }
+  } catch (e) {
+    row.error = e.message
+  }
+  const r = row.result
+  row.gatesPassed = !!(r && r.phase === 'done' && r.gates.A && r.gates.A.ok && r.gates.B && r.gates.B.ok && (!r.gates.C || r.gates.C.ok))
+  row.viewsMatch = !!(r && p.expected.views.every((v) => r.viewTypes.includes(v)))
+  row.cost = r && r.hash ? costsFor(readAudit(server.logDir), r.hash, row.audit && row.audit.runId) : { pipeline: { usd: 0, calls: [] }, audit: { usd: 0, calls: [] } }
+  row.judge = judgeRow(row)
+  return row
+}
+
 async function main() {
   const o = parseArgs(process.argv.slice(2))
   if (o.help) {
@@ -1213,6 +1276,7 @@ async function main() {
     console.log(`spend ledger: $${before.toFixed(4)} spent, $${left.toFixed(4)} left, this run up to $${o.maxUsd.toFixed(4)}`)
   }
   const command = `node scripts/ai-eval.mjs ${process.argv.slice(2).join(' ')}`.trim()
+  const heads = { fe: gitHead(o.feRoot), ai: gitHead(o.aiDir) }
   const byId = new Map(problems.map((p) => [p.id, p]))
 
   const startedAt = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
@@ -1240,44 +1304,54 @@ async function main() {
   try {
     vite = await startVite(o, secret)
     browser = await chromium.launch({ headless: true, ...(o.chromium ? { executablePath: o.chromium } : {}) })
-    const page = await browser.newPage()
-    page.on('pageerror', (e) => console.error(`[page] ${e.message}`))
-    await page.goto(`http://localhost:${o.port}/eval/harness.html`)
-    await page.waitForFunction(() => window.__agmEval && window.__agmEval.ready, null, { timeout: 60000 })
+    // 페이지마다 하네스(파이프라인과 sandbox)가 따로 돈다
+    const pages = []
+    for (let k = 0; k < Math.min(o.concurrency, problems.length); k++) {
+      const page = await browser.newPage()
+      page.on('pageerror', (e) => console.error(`[page ${k}] ${e.message}`))
+      await page.goto(`http://localhost:${o.port}/eval/harness.html`)
+      await page.waitForFunction(() => window.__agmEval && window.__agmEval.ready, null, { timeout: 60000 })
+      pages.push(page)
+    }
 
     for (const cfg of configs) {
       if (stoppedByCap) break
       const remaining = o.maxUsd - spent
       server = await startEvalServer(o, { label: cfg.label.replace(/[^\w.-]+/g, '_'), routingOverlay: cfg.routing, budgetUsd: remaining, secret, outDir })
-      console.log(`[${cfg.label}] eval server up (budget ${usd(remaining)}), ${problems.length} problem(s)`)
-      const rows = []
-      for (const p of problems) {
-        if (spent >= o.maxUsd) {
-          stoppedByCap = true
-          cfg.stoppedByCap = true
-          console.log(`[${cfg.label}] stopped: spent ${usd(spent)} reached --max-usd ${o.maxUsd}`)
-          break
-        }
-        const problem = { statement: p.statement, samples: p.samples }
-        const row = { id: p.id, category: p.category ?? null, tier: p.tier ?? null, expected: { grade: p.expected.grade, views: p.expected.views }, result: null, audit: { status: 'skipped' }, error: null }
-        try {
-          row.result = await page.evaluate(([pr]) => window.__agmEval.runProblem(pr), [problem])
-          const r = row.result
-          if (o.audit && r.phase === 'done' && (r.grade === 'NONE' || r.grade === 'PARTIAL') && r.versions.ir && r.versions.solution && r.versions.plan) {
-            row.audit = await page.evaluate(([pr, rr]) => window.__agmEval.audit(pr, rr), [problem, r])
+      console.log(`[${cfg.label}] eval server up (budget ${usd(remaining)}), ${problems.length} problem(s), concurrency ${pages.length}`)
+      const slots = new Array(problems.length).fill(null)
+      let next = 0
+      let inflight = 0
+      let finished = 0
+      const avgCost = () => (finished ? spent / finished : 0)
+      const worker = async (page) => {
+        for (;;) {
+          if (next >= problems.length || stoppedByCap) return
+          // 진행 중인 문제가 평균 금액만큼 더 쓴다고 보고 상한을 넘으면 더 꺼내지 않는다
+          if (spent + inflight * avgCost() >= o.maxUsd) {
+            if (!stoppedByCap) console.log(`[${cfg.label}] stopped: spent ${usd(spent)} with ${inflight} running reached --max-usd ${o.maxUsd}`)
+            stoppedByCap = true
+            cfg.stoppedByCap = true
+            return
           }
-        } catch (e) {
-          row.error = e.message
+          const i = next++
+          inflight++
+          let row
+          try {
+            row = await runOne(o, page, problems[i], server)
+          } finally {
+            inflight--
+          }
+          spent += row.cost.pipeline.usd + row.cost.audit.usd
+          finished++
+          slots[i] = row
+          const p = problems[i]
+          console.log(`[${cfg.label}] ${p.id}: ${verdictText(row)} (expected ${p.expected.grade}) pass=${row.judge.pass ? 'yes' : `no(${row.judge.reason})`}${row.retries ? ` retries=${row.retries}` : ''} audit=${auditText(row.audit)} cost=${usd(row.cost.pipeline.usd + row.cost.audit.usd)} total=${usd(spent)}`)
         }
-        const r = row.result
-        row.gatesPassed = !!(r && r.phase === 'done' && r.gates.A && r.gates.A.ok && r.gates.B && r.gates.B.ok && (!r.gates.C || r.gates.C.ok))
-        row.viewsMatch = !!(r && p.expected.views.every((v) => r.viewTypes.includes(v)))
-        row.cost = r && r.hash ? costsFor(readAudit(server.logDir), r.hash, row.audit && row.audit.runId) : { pipeline: { usd: 0, calls: [] }, audit: { usd: 0, calls: [] } }
-        spent += row.cost.pipeline.usd + row.cost.audit.usd
-        row.judge = judgeRow(row)
-        rows.push(row)
-        console.log(`[${cfg.label}] ${p.id}: ${verdictText(row)} (expected ${p.expected.grade}) pass=${row.judge.pass ? 'yes' : `no(${row.judge.reason})`} audit=${auditText(row.audit)} cost=${usd(row.cost.pipeline.usd + row.cost.audit.usd)} total=${usd(spent)}`)
       }
+      await Promise.all(pages.map(worker))
+      // 결과 행은 문제 순서대로 둔다
+      const rows = slots.filter(Boolean)
       cfg.rows = rows
       cfg.summary = summarize(rows)
       cfg.pass = passSummary(rows)
@@ -1300,7 +1374,8 @@ async function main() {
   const spend = spendSummary(allRows, { ledgerTotalUsd: ledgerAfter, totalCap: o.totalCap })
   const meta = {
     startedAt, dryRun: o.dryRun, problemsDir: o.problems, problemCount: problems.length, maxUsd: o.maxUsd, spentUsd: spent, stoppedByCap, audit: o.audit,
-    feRoot: o.feRoot, aiDir: o.aiDir, command, spend, baseline: results.length ? baselineOf(o, byId, results[0].rows) : null,
+    feRoot: o.feRoot, aiDir: o.aiDir, command, spend, code: o.code || null, feHead: heads.fe, aiHead: heads.ai,
+    concurrency: o.concurrency, baseline: results.length ? baselineOf(o, byId, results[0].rows) : null,
   }
   writeFileSync(path.join(outDir, 'results.json'), JSON.stringify({ meta, configs: results }, null, 2), 'utf8')
   writeFileSync(path.join(outDir, 'report.md'), `${renderReport(meta, results)}\n${renderSpend(spend)}`, 'utf8')

@@ -73,6 +73,8 @@ node scripts/ai-eval.mjs --dry-run
 | `--rescore <폴더>` | 없음 | 실행하지 않고 그 폴더의 `results.json` 을 지금의 통과 기준으로 다시 판정해 `rescore.md`, `rescored.json` 을 쓴다. 분류·난이도는 `--problems` 의 문제 파일에서 채운다 |
 | `--fe-root <폴더>` | 이 저장소 | Vite 루트로 쓸 FE 폴더. 이 도구의 하네스를 그 폴더의 `eval/` 에 복사한다 |
 | `--env-file <파일>` | `<--ai-dir>/.env` | 평가 서버에 넘길 키 파일(실제 실행만) |
+| `--concurrency <N>` | 1 | 헤드리스 페이지 N 개(1~16)가 공유 대기열에서 문제를 하나씩 가져가 동시에 돌린다. 결과 행은 문제 순서대로 둔다. 진행 중인 문제가 지금까지의 문제당 평균만큼 더 쓴다고 보고 `--max-usd` 를 넘으면 더 꺼내지 않는다. 서버가 `RUN_ACTIVE`, `RATE_LIMITED`, `QUEUE_FULL` 로 거절하거나 작업이 `Retry-After` 와 함께 실패하면 그 시간(없으면 10초, 최대 120초) 뒤 같은 문제를 4번까지 다시 돌린다. 평가 서버의 같은 IP 동시 실행 수는 `allgomath-ai/config/eval/guard.yml` 의 `limits.concurrency.runsPerIp` 다 |
+| `--code <baseline,branch>` | 자동 | 카탈로그에 적을 코드 구분. 없으면 `--fe-root` 가 이 저장소가 아닐 때 개선 전(baseline)으로 본다 |
 | `--import-boj <번호,...>` | 없음 | 실행하지 않고 백준 문제를 받아 `eval/problems/boj-<번호>.json` 을 만든다. `--category`(하나)와 `--tier`(하나)가 필요하다. 아래 "백준 문제 가져오기" |
 | `--catalog <파일>` | `../docs/ai-eval-catalog.md` | 실제 실행(과 실제 실행 결과의 `--rescore`)이 끝나면 생성 구간을 다시 쓸 카탈로그 문서 |
 | `--no-catalog` | 갱신함 | 카탈로그 문서와 `eval/out/catalog.json` 을 갱신하지 않는다 |
@@ -120,7 +122,7 @@ node scripts/ai-eval.mjs --import-boj 1003,9095 --category dp-1d --tier easy
   - 최상위: `updatedAt`, `categories[]`, `negative`, `problems[]`, `runs[]`.
   - `categories[]`: id, content, topFailure, 그리고 세트별 `main`·`aux` 에 pass, total, run, prev(이번 갱신 직전의 통과 수), first(`{ runId, at, pass, n }`, 그 유형·세트 문제가 처음 들어간 실행).
   - `problems[]`: id, set, url, title, tier, category, summary, expectedViews, expectedGrade, last, history. `history` 는 그 문제를 포함한 실행마다의 `{ runId, at, pass, stage, code }` 를 시각 순으로 담고, `last` 는 그 마지막 항목이다.
-  - `runs[]`: runId, at, outDir, set, problems, pass, judged, usd, baseline(다른 FE 폴더(`--fe-root`)로 돈 개선 전 코드 실행이면 true), ids(그 실행에 들어간 문제 id).
+  - `runs[]`: runId, at, outDir, set, problems, pass, judged, usd, baseline(개선 전 코드 실행이면 true, `--code` 참고), ids(그 실행에 들어간 문제 id), feHead·aiHead(시작할 때 `--fe-root`, `--ai-dir` 의 git 커밋, 바뀐 파일이 있으면 `+dirty`).
 - `--catalog` 문서의 `<!-- generated:start -->` 와 `<!-- generated:end -->` 사이: 개선 추이(실행마다 통과율과, 같은 문제 묶음을 돌린 직전 실행 대비 통과에서 실패·실패에서 통과로 바뀐 수), 유형별 결과(처음 실행 대비 포함), 주 세트(백준)·보조 세트(직접 쓴 문제)의 문제별 결과, 실행 기록.
 - `--rebuild-catalog [폴더,...]`: 실행하지 않고, `catalog.json` 의 `runs[].outDir` 과 인자로 준 결과 폴더를 시각 순으로 다시 읽어 카탈로그를 처음부터 만든다. 판정은 지금의 통과 기준으로 한다.
 

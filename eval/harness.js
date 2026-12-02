@@ -103,6 +103,19 @@ function viewStatsOf(envelopes) {
 function recordingApi(base) {
   const trail = []
   const seen = new Set()
+  // 모든 API 호출의 거절(상태, 코드, Retry-After)을 trail 에 남긴다. 도구가 다시 시도할지 정하는 데 쓴다
+  const guarded = {}
+  for (const [k, f] of Object.entries(base)) {
+    guarded[k] = typeof f !== 'function' ? f : async (...args) => {
+      try {
+        return await f(...args)
+      } catch (e) {
+        if (e instanceof AiApiError) trail.push({ kind: 'apiError', method: k, status: e.status, code: e.code || null, retryAfterSec: e.retryAfterSec || null })
+        throw e
+      }
+    }
+  }
+  base = guarded
   const api = {
     ...base,
     async requestStage(hash, stage, body) {

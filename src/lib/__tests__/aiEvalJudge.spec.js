@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { judgeRow, passSummary, compareRuns, ledgerTotal, collectCodes, mergeCatalog, renderCatalog, trendRows } from '../../../scripts/ai-eval.mjs'
+import { judgeRow, passSummary, compareRuns, ledgerTotal, collectCodes, mergeCatalog, renderCatalog, trendRows, retryDelayOf } from '../../../scripts/ai-eval.mjs'
 
 const NO_COST = { pipeline: { usd: 0, calls: [] }, audit: { usd: 0, calls: [] } }
 
@@ -92,6 +92,14 @@ describe('ai-eval pass criteria', () => {
     const md = renderCatalog(c2)
     expect(md).toContain('[1003](https://www.acmicpc.net/problem/1003)')
     expect(md).toContain('| neg-1 | N | 쉬움 | - | NONE | 미실행 |')
+  })
+
+  it('retries only runs that ended on a busy or rate limited server', () => {
+    const ended = (trail) => ({ phase: 'ended', trail })
+    expect(retryDelayOf(ended([{ kind: 'apiError', code: 'RUN_ACTIVE', status: 409, retryAfterSec: 3 }]))).toBe(3)
+    expect(retryDelayOf(ended([{ kind: 'job', status: 'failed', error: { code: 'UPSTREAM_ERROR', retryAfterSec: 20 } }]))).toBe(20)
+    expect(retryDelayOf(ended([{ kind: 'apiError', code: 'REPAIR_LIMIT', status: 429 }]))).toBe(null)
+    expect(retryDelayOf({ phase: 'done', trail: [{ kind: 'apiError', code: 'RATE_LIMITED' }] })).toBe(null)
   })
 
   it('counts pass to fail and fail to pass against the previous run of the same problem ids', () => {
