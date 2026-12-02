@@ -124,6 +124,29 @@ describe('useAiPipeline with the fake server', () => {
     expect([p.state.phase, p.state.end.title, p.quota.remaining]).toEqual(['ended', '오늘 새 문제 한도를 다 썼습니다', 0])
   }, 60000)
 
+  it('keeps a finished result when leaving for the input screen and reopens it without a server call', async () => {
+    const p = pipelineFor('ok')
+    await p.start(problem)
+    const hash = p.state.hash
+    p.leave()
+    expect([p.state.phase, p.state.envelopes.length, p.kept.length]).toEqual(['input', 0, 1])
+    expect(p.reopen(p.kept[0].id)).toBe(true)
+    expect([p.state.phase, p.state.hash, p.state.envelopes.length, p.kept.length]).toEqual(['done', hash, 3, 0])
+    expect(p.state.gates.C.ok).toBe(true)
+  }, 30000)
+
+  it('runs the verified solution on a custom input and returns its output, brute check and trace', async () => {
+    const p = pipelineFor('ok')
+    await p.start(problem)
+    const r = await p.runCustom('4\n3 -1 2 -5\n')
+    expect([r.status, r.stdout.trim(), r.brute.same]).toEqual(['ok', '4', true])
+    expect(r.envelope.frames.length).toBeGreaterThan(0)
+    const bad = await p.runCustom('not a number')
+    expect(bad.envelope).toBeNull()
+    p.leave()
+    expect(await p.runCustom('1\n1\n')).toBeNull()
+  }, 30000)
+
   it('flags a solution without loops or self calls as having no state', () => {
     expect(preVerdict('const a = 1;\nconsole.log(a + 1);')).toEqual({ noState: true, scale: false })
     expect(preVerdict(DEMO.solution.code).noState).toBe(false)

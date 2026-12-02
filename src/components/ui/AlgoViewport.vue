@@ -38,6 +38,7 @@ defineExpose({ canvasHost })
       <div class="expr"><slot name="expr" /></div>
       <div class="right"><slot name="bar-right" /></div>
     </div>
+    <slot name="notice" />
     <div ref="canvasHost" class="vp-canvas grab" :class="{ tall: size === 'tall' }" role="img" :aria-label="ariaLabel" @pointerdown.capture="dismissHint">
       <slot />
       <transition name="hintfade">

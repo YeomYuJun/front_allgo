@@ -9,7 +9,7 @@ import Tabs from './ui/Tabs.vue'
 import CodeBlock from './ui/CodeBlock.vue'
 import Stepper from './ui/Stepper.vue'
 import StatusPill from './ui/StatusPill.vue'
-import { useAiPipeline, MAX_REPAIRS } from '../composables/useAiPipeline.js'
+import { useAiPipeline, MAX_REPAIRS, KEEP_RESULTS, CUSTOM_INPUT_MAX } from '../composables/useAiPipeline.js'
 import { useLabHotkeys } from '../composables/useLabHotkeys.js'
 import { aiApi, createAiApi } from '../services/aiApi.js'
 import { createFrameLab } from '../lib/frameLab.js'
@@ -98,6 +98,7 @@ function start() {
   lang.value = 'js'
   feedback.open = false
   feedback.sent = false
+  resetCustom()
   pipe.start({
     statement: form.statement,
     samples: form.samples.map((s) => ({ input: s.input, output: s.output })),
@@ -105,9 +106,21 @@ function start() {
   })
 }
 
+// 입력 화면으로 나간다. 완료한 결과는 pipe.kept 에 남아 "최근 결과" 에서 다시 열 수 있다
 function backToInput(withNewSample = false) {
-  pipe.cancel()
+  resetCustom()
+  pipe.leave()
   if (withNewSample) addSample()
+}
+
+const kept = pipe.kept
+function reopenResult(id) {
+  resetCustom()
+  if (!pipe.reopen(id)) return
+  tab.value = 'statement'
+  lang.value = S.python.state === 'ok' ? lang.value : 'js'
+  feedback.open = false
+  feedback.sent = false
 }
 
 // ---------- 진행 ----------
@@ -175,6 +188,51 @@ let renderer = null
 
 const canReplay = computed(() => S.phase === 'done' && S.envelopes.length > 0)
 
+// ---------- 직접 입력 실행 ----------
+// 검증된 풀이를 사용자가 넣은 입력으로 같은 sandbox 에서 돌린다. 실행 기록이 만들어지면 재생 목록 끝에 붙는다
+const custom = reactive({ input: '', busy: false, result: null, envelope: null })
+const CUSTOM_STATUS = {
+  error: '실행 중 오류가 났습니다',
+  timeout: '시간 안에 끝나지 않았습니다',
+  recursion: '재귀 한도를 넘었습니다',
+  'output-limit': '출력이 1MB 를 넘었습니다',
+  crashed: '실행 영역이 응답하지 않았습니다',
+  unavailable: '실행 환경을 불러오지 못했습니다',
+}
+const CUSTOM_TRACE_WHY = {
+  frames: '이 입력은 실행 기록이 프레임 상한을 넘어 재생에 넣지 않았습니다.',
+  timeout: '이 입력은 기록을 만드는 실행이 시간 안에 끝나지 않아 재생에 넣지 않았습니다.',
+  schema: '이 입력에서는 기록이 뷰의 크기나 형식을 벗어나 재생에 넣지 않았습니다.',
+  run: '이 입력에서는 기록을 만드는 실행이 풀이와 같은 출력을 내지 못해 재생에 넣지 않았습니다.',
+  empty: '이 입력에서는 기록할 단계가 없었습니다.',
+}
+const replayList = computed(() => (custom.envelope ? [...S.envelopes, custom.envelope] : S.envelopes))
+const isCustomSample = computed(() => !!custom.envelope && sample.value === S.envelopes.length)
+
+function resetCustom() {
+  custom.busy = false
+  custom.result = null
+  custom.envelope = null
+  if (sample.value >= S.envelopes.length) sample.value = 0
+}
+
+async function runCustomInput() {
+  if (custom.busy || !custom.input.trim()) return
+  custom.busy = true
+  custom.result = null
+  const wasCustom = isCustomSample.value
+  try {
+    const r = await pipe.runCustom(custom.input)
+    if (!r) return
+    custom.result = r
+    custom.envelope = r.envelope
+    if (r.envelope) chooseSample(S.envelopes.length)
+    else if (wasCustom) chooseSample(0)
+  } finally {
+    custom.busy = false
+  }
+}
+
 function mountLab(el) {
   renderer = createGenericRenderer()
   lab = createFrameLab(el, {
@@ -186,7 +244,7 @@ function mountLab(el) {
       if (s.phase === 'done' && s.total > 0) pipe.reportReplay('completed')
     },
   })
-  lab.setTrace(S.envelopes[sample.value] || S.envelopes[0])
+  lab.setTrace(replayList.value[sample.value] || S.envelopes[0])
 }
 
 function unmountLab() {
@@ -203,6 +261,7 @@ watch(canvasRef, (el, old) => {
 })
 
 watch(() => S.envelopes, (envs) => {
+  replayStarted = false
   if (!envs.length) return
   const focus = S.plan && Number.isInteger(S.plan.focusSample) ? S.plan.focusSample : 0
   sample.value = Math.min(Math.max(0, focus), envs.length - 1)
@@ -211,7 +270,7 @@ watch(() => S.envelopes, (envs) => {
 
 function chooseSample(i) {
   sample.value = i
-  if (lab) lab.setTrace(S.envelopes[i])
+  if (lab) lab.setTrace(replayList.value[i])
 }
 
 let replayStarted = false
@@ -250,7 +309,8 @@ const vpTitle = computed(() => {
   if (!canReplay.value) return S.phase === 'running' ? '시각화 준비 중' : '시각화'
   const line = stat.value.line
   const note = Number.isInteger(line) ? S.notes.find((n) => n.afterLine === line) : null
-  return note ? note.text : `예제 ${sample.value + 1} 실행 기록`
+  if (note) return note.text
+  return isCustomSample.value ? '내 입력 실행 기록' : `예제 ${sample.value + 1} 실행 기록`
 })
 
 const highlightLine = computed(() => (Number.isInteger(stat.value.line) && stat.value.line > 0 ? stat.value.line : null))
@@ -262,6 +322,7 @@ const tabOptions = computed(() => [
   { value: 'statement', label: '문제 원문' },
   { value: 'code', label: '풀이 코드', count: lang.value === 'py' ? 'PY' : 'JS' },
   { value: 'samples', label: '예제', count: S.problem ? S.problem.samples.length : 0 },
+  ...(S.phase === 'done' && S.solution ? [{ value: 'custom', label: '직접 실행' }] : []),
 ])
 const langOptions = [{ value: 'js', label: 'JavaScript' }, { value: 'py', label: 'Python' }]
 
@@ -379,7 +440,7 @@ function toggleKind(k) {
   else feedback.kinds.push(k)
 }
 const feedbackContext = computed(() => ({
-  sample: canReplay.value ? sample.value : null,
+  sample: canReplay.value && !isCustomSample.value ? sample.value : null,
   frame: canReplay.value && Number.isInteger(stat.value.frame) ? stat.value.frame : null,
   viewTypes: S.phase === 'done' && S.plan && Array.isArray(S.plan.views) ? S.plan.views.map((v) => v.type) : null,
   grade: S.phase === 'done' ? S.grade : null,
@@ -421,6 +482,7 @@ function panelNo(key) {
   const order = ['problem', 'understood', 'history', 'next'].filter((k) => panels.value[k])
   return String(order.indexOf(key) + 1).padStart(2, '0')
 }
+const GRADE_LABEL = { FULL: '전체 기록', PARTIAL: '일부 기록', NONE: '코드만' }
 
 onBeforeUnmount(() => {
   if (clock) clearInterval(clock)
@@ -524,9 +586,9 @@ onBeforeUnmount(() => {
             <AlgoViewport v-else class="ap-vp" :class="{ big: expanded }" aria-label="실행 기록 시각화">
               <template #expr><span class="vp-title">{{ vpTitle }}</span></template>
               <template #bar-right>
-                <div v-if="canReplay && S.envelopes.length > 1" class="seg" role="group" aria-label="예제 선택">
-                  <button v-for="(e, i) in S.envelopes" :key="i" type="button" :class="{ on: sample === i }"
-                    :aria-pressed="sample === i" @click="chooseSample(i)">예제 {{ i + 1 }}</button>
+                <div v-if="canReplay && replayList.length > 1" class="seg" role="group" aria-label="예제 선택">
+                  <button v-for="(e, i) in replayList" :key="i" type="button" :class="{ on: sample === i }"
+                    :aria-pressed="sample === i" @click="chooseSample(i)">{{ i < S.envelopes.length ? `예제 ${i + 1}` : '내 입력' }}</button>
                 </div>
                 <button v-if="canReplay" type="button" class="iconbtn" :aria-label="expanded ? '원래 크기로' : '크게 보기'" @click="expanded = !expanded">
                   <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -535,15 +597,18 @@ onBeforeUnmount(() => {
                   </svg>
                 </button>
               </template>
-              <div v-if="S.grade === 'PARTIAL' && canReplay" class="ap-banner">
-                <b>PARTIAL</b>{{ S.reasons.map((r) => r.detail).join(' ') || '일부만 기록했습니다.' }}
-                <span v-if="S.notShown.length">보이지 않는 것: {{ S.notShown.join(', ') }}</span>
-              </div>
+              <template v-if="S.grade === 'PARTIAL' && canReplay" #notice>
+                <div class="ap-banner">
+                  <b>PARTIAL</b><p>{{ S.reasons.map((r) => r.detail).join(' ') || '일부만 기록했습니다.' }}</p>
+                  <span v-if="S.notShown.length">보이지 않는 것: {{ S.notShown.join(', ') }}</span>
+                </div>
+              </template>
               <canvas v-if="canReplay" ref="canvasRef"></canvas>
               <div v-else class="ap-skel">
                 <div class="board" aria-hidden="true"><span v-for="i in 25" :key="i"></span></div>
                 <div class="cap">풀이를 검사하고 있습니다. 끝나면 여기서 실행 기록을 재생합니다.</div>
               </div>
+              <div v-if="canReplay && !stat.frame" class="ap-idle">재생 전 상태입니다. Play 나 Step 을 누르면 첫 단계부터 그립니다.</div>
               <template v-if="canReplay" #status>
                 <div class="st-line">
                   <span>프레임 <b>{{ stat.frame || 0 }}</b> / <b>{{ stat.total || 0 }}</b></span>
@@ -619,6 +684,37 @@ onBeforeUnmount(() => {
                     </template>
                   </template>
 
+                  <template v-else-if="value === 'custom'">
+                    <Hint>검증된 풀이 코드를 아래 입력으로 이 브라우저의 격리된 영역에서 실행합니다. 입력은 서버로 보내지 않고, 새 문제 횟수도 줄지 않습니다.</Hint>
+                    <div class="ap-ex">
+                      <div>
+                        <div class="k"><label for="ap-custom-in">입력</label></div>
+                        <textarea id="ap-custom-in" v-model="custom.input" class="ap-ta mono" :maxlength="CUSTOM_INPUT_MAX"
+                          placeholder="예제와 같은 형식으로 입력을 적어 주세요."></textarea>
+                      </div>
+                      <div>
+                        <div class="k">풀이 출력</div>
+                        <pre v-if="custom.result && custom.result.status === 'ok'">{{ custom.result.stdout }}</pre>
+                        <pre v-else-if="custom.result" class="bad">{{ CUSTOM_STATUS[custom.result.status] || '실행하지 못했습니다' }}{{ custom.result.error && custom.result.error.message ? `\n${custom.result.error.name || ''}: ${custom.result.error.message}` : '' }}</pre>
+                        <pre v-else class="dim">{{ custom.busy ? '실행 중' : '아직 실행하지 않았습니다' }}</pre>
+                      </div>
+                    </div>
+                    <div class="row">
+                      <AppButton variant="ghost" :disabled="custom.busy || !custom.input.trim()" @click="runCustomInput">{{ custom.busy ? '실행 중' : '실행' }}</AppButton>
+                    </div>
+                    <template v-if="custom.result && custom.result.status === 'ok'">
+                      <Hint v-if="custom.result.brute && custom.result.brute.same === true" class="ok">확인용 완전탐색 코드도 같은 답을 냈습니다.</Hint>
+                      <template v-else-if="custom.result.brute && custom.result.brute.same === false">
+                        <Hint class="bad">확인용 완전탐색 코드는 다른 답을 냈습니다. 입력이 문제의 조건을 지키는지 확인해 주세요.</Hint>
+                        <div class="ap-ex"><div><div class="k">완전탐색 출력</div><pre>{{ custom.result.brute.stdout }}</pre></div></div>
+                      </template>
+                      <Hint v-else-if="custom.result.brute">확인용 완전탐색 코드는 이 입력에서 시간 안에 끝나지 않아 대조하지 못했습니다.</Hint>
+                      <Hint v-if="custom.result.envelope">위 재생 영역의 예제 선택에 "내 입력" 을 추가했습니다.</Hint>
+                      <Hint v-else-if="custom.result.traceWhy" class="warn">{{ CUSTOM_TRACE_WHY[custom.result.traceWhy] }}</Hint>
+                    </template>
+                    <Hint>입력 형식과 범위는 검사하지 않습니다. 문제의 조건을 벗어난 입력의 출력은 의미가 없습니다.</Hint>
+                  </template>
+
                   <template v-else>
                     <div v-for="(s, i) in (S.problem ? S.problem.samples : [])" :key="i" class="ap-ex">
                       <div><div class="k">예제 입력 {{ i + 1 }}</div><pre>{{ s.input }}</pre></div>
@@ -651,7 +747,20 @@ onBeforeUnmount(() => {
               <Hint v-if="S.notice">직전 실행이 비정상적으로 끝났습니다. 같은 문제를 다시 시작하기 전에 다른 탭을 닫아 메모리를 확보해 주세요.</Hint>
             </div>
           </ControlPanel>
-          <ControlPanel number="02" title="지원하지 않는 문제">
+          <ControlPanel v-if="kept.length" number="02" title="최근 결과">
+            <div class="col">
+              <Hint>이 탭에서 만든 결과를 최근 {{ KEEP_RESULTS }}개까지 그대로 다시 엽니다. 서버 요청과 새 문제 횟수는 쓰지 않습니다. 탭을 닫거나 새로 고치면 지워집니다.</Hint>
+              <div v-for="k in kept" :key="k.id" class="ap-kept">
+                <div class="t">
+                  <span v-if="k.number" class="no">{{ k.number }}</span>
+                  <b>{{ k.title || k.summary || '제목 없는 문제' }}</b>
+                  <span class="g">{{ GRADE_LABEL[k.grade] || '' }}</span>
+                </div>
+                <AppButton variant="ghost" @click="reopenResult(k.id)">다시 열기</AppButton>
+              </div>
+            </div>
+          </ControlPanel>
+          <ControlPanel :number="kept.length ? '03' : '02'" title="지원하지 않는 문제">
             <Hint>채점기와 주고받는 인터랙티브 문제, 그림이 핵심인 문제는 시작하지 않거나 결과가 부정확합니다.</Hint>
           </ControlPanel>
         </template>
@@ -735,7 +844,7 @@ onBeforeUnmount(() => {
                 </div>
               </template>
               <template v-else>
-                <Hint>다른 문제를 넣거나, 풀이 코드 탭에서 Python 번역을 볼 수 있습니다.</Hint>
+                <Hint>풀이 코드 탭에서 Python 번역을, 직접 실행 탭에서 다른 입력의 출력을 볼 수 있습니다. 새 문제로 가도 이 결과는 입력 화면의 최근 결과에서 다시 열 수 있습니다.</Hint>
                 <AppButton variant="ghost" class="start" @click="backToInput()">새 문제</AppButton>
               </template>
             </div>
@@ -780,9 +889,18 @@ onBeforeUnmount(() => {
 .seg button.on{color:var(--acc);border-color:color-mix(in srgb,var(--acc) 40%,transparent);background:var(--acc-ghost);}
 .iconbtn{display:inline-grid;place-items:center;width:34px;height:34px;flex:none;border:1px solid var(--line-2);border-radius:var(--r-ctrl);color:var(--fg-dim);background:transparent;cursor:pointer;}
 .iconbtn:hover{color:var(--acc);border-color:var(--acc);}
-.ap-banner{position:absolute;top:0;left:0;right:0;z-index:2;padding:9px 18px;border-bottom:1px solid color-mix(in srgb,var(--warn) 30%,transparent);background:var(--warn-ghost);font-size:13px;color:var(--fg);display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;}
+.ap-banner{padding:10px 18px;border-bottom:1px solid color-mix(in srgb,var(--warn) 30%,transparent);background:var(--warn-ghost);font-size:13px;line-height:1.6;color:var(--fg);display:flex;flex-direction:column;gap:4px;}
 .ap-banner b{font-family:var(--mono);font-size:11px;color:var(--warn);font-weight:400;letter-spacing:.06em;}
+.ap-banner p{margin:0;}
 .ap-banner span{color:var(--fg-mute);font-size:12px;}
+.ap-idle{position:absolute;left:0;right:0;bottom:14px;z-index:2;text-align:center;font-size:12px;color:var(--fg-mute);pointer-events:none;}
+.ap-kept{display:flex;align-items:center;justify-content:space-between;gap:10px;border:1px solid var(--line);border-radius:var(--r-ctrl);padding:10px 12px;}
+.ap-kept .t{display:flex;align-items:baseline;gap:8px;min-width:0;font-size:13px;color:var(--fg-dim);}
+.ap-kept .t b{font-weight:600;color:var(--fg);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.ap-kept .no{font-family:var(--mono);font-size:12px;color:var(--acc);flex:none;}
+.ap-kept .g{font-size:12px;color:var(--fg-mute);flex:none;}
+.ap-ex pre.bad{color:var(--danger);border-color:color-mix(in srgb,var(--danger) 35%,transparent);}
+.ap-ex pre.dim{color:var(--fg-mute);}
 .ap-skel{position:absolute;inset:0;display:grid;place-items:center;}
 .ap-skel .board{display:grid;grid-template-columns:repeat(5,52px);gap:6px;}
 .ap-skel .board span{height:52px;border-radius:6px;background:var(--panel-2);}

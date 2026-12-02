@@ -15,9 +15,26 @@ import map from './map.js'
 import scalars from './scalars.js'
 import intervals from './intervals.js'
 import log from './log.js'
-import { fmt } from './style.js'
+import { fmt, leftText, sans, fgMute, TITLE_H } from './style.js'
 
 export const SNAPSHOT_EVERY = 256
+
+export const EMPTY_TEXT = '아직 값이 없습니다'
+
+/* 그릴 내용이 없는 상태인지. 배열과 격자는 빈 칸을 그리므로 해당하지 않는다 */
+export function isEmptyState(type, st) {
+  switch (type) {
+    case 'map': return st.entries.size === 0 && st.tags.size === 0
+    case 'scalars': return st.vars.size === 0
+    case 'stack':
+    case 'queue': return st.items.length === 0
+    case 'heap': return st.size === 0
+    case 'graph':
+    case 'tree': return st.nodes.size === 0
+    case 'intervals': return st.items.size === 0 && st.sweep === null
+    default: return false
+  }
+}
 
 export const VIEW_MODULES = { array1d, array2d, graph, tree, stack, queue, heap, map, scalars, intervals, log }
 
@@ -132,7 +149,12 @@ export function createGenericRenderer() {
         if (!mod.draw || !box || box.w < 8 || box.h < 8) continue
         ctx.save()
         ctx.beginPath(); ctx.rect(box.x, box.y, box.w, box.h); ctx.clip()
-        mod.draw(ctx, box, d, states.get(d.id), { layout: c.layouts.get(d.id), ops, k: head })
+        const st = states.get(d.id)
+        mod.draw(ctx, box, d, st, { layout: c.layouts.get(d.id), ops, k: head })
+        // 제목만 남는 빈 뷰에는 비어 있다는 글을 적는다
+        if (isEmptyState(d.type, st) && box.h >= TITLE_H + 20) {
+          leftText(ctx, EMPTY_TEXT, box.x, box.y + TITLE_H + 10, box.w, fgMute(), sans(12))
+        }
         ctx.restore()
       }
     },

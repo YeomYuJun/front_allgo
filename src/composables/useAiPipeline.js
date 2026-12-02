@@ -1,9 +1,10 @@
-import { reactive } from 'vue'
+import { reactive, toRaw, markRaw } from 'vue'
 import { aiApi, pollJob, gateSignals, AiApiError } from '../services/aiApi.js'
 import { createSandboxRunner, consumeAbnormalExit } from '../lib/sandbox/host.js'
 import { runFormatGate } from '../lib/gates/formatGate.js'
-import { runSolutionGate, parseJs, compareOutput } from '../lib/gates/solutionGate.js'
-import { runTraceGate } from '../lib/gates/traceGate.js'
+import { runSolutionGate, parseJs, compareOutput, judgeOutputs, maxRunTimeout, EXAMPLE_TIMEOUT_MS } from '../lib/gates/solutionGate.js'
+import { runTraceGate, tracerPrelude } from '../lib/gates/traceGate.js'
+import { validateTrace } from '../lib/tracer/schema.js'
 import { runTranslationGate } from '../lib/gates/translationGate.js'
 
 // AI Problem Lab 단계 상태기(docs/10 2절). 서버에는 단계 요청과 작업 조회만 하고,
@@ -14,6 +15,10 @@ const STRESS_FRESH = 200
 const STRESS_CACHED = 50
 // 서버가 RUN_ACTIVE 로 거절하면(직전 실행의 작업이 아직 도는 중) 다시 요청하는 횟수
 const ACTIVE_RETRIES = 12
+// 입력 화면으로 나간 뒤에도 다시 열 수 있게 들고 있는 완료 결과 수(이 탭의 메모리에만 둔다)
+export const KEEP_RESULTS = 3
+// 직접 입력 실행이 받는 입력 길이
+export const CUSTOM_INPUT_MAX = 100000
 
 class Cancelled extends Error {}
 
@@ -170,6 +175,9 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
   let sandbox = runner
   let cached = {}
   let replayReported = false
+  // 완료한 실행의 상태 사본. 최신이 앞이다
+  const kept = reactive([])
+  let keptSeq = 0
 
   state.notice = consumeAbnormalExit()
 
@@ -587,6 +595,85 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
     Object.assign(state, { ...initial(), notice: state.notice })
   }
 
+  /* 입력 화면으로 나간다. 완료한 실행은 kept 에 넣어 reopen 으로 다시 열 수 있게 한다 */
+  function leave() {
+    if (state.phase === 'done') {
+      const snap = { ...toRaw(state) }
+      // 진행 중이던 Python 대조는 나가면서 끊기므로 다시 요청할 수 있는 상태로 둔다
+      if (snap.python && snap.python.state === 'loading') snap.python = { ...snap.python, state: 'idle' }
+      const p = snap.problem || {}
+      const same = kept.findIndex((k) => k.hash === snap.hash)
+      if (same >= 0) kept.splice(same, 1)
+      kept.unshift({
+        id: ++keptSeq,
+        hash: snap.hash,
+        number: p.number || null,
+        title: p.title || null,
+        summary: snap.ir && snap.ir.restatement ? String(snap.ir.restatement).slice(0, 80) : String(p.statement || '').slice(0, 80),
+        grade: snap.grade,
+        snap: markRaw(snap),
+      })
+      if (kept.length > KEEP_RESULTS) kept.length = KEEP_RESULTS
+    }
+    cancel()
+  }
+
+  /* kept 의 결과를 서버 호출과 재검사 없이 다시 연다 */
+  function reopen(id) {
+    const at = kept.findIndex((k) => k.id === id)
+    if (at < 0) return false
+    const [k] = kept.splice(at, 1)
+    gen++
+    cached = {}
+    replayReported = true
+    Object.assign(state, initial(), k.snap, { notice: state.notice })
+    return true
+  }
+
+  /*
+   * 완료한 실행의 검증된 풀이를 사용자가 넣은 입력으로 sandbox 에서 실행한다. 서버로 보내는 것은 없다.
+   * 반환: { status, stdout, error, timeMs, brute, envelope, traceWhy }
+   * brute: 완전탐색 대조 결과({ status, stdout, same }) 또는 null(완전탐색 없음)
+   * envelope: 같은 입력의 실행 기록. 만들지 못하면 null 이고 traceWhy 에 사유가 든다
+   */
+  async function runCustom(input) {
+    if (state.phase !== 'done' || !state.solution) return null
+    const my = gen
+    const stdin = String(input == null ? '' : input).slice(0, CUSTOM_INPUT_MAX)
+    const seed = `${state.hash}:custom`
+    const sol = await run('js', { code: state.solution.code, stdin, timeoutMs: maxRunTimeout(state.ir), seed })
+    if (my !== gen) return null
+    const out = { status: sol.status, stdout: sol.stdout, error: sol.error, timeMs: sol.timeMs, brute: null, envelope: null, traceWhy: null }
+    if (sol.status !== 'ok') return out
+
+    if (state.brute && state.brute.code) {
+      const b = await run('js', { code: state.brute.code, stdin, timeoutMs: EXAMPLE_TIMEOUT_MS, seed })
+      if (my !== gen) return null
+      if (b.status !== 'ok') out.brute = { status: b.status, stdout: '', same: null }
+      else {
+        const j = await judgeOutputs({ ir: state.ir, run, checker: state.brute.checker || null, input: stdin, reference: b.stdout, actual: sol.stdout })
+        if (my !== gen) return null
+        out.brute = { status: 'ok', stdout: b.stdout, same: j.ok }
+      }
+    }
+
+    const C = state.gates.C
+    if (!C || !C.ok || !C.code) return out
+    const traced = await run('js', {
+      code: C.code, stdin, timeoutMs: EXAMPLE_TIMEOUT_MS, seed,
+      prelude: tracerPrelude({ sample: state.envelopes.length }),
+    })
+    if (my !== gen) return null
+    const env = traced.extra && !traced.extra.collectError ? traced.extra : null
+    if (env && env.violation) out.traceWhy = env.violation.code === 'FRAME_LIMIT' || env.violation.code === 'TRACE_TOO_LARGE' ? 'frames' : 'schema'
+    else if (traced.status === 'timeout') out.traceWhy = 'timeout'
+    else if (traced.status !== 'ok' || !env || traced.stdout !== sol.stdout) out.traceWhy = 'run'
+    else if (!env.frames.length) out.traceWhy = 'empty'
+    else if (validateTrace(env).length || (env.meta.verify || []).some((r) => !r.ok)) out.traceWhy = 'schema'
+    else out.envelope = env
+    return out
+  }
+
   // ---------- 언어 탭: Python 번역과 게이트 D ----------
   async function requestPython() {
     const py = state.python
@@ -660,5 +747,5 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
     sandbox = null
   }
 
-  return { state, quota, refreshQuota, start, correct, cancel, requestPython, reportReplay, sendFeedback, dispose }
+  return { state, quota, kept, refreshQuota, start, correct, cancel, leave, reopen, runCustom, requestPython, reportReplay, sendFeedback, dispose }
 }
