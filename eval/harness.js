@@ -116,20 +116,30 @@ function recordingApi(base) {
     }
   }
   base = guarded
+  // 작업마다 접수 시각. 완료를 본 시각과의 차이를 ms 로 남긴다(폴링 간격 단위, 서버 대기열 시간 포함)
+  const startedAt = new Map()
+  const markJobs = (r) => {
+    for (const j of (r && r.jobs) || []) if (j && j.jobId && !startedAt.has(j.jobId)) startedAt.set(j.jobId, performance.now())
+    return r
+  }
   const api = {
     ...base,
+    async intake(...args) {
+      return markJobs(await base.intake(...args))
+    },
     async requestStage(hash, stage, body) {
-      const r = await base.requestStage(hash, stage, body)
+      const r = markJobs(await base.requestStage(hash, stage, body))
       trail.push({ kind: 'request', stage, mode: body.mode, failure: plain(body.failure), basedOn: plain(body.basedOn), jobs: r.jobs.map((j) => ({ jobId: j.jobId, task: j.task, model: j.model })) })
       return r
     },
     async getJob(jobId) {
+      if (!startedAt.has(jobId)) startedAt.set(jobId, performance.now())
       const j = await base.getJob(jobId)
       if ((j.status === 'done' || j.status === 'failed') && !seen.has(jobId)) {
         seen.add(jobId)
         const a = j.artifact
         trail.push({
-          kind: 'job', jobId, task: j.task, status: j.status, error: plain(j.error),
+          kind: 'job', jobId, task: j.task, status: j.status, error: plain(j.error), ms: Math.round(performance.now() - startedAt.get(jobId)),
           artifact: a ? { stage: a.stage, ver: a.ver, model: a.model, data: plain(a.data) } : null,
           data: plain(j.data),
         })

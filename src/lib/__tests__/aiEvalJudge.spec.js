@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { judgeRow, passSummary, compareRuns, ledgerTotal, collectCodes, mergeCatalog, renderCatalog, trendRows, retryDelayOf } from '../../../scripts/ai-eval.mjs'
+import { judgeRow, passSummary, compareRuns, ledgerTotal, collectCodes, mergeCatalog, renderCatalog, trendRows, retryDelayOf, qualityOf, consistencyOf, replaySeeds, exemplarOf, loadSummary } from '../../../scripts/ai-eval.mjs'
 
 const NO_COST = { pipeline: { usd: 0, calls: [] }, audit: { usd: 0, calls: [] } }
 
@@ -106,6 +106,45 @@ describe('ai-eval pass criteria', () => {
     const md = renderCatalog(c2)
     expect(md).toContain('[1003](https://www.acmicpc.net/problem/1003)')
     expect(md).toContain('| neg-1 | N | 쉬움 | - | NONE | 미실행 |')
+  })
+
+  it('measures view combos, freeform use and consistency within a category', () => {
+    const plan = (types, freeform = null) => ({ artifacts: { plan: { views: types.map((type, i) => ({ id: `v${i}`, type })), freeform } } })
+    expect(qualityOf(plan(['array1d', 'scalars', 'array2d']))).toEqual({ combo: 'array1d+array2d', freeform: false })
+    expect(qualityOf(plan(['scalars'], 'no fit'))).toEqual({ combo: '(none)', freeform: true })
+    const items = ['array1d', 'array1d', 'array1d+array2d'].map((combo, i) => ({ last: { combo, freeform: i === 2 } }))
+    expect(consistencyOf(items)).toEqual({ planned: 3, comboTop: 'array1d', comboSame: 2, freeform: 1 })
+  })
+
+  it('seeds replay only from verified solutions and builds exemplars from the last insertions', () => {
+    const ok = {
+      id: 'a',
+      result: {
+        hash: 'h', gates: { B: { ok: true } }, artifacts: { ir: { i: 1 }, solution: { code: 'x' }, brute: { code: 'y' }, plan: { views: [] } },
+        trail: [
+          { kind: 'job', status: 'done', artifact: { stage: 'solution', model: 'm1', data: {} } },
+          { kind: 'job', status: 'done', artifact: { stage: 'insertions', model: 'm2', data: { insertions: [1] } } },
+          { kind: 'job', status: 'done', artifact: { stage: 'insertions', model: 'm2', data: { insertions: [2] } } },
+        ],
+      },
+    }
+    const bad = { id: 'b', result: { hash: 'g', gates: { B: { ok: false } }, artifacts: {} } }
+    const s = replaySeeds([ok, bad])
+    expect(s.ids).toEqual(['a'])
+    expect(s.skipped).toEqual(['b'])
+    expect(s.seeds.map((x) => `${x.stage}:${x.model}`)).toEqual(['ir:null', 'solution:m1', 'brute:null'])
+    const ex = exemplarOf(ok, { id: 'a', category: 'sorting', statement: 's' }, 'run1')
+    expect(ex).toMatchObject({ source: 'aux-pass', runId: 'run1', solutionExcerpt: 'x', insertions: { insertions: [2] } })
+  })
+
+  it('summarizes call latency, upstream errors and server rejections', () => {
+    const rows = [{ retries: 1, result: { trail: [{ kind: 'job', task: 'plan', ms: 1000 }, { kind: 'job', task: 'plan', ms: 3000 }, { kind: 'apiError', code: 'QUEUE_FULL', status: 429 }] } }]
+    const audit = [{ event: 'stage' }, { event: 'stage' }, { event: 'stage', upstream: { status: 429 } }]
+    const l = loadSummary(rows, audit)
+    expect(l.tasks[0]).toMatchObject({ task: 'plan', calls: 2, p50: 3000, max: 3000 })
+    expect(l.upstream429).toBe(1)
+    expect(l.rejects).toEqual([['QUEUE_FULL', 1]])
+    expect(l.problemRetries).toBe(1)
   })
 
   it('retries only runs that ended on a busy or rate limited server', () => {

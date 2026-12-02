@@ -88,6 +88,8 @@ function parseArgs(argv) {
     else if (a === '--total-cap') o.totalCap = Number(need(i++))
     else if (a === '--concurrency') o.concurrency = Number(need(i++))
     else if (a === '--code') o.code = need(i++)
+    else if (a === '--replay') o.replay = path.resolve(need(i++))
+    else if (a === '--extract-exemplars') o.extractExemplars = need(i++).split(',').map((s) => path.resolve(s.trim()))
     else if (a === '--import-boj') o.importBoj = need(i++).split(',').map((s) => s.trim()).filter(Boolean)
     else if (a === '--catalog') o.catalog = path.resolve(need(i++))
     else if (a === '--no-catalog') o.catalog = null
@@ -204,6 +206,7 @@ async function startEvalServer(o, { label, routingOverlay, budgetUsd, secret, ou
     ALLGOMATH_AI_GUARD_FILE: path.join(o.aiDir, 'config', 'eval', 'guard.yml'),
     ALLGOMATH_AI_ROUTING_FILE: routingOverlay ? path.resolve(o.aiDir, routingOverlay) : '',
     ALLGOMATH_AI_EVAL_FAKE_DIR: o.dryRun ? o.problems : '',
+    ALLGOMATH_AI_EVAL_SEED_FILE: o.seedFile || '',
     LOG_LEVEL: 'warn',
   }
   if (o.dryRun) env.ANTHROPIC_API_KEY = ''
@@ -366,6 +369,54 @@ export function spendSummary(rows, { ledgerTotalUsd = null, totalCap = TOTAL_CAP
     fullRunEstimate: full, ledgerTotal: ledgerTotalUsd, remaining,
     fullRunsLeft: remaining != null && full > 0 ? Math.floor(remaining / full) : null,
   }
+}
+
+const quantile = (xs, q) => {
+  if (!xs.length) return null
+  const s = [...xs].sort((a, b) => a - b)
+  return s[Math.min(s.length - 1, Math.floor(q * s.length))]
+}
+
+/* 동시 실행 부하 자료: 작업별 호출 지연(하네스 기준), 상류 오류 상태별 수, 서버 거절 코드별 수, 문제 단위 재시도 */
+export function loadSummary(rows, auditRows) {
+  const byTask = new Map()
+  const rejects = new Map()
+  for (const r of rows) {
+    for (const t of (r.result && r.result.trail) || []) {
+      if (t.kind === 'job' && Number.isFinite(t.ms)) {
+        if (!byTask.has(t.task)) byTask.set(t.task, [])
+        byTask.get(t.task).push(t.ms)
+      }
+      if (t.kind === 'apiError') rejects.set(t.code || `HTTP_${t.status}`, (rejects.get(t.code || `HTTP_${t.status}`) || 0) + 1)
+    }
+  }
+  const stageCalls = auditRows.filter((x) => x.event === 'stage').length
+  const upstream = new Map()
+  for (const x of auditRows) if (x.upstream) upstream.set(String(x.upstream.status), (upstream.get(String(x.upstream.status)) || 0) + 1)
+  const upstream429 = upstream.get('429') || 0
+  return {
+    tasks: [...byTask.entries()].map(([task, ms]) => ({ task, calls: ms.length, p50: quantile(ms, 0.5), p90: quantile(ms, 0.9), max: Math.max(...ms) })).sort((a, b) => b.calls - a.calls),
+    stageCalls, upstream: [...upstream.entries()], upstream429,
+    upstream429Rate: stageCalls + upstream429 ? upstream429 / (stageCalls + upstream429) : null,
+    rejects: [...rejects.entries()], problemRetries: rows.reduce((s, r) => s + (r.retries || 0), 0),
+  }
+}
+
+function renderLoad(l, concurrency) {
+  const lines = ['## 호출 지연과 거절', '', `동시 실행 ${concurrency}. 지연은 하네스가 작업 접수부터 완료를 본 시각까지 잰 값이다(폴링 간격 단위, 서버 대기열 시간 포함).`, '']
+  lines.push(`- 상류(Claude API) 오류: ${l.upstream.map(([k, n]) => `${k} ${n}건`).join(', ') || '없음'}. 429 비율 ${l.upstream429Rate == null ? '-' : pct(l.upstream429, l.stageCalls + l.upstream429)} (429 ${l.upstream429} / 성공한 단계 호출 ${l.stageCalls} + 429)`)
+  lines.push(`- 서버 거절: ${l.rejects.map(([k, n]) => `${k} ${n}건`).join(', ') || '없음'}. 문제 단위 재시도 ${l.problemRetries}회`)
+  lines.push('', '| 작업 | 호출 | 중앙값(s) | 90%(s) | 최대(s) |', '|---|---|---|---|---|')
+  for (const t of l.tasks) lines.push(`| ${t.task} | ${t.calls} | ${(t.p50 / 1000).toFixed(1)} | ${(t.p90 / 1000).toFixed(1)} | ${(t.max / 1000).toFixed(1)} |`)
+  lines.push('')
+  return lines.join('\n')
+}
+
+function auditRowsIn(outDir) {
+  const rows = []
+  if (!existsSync(outDir)) return rows
+  for (const d of readdirSync(outDir, { withFileTypes: true })) if (d.isDirectory()) rows.push(...readAudit(path.join(outDir, d.name, 'logs')))
+  return rows
 }
 
 function renderSpend(s) {
@@ -866,6 +917,24 @@ function summariesFromDoc(text) {
   return m
 }
 
+// 계획의 뷰 조합(scalars, log 를 뺀 유형을 정렬해 +로 이음)과 freeform 사용 여부
+export function qualityOf(res) {
+  const plan = res && res.artifacts && res.artifacts.plan
+  if (!plan || !Array.isArray(plan.views)) return { combo: null, freeform: null }
+  const types = [...new Set(plan.views.map((v) => v.type).filter((t) => t !== 'scalars' && t !== 'log'))].sort()
+  return { combo: types.join('+') || '(none)', freeform: typeof plan.freeform === 'string' && plan.freeform.trim() !== '' }
+}
+
+/* 유형 안 일관성: 최근 결과에 계획이 있는 문제 중 가장 흔한 뷰 조합과 같은 문제 수, freeform 을 쓴 문제 수 */
+export function consistencyOf(items) {
+  const xs = items.map((p) => p.last).filter((h) => h && h.combo)
+  if (!xs.length) return { planned: 0, comboTop: null, comboSame: 0, freeform: 0 }
+  const counts = new Map()
+  for (const h of xs) counts.set(h.combo, (counts.get(h.combo) || 0) + 1)
+  const [comboTop, comboSame] = [...counts.entries()].sort((a, b) => b[1] - a[1])[0]
+  return { planned: xs.length, comboTop, comboSame, freeform: xs.filter((h) => h.freeform).length }
+}
+
 /* 결과 행으로 catalog.json 을 갱신한다. 실행에 없던 문제는 이전 결과를 둔다. 반환: 새 카탈로그 */
 export function mergeCatalog(prev, { problems, rows, run, docSummaries = new Map() }) {
   const old = new Map(((prev && prev.problems) || []).map((p) => [p.id, p]))
@@ -877,7 +946,7 @@ export function mergeCatalog(prev, { problems, rows, run, docSummaries = new Map
     const history = (o.history || (o.last ? [o.last] : [])).filter((h) => h.runId !== run.runId)
     if (r) {
       const j = r.judge || judgeRow(r)
-      history.push({ runId: run.runId, at: run.at, pass: j.pass, stage: j.reason || null, code: violationCodes(r.result).final[0] || null })
+      history.push({ runId: run.runId, at: run.at, pass: j.pass, stage: j.reason || null, code: violationCodes(r.result).final[0] || null, ...qualityOf(r.result) })
     }
     history.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))
     return {
@@ -912,7 +981,7 @@ export function mergeCatalog(prev, { problems, rows, run, docSummaries = new Map
   const side = (set, c) => {
     const a = after.get(`${set}|${c}`) || { pass: 0, total: 0, run: 0 }
     const b = before.get(`${set}|${c}`)
-    return { pass: a.pass, total: a.total, run: a.run, prev: b && b.run ? b.pass : null, first: firstOf(set, c) }
+    return { pass: a.pass, total: a.total, run: a.run, prev: b && b.run ? b.pass : null, first: firstOf(set, c), ...consistencyOf(list.filter((p) => p.set === set && p.category === c)) }
   }
   const categories = CATEGORIES.map((id) => {
     const fails = list.filter((p) => p.category === id && p.last && !p.last.pass)
@@ -954,6 +1023,17 @@ function problemTable(items, main) {
     lines.push(`| ${name} | ${cell(p.title)} | ${TIER_TEXT[p.tier] || '-'} | ${cell(p.summary) || '-'} | ${expect} | ${resultText(p.last)} | ${cell(why)} | ${p.last ? p.last.at : '-'} |`)
   }
   return lines.join('\n')
+}
+
+function comboText(s) {
+  return s.planned ? `${s.comboSame}/${s.planned} (${s.comboTop})` : '-'
+}
+
+// 유형별 일치 수의 합 / 계획이 있는 문제 수의 합(주 세트)
+function comboTotal(cats) {
+  const same = cats.reduce((a, c) => a + (c.main.comboSame || 0), 0)
+  const planned = cats.reduce((a, c) => a + (c.main.planned || 0), 0)
+  return planned ? `${same}/${planned} ${pct(same, planned)}` : '-'
 }
 
 function firstText(s) {
@@ -1000,11 +1080,11 @@ export function renderCatalog(cat) {
   }
   out.push('')
   out.push('## 5. 유형별 결과', '', `갱신 ${cat.updatedAt}. 통과 수는 문제별 최근 결과로 센다("-" 는 실행한 문제가 없음). "처음 실행 대비" 는 그 유형·세트 문제가 처음 들어간 실행의 통과/실행 수에서 지금의 통과/실행 수로 바뀐 것이다.`, '')
-  out.push('| 유형 | 내용 | 주 세트 | 보조 세트 | 직전 대비(주/보조) | 처음 실행 대비(주 / 보조) | 가장 많은 실패 사유 |', '| --- | --- | --- | --- | --- | --- | --- |')
+  out.push('| 유형 | 내용 | 주 세트 | 보조 세트 | 직전 대비(주/보조) | 처음 실행 대비(주 / 보조) | 주 세트 뷰 조합 일치 | freeform(주/보조) | 가장 많은 실패 사유 |', '| --- | --- | --- | --- | --- | --- | --- | --- | --- |')
   for (const c of cat.categories) {
-    out.push(`| \`${c.id}\` | ${c.content} | ${passText(c.main)} | ${passText(c.aux)} | ${deltaText(c.main)} / ${deltaText(c.aux)} | ${firstText(c.main)} / ${firstText(c.aux)} | ${c.topFailure ? `${cell(c.topFailure.reason)} ${c.topFailure.count}건` : '-'} |`)
+    out.push(`| \`${c.id}\` | ${c.content} | ${passText(c.main)} | ${passText(c.aux)} | ${deltaText(c.main)} / ${deltaText(c.aux)} | ${firstText(c.main)} / ${firstText(c.aux)} | ${comboText(c.main)} | ${c.main.freeform ?? 0}/${c.aux.freeform ?? 0} | ${c.topFailure ? `${cell(c.topFailure.reason)} ${c.topFailure.count}건` : '-'} |`)
   }
-  out.push(`| 합계 | | ${total('main')} | ${total('aux')} | | | negative ${total('negative')} |`, '')
+  out.push(`| 합계 | | ${total('main')} | ${total('aux')} | | | ${comboTotal(cat.categories)} | | negative ${total('negative')} |`, '')
   out.push('## 6. 문제별 결과', '', '### 6.1 주 세트(백준)', '')
   const sections = (set, main) => {
     let n = 0
@@ -1115,6 +1195,79 @@ function rebuildCatalog(o) {
   if (!cat) throw new Error('no real run results to build the catalog from')
   writeCatalog(o, cat)
   console.log(`catalog rebuilt from ${items.length} run(s)`)
+}
+
+// ---------- 고정 재생 ----------
+
+const SEED_STAGES = ['ir', 'solution', 'brute']
+
+/* 이전 결과에서 게이트 B 를 통과한 문제의 IR·풀이·완전탐색을 시드 항목으로. 반환 { seeds, ids, skipped } */
+export function replaySeeds(rows) {
+  const seeds = []
+  const ids = []
+  const skipped = []
+  for (const r of rows) {
+    const res = r.result
+    const a = res && res.artifacts
+    if (!res || !res.hash || !res.gates || !res.gates.B || !res.gates.B.ok || !a || !a.ir || !a.solution || !a.brute) {
+      skipped.push(r.id)
+      continue
+    }
+    // 단계마다 마지막으로 끝난 작업의 모델
+    const modelOf = (stage) => {
+      const jobs = (res.trail || []).filter((t) => t.kind === 'job' && t.artifact && t.artifact.stage === stage)
+      return jobs.length ? jobs[jobs.length - 1].artifact.model : null
+    }
+    for (const stage of SEED_STAGES) seeds.push({ id: r.id, hash: res.hash, stage, data: a[stage], model: modelOf(stage) })
+    ids.push(r.id)
+  }
+  return { seeds, ids, skipped }
+}
+
+// ---------- 예시 추출 ----------
+
+/* 통과한 보조 세트 문제 하나를 예시 파일 내용으로. 쓸 수 없으면(계획·삽입 목록이 없거나 잘림) null */
+export function exemplarOf(row, problem, runId) {
+  const res = row.result
+  if (!res || !res.artifacts || !res.artifacts.plan || !res.artifacts.solution) return null
+  // 게이트 C 를 통과한 삽입 목록은 마지막으로 끝난 insertions 작업이다
+  const jobs = (res.trail || []).filter((t) => t.kind === 'job' && t.status === 'done' && t.artifact && t.artifact.stage === 'insertions')
+  const ins = jobs.length ? jobs[jobs.length - 1].artifact.data : null
+  if (!ins || ins.truncated || !Array.isArray(ins.insertions)) return null
+  return {
+    problem: { id: problem.id, title: problem.title || null, category: problem.category, tier: problem.tier || null, statement: problem.statement },
+    solutionExcerpt: res.artifacts.solution.code,
+    plan: res.artifacts.plan,
+    insertions: ins,
+    source: 'aux-pass',
+    runId,
+  }
+}
+
+/* --extract-exemplars: 결과 폴더들에서 보조 세트 통과 사례를 eval/out/exemplars/<분류>/<id>.json 으로 쓴다. 나중 실행이 앞선 것을 덮는다 */
+function extractExemplars(o) {
+  const all = new Map(loadProblems(path.join(ROOT, 'eval', 'problems')).map((p) => [p.id, p]))
+  const dir = path.join(ROOT, 'eval', 'out', 'exemplars')
+  const dirs = o.extractExemplars.map((d) => ({ d, at: readResults(d).meta.startedAt })).sort((a, b) => (a.at < b.at ? -1 : 1))
+  let written = 0
+  let unusable = 0
+  for (const { d } of dirs) {
+    const data = readResults(d)
+    if (data.meta.dryRun) continue
+    for (const row of data.configs[0].rows) {
+      const p = all.get(row.id)
+      if (!p || setOf(p) !== 'aux' || !judgeRow({ ...row, category: p.category, expected: p.expected }).pass) continue
+      const ex = exemplarOf(row, p, path.basename(d))
+      if (!ex) {
+        unusable++
+        continue
+      }
+      mkdirSync(path.join(dir, p.category), { recursive: true })
+      writeFileSync(path.join(dir, p.category, `${p.id}.json`), JSON.stringify(ex, null, 2) + '\n', 'utf8')
+      written++
+    }
+  }
+  console.log(`exemplars: ${written} written to ${dir}, ${unusable} passing row(s) without a usable plan or insertions`)
 }
 
 // ---------- 백준 가져오기 ----------
@@ -1269,6 +1422,7 @@ async function main() {
   }
   if (o.importBoj) return importBoj(o)
   if (o.rebuildCatalog) return rebuildCatalog(o)
+  if (o.extractExemplars) return extractExemplars(o)
   if (o.rescore) return rescore(o)
   let problems = loadProblems(o.problems)
   if (o.only) problems = problems.filter((p) => o.only.has(p.id))
@@ -1280,6 +1434,14 @@ async function main() {
     const without = problems.filter((p) => !p.dryRun).map((p) => p.id)
     if (without.length) console.log(`dry-run: skipping ${without.length} problem(s) without a dryRun block: ${without.join(', ')}`)
     problems = problems.filter((p) => p.dryRun)
+  }
+  // 고정 재생: 이전 실행에서 게이트 B 를 통과한 문제만, 그 IR·풀이·완전탐색을 서버 저장소에 미리 넣고 돌린다
+  let replay = null
+  if (o.replay) {
+    replay = replaySeeds(readResults(o.replay).configs[0].rows)
+    const keep = new Set(replay.ids)
+    problems = problems.filter((p) => keep.has(p.id))
+    console.log(`replay: ${replay.ids.length} problem(s) seeded from ${o.replay}, ${replay.skipped.length} skipped (no verified solution)`)
   }
   if (o.limit) problems = problems.slice(0, o.limit)
   if (!problems.length) throw new Error('no problems to run')
@@ -1303,6 +1465,11 @@ async function main() {
   const startedAt = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
   const outDir = o.out || path.join(ROOT, 'eval', 'out', `${startedAt}${o.dryRun ? '-dry' : ''}`)
   mkdirSync(outDir, { recursive: true })
+  if (replay) {
+    const keep = new Set(problems.map((p) => p.id))
+    o.seedFile = path.join(outDir, 'replay-seed.json')
+    writeFileSync(o.seedFile, JSON.stringify(replay.seeds.filter((s) => keep.has(s.id)).map(({ hash, stage, data, model }) => ({ hash, stage, data, model }))), 'utf8')
+  }
   const configs = [{ label: o.routing ? `routing:${path.basename(o.routing)}` : 'baseline', routing: o.routing }]
   for (const c of o.compare) configs.push({ label: `routing:${path.basename(c)}`, routing: c })
 
@@ -1366,6 +1533,12 @@ async function main() {
           spent += row.cost.pipeline.usd + row.cost.audit.usd
           finished++
           slots[i] = row
+          // 고정 재생인데 서버 캐시에 맞지 않았으면 전체 파이프라인을 돈 것이므로 더 꺼내지 않는다
+          if (o.replay && row.result && row.result.cache === 'miss' && !stoppedByCap) {
+            console.log(`[${cfg.label}] replay: ${problems[i].id} missed the seeded cache, stopping`)
+            stoppedByCap = true
+            cfg.replayMiss = true
+          }
           const p = problems[i]
           console.log(`[${cfg.label}] ${p.id}: ${verdictText(row)} (expected ${p.expected.grade}) pass=${row.judge.pass ? 'yes' : `no(${row.judge.reason})`}${row.retries ? ` retries=${row.retries}` : ''} audit=${auditText(row.audit)} cost=${usd(row.cost.pipeline.usd + row.cost.audit.usd)} total=${usd(spent)}`)
         }
@@ -1393,13 +1566,14 @@ async function main() {
 
   const allRows = results.flatMap((c) => c.rows)
   const spend = spendSummary(allRows, { ledgerTotalUsd: ledgerAfter, totalCap: o.totalCap })
+  const load = loadSummary(allRows, auditRowsIn(outDir))
   const meta = {
     startedAt, dryRun: o.dryRun, problemsDir: o.problems, problemCount: problems.length, maxUsd: o.maxUsd, spentUsd: spent, stoppedByCap, audit: o.audit,
-    feRoot: o.feRoot, aiDir: o.aiDir, command, spend, code: o.code || null, feHead: heads.fe, aiHead: heads.ai,
+    feRoot: o.feRoot, aiDir: o.aiDir, command, spend, load, code: o.code || null, feHead: heads.fe, aiHead: heads.ai,
     concurrency: o.concurrency, baseline: results.length ? baselineOf(o, byId, results[0].rows) : null,
   }
   writeFileSync(path.join(outDir, 'results.json'), JSON.stringify({ meta, configs: results }, null, 2), 'utf8')
-  writeFileSync(path.join(outDir, 'report.md'), `${renderReport(meta, results)}\n${renderSpend(spend)}`, 'utf8')
+  writeFileSync(path.join(outDir, 'report.md'), `${renderReport(meta, results)}\n${renderSpend(spend)}\n${renderLoad(load, o.concurrency)}`, 'utf8')
   if (!o.dryRun && results.length) updateCatalog(o, { rows: results[0].rows, meta, outDir, usdSpent: spend.usd })
   for (const c of results) {
     const s = c.summary
