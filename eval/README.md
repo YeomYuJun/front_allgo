@@ -126,7 +126,8 @@ node scripts/ai-replay.mjs eval/out/<실행 폴더> --all
 
 `report.md`(와 `--rescore` 의 `rescore.md`) 첫머리에 설정마다 행 분류 수 표와 통과하지 못한 문제 목록을 둔다. 결과 행에는 `classify` 로 남는다. 규칙은 `src/lib/evalClassify.js` 다.
 
-- `infra`: 하네스 오류, 또는 게이트 실패 없이 종류 `error`·`limit`(네트워크, 시간 초과, 서버 오류, 한도)로 끝남. `end` 에 종료 종류.
+- `infra`: 하네스 오류, 또는 게이트 실패 없이 종류 `error`·`limit`(네트워크, 시간 초과, 서버 오류, 한도)로 끝남. `end` 에 종료 종류. 아래 `screen` 에 해당하는 행은 뺀다.
+- `screen`: 게이트 실패 없이 접수 선별의 거절로 끝남. 하네스 `result.trail` 의 `apiError` 중 `method` 가 `intake` 이고 `code` 가 `NOT_A_PROBLEM`(409) 또는 `REJECTED_INPUT`(400)인 항목이 있으면 이것이다. `code` 에 그 코드.
 - `gate`: 게이트 A·B·C 실패, 재생 기록 없음, 그 밖의 종료(분석 거절, 검증 실패 등)와 negative 문제의 등급 불일치. `gate`, `check`(마지막 실패 검사 또는 종료 종류), `codes`(마지막 게이트의 위반 코드).
 - `partial`: 끝까지 돌았지만 등급이 기대보다 낮음. 키트 기록이면 `items` 에 notShown 항목마다 분류를 둔다. 기존 경로면 `reasons` 에 계획 사유 코드를 둔다.
   - `noComponent`: 항목의 식별자가 구성 `gaps` 의 `state` 에도 있거나, 항목 문장이 `state` 와 같다.
