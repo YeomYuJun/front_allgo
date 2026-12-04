@@ -1657,7 +1657,8 @@ async function main() {
       const page = await browser.newPage()
       page.on('pageerror', (e) => console.error(`[page ${k}] ${e.message}`))
       // --custom on: 하네스 페이지의 ?custom=on 으로 모델이 쓴 구성 요소를 받는다(개발 서버에서만 주소 값을 읽는다)
-      await page.goto(`http://localhost:${o.port}/eval/harness.html${o.custom === 'on' ? '?custom=on' : ''}`)
+      // 새 vite 프로세스의 첫 모듈 변환이 30초를 넘을 수 있어 첫 로드는 3분까지 기다린다
+      await page.goto(`http://localhost:${o.port}/eval/harness.html${o.custom === 'on' ? '?custom=on' : ''}`, { timeout: 180000 })
       await page.waitForFunction(() => window.__agmEval && window.__agmEval.ready, null, { timeout: 60000 })
       pages.push(page)
     }
