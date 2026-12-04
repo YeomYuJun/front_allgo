@@ -1,0 +1,131 @@
+// 저장 결과 재실행 페이지. 결과 행에서 꺼낸 풀이, 계획, 삽입 목록으로 게이트 C 를 다시 돌리고
+// 등록된 렌더러마다 정해진 프레임을 PNG(data URL)로 그려 돌려준다. scripts/ai-replay.mjs 가 window.__agmReplay 를 부른다.
+
+import '../src/assets/css/tokens.css'
+import '../src/assets/css/fonts.css'
+import { createSandboxRunner } from '../src/lib/sandbox/host.js'
+import { runTraceGate } from '../src/lib/gates/traceGate.js'
+import { runKitGate } from '../src/lib/gates/kitGate.js'
+import { createGenericRenderer } from '../src/lib/traceViews/genericRenderer.js'
+import { createKitRenderer } from '../src/lib/viz/kitRenderer.js'
+import { sceneMetrics } from '../src/lib/viz/core/metrics.js'
+import { bg } from '../src/lib/theme.js'
+
+const runner = createSandboxRunner()
+
+// 렌더러 등록표. 이름 -> frameLab renderer 계약({ draw(ctx, view), stat(view) })을 만드는 함수.
+// sceneAt(k) 가 있는 렌더러는 그린 장면의 지표(캔버스 밖 노드 수, 겹친 글자 상자 수)도 낸다
+const RENDERERS = {
+  legacy: () => createGenericRenderer(),
+  kit: () => createKitRenderer(),
+}
+// 키트 기록(record 'kit')을 그릴 수 있는 렌더러
+const KIT_CAPABLE = new Set(['kit'])
+
+const DETAIL_MAX = 1500
+
+function clip(x) {
+  let s
+  try {
+    s = JSON.stringify(x)
+  } catch {
+    s = String(x)
+  }
+  return s && s.length > DETAIL_MAX ? s.slice(0, DETAIL_MAX) : s
+}
+
+// 게이트 결과 요약: 실패 검사 이름, 잘라 낸 detail, 제외 예제, 예제별 프레임 수
+function gateSummary(g) {
+  return {
+    ok: !!g.ok,
+    failed: g.failed || null,
+    failedChecks: (g.checks || []).filter((c) => !c.ok).map((c) => ({ check: c.check, detail: clip(c.detail) })),
+    excluded: g.excluded || [],
+    ran: (g.checks || []).map((c) => c.check),
+    frames: (g.envelopes || []).map((e) => e.frames.length),
+  }
+}
+
+/*
+ * 봉투 하나를 렌더러로 heads 위치마다 그려 data URL 목록을 만든다. 배경은 테마 bg 로 채운다.
+ * 위치마다 렌더러를 새로 만들어 전환 없이 그 프레임의 장면만 그린다. input 은 view.input(키트 기록이면 { record, composition }).
+ */
+function drawFrames(envelope, makeRenderer, heads, W, H, input) {
+  const canvas = document.getElementById('replay-canvas')
+  canvas.width = W
+  canvas.height = H
+  const ctx = canvas.getContext('2d')
+  const frames = envelope.frames || []
+  const meta = envelope.meta || {}
+  return heads.map((head) => {
+    const renderer = makeRenderer()
+    const view = { meta, frames, head, phase: head >= frames.length ? 'done' : 'run', W, H, input: input || null, speed: 1, playing: false }
+    ctx.setTransform(1, 0, 0, 1, 0, 0)
+    ctx.fillStyle = bg()
+    ctx.fillRect(0, 0, W, H)
+    renderer.draw(ctx, view)
+    const out = { head, png: canvas.toDataURL('image/png') }
+    if (typeof renderer.sceneAt === 'function') out.metrics = sceneMetrics(renderer.sceneAt(head), W, H)
+    return out
+  })
+}
+
+/*
+ * job: { solutionCode, plan, insertionsList: [{ ver, data }], examples, seed, renderers, fracs, W, H }
+ * 키트 기록이면 insertionsList 대신 { record: 'kit', composition, required, ir } 를 받아 runKitGate 를 한 번 돌린다(ir 가 없으면 불변식은 예제만 검사).
+ * 키트 기록이 통과하면 결과의 claims 에 게이트가 거른 불변식({ kept, dropped, inputs } 또는 null)을 싣는다.
+ * 기존 기록은 insertionsList 를 앞에서부터 시도해 게이트 C 를 처음 통과한 목록을 쓴다.
+ * 통과한 봉투 중 프레임이 있는 첫 예제를 그린다. 키트 기록은 키트 렌더러에 { record, composition } 을 넘기고,
+ * 키트 기록을 그릴 수 없는 렌더러(legacy)의 칸은 { na: true } 다.
+ * 프레임 위치는 fracs 비율에 프레임 수를 곱해 반올림하고 1 이상으로 둔다.
+ */
+async function replayRow(job) {
+  const attempts = []
+  let gate = null
+  let used = null
+  let input = null
+  let claims = null
+  if (job.record === 'kit') {
+    const g = await runKitGate({
+      solutionCode: job.solutionCode, plan: job.plan, composition: job.composition, required: job.required || [],
+      examples: job.examples, run: runner.run, ir: job.ir || null, seed: job.seed,
+      // 모델이 쓴 구성 요소가 있는 구성은 그것을 받아 다시 만든다(설정과 무관하게 저장된 결과를 재현한다)
+      custom: Array.isArray(job.composition.custom) && job.composition.custom.length > 0,
+    })
+    attempts.push({ ver: 'kit', gate: gateSummary(g) })
+    if (g.ok) {
+      gate = g
+      claims = g.claims || null
+      used = 'kit'
+      input = { record: 'kit', composition: { ...job.composition, scene: g.scene } }
+    }
+  } else {
+    for (const ins of job.insertionsList) {
+      const g = await runTraceGate({
+        solutionCode: job.solutionCode, plan: job.plan, insertions: ins.data, examples: job.examples, run: runner.run, seed: job.seed,
+      })
+      attempts.push({ ver: ins.ver, gate: gateSummary(g) })
+      if (g.ok) { gate = g; used = ins.ver; break }
+    }
+  }
+  if (!gate) return { ok: false, used: null, attempts }
+  const envelope = gate.envelopes.find((e) => e.frames.length > 0) || gate.envelopes[0]
+  if (!envelope) return { ok: true, used, attempts, claims, envelope: null, images: {} }
+  const total = envelope.frames.length
+  const heads = job.fracs.map((f) => Math.max(1, Math.min(total, Math.round(f * total))))
+  await document.fonts.ready
+  const images = {}
+  for (const name of job.renderers) {
+    const make = RENDERERS[name]
+    if (!make) { images[name] = { error: `unknown renderer ${name}` }; continue }
+    if (input && !KIT_CAPABLE.has(name)) { images[name] = { na: true }; continue }
+    try {
+      images[name] = drawFrames(envelope, make, heads, job.W, job.H, input)
+    } catch (e) {
+      images[name] = { error: String(e && e.message) }
+    }
+  }
+  return { ok: true, used, attempts, claims, envelope, heads, images }
+}
+
+window.__agmReplay = { ready: true, renderers: Object.keys(RENDERERS), replayRow }

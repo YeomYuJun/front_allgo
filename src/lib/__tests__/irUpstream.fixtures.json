@@ -1,0 +1,738 @@
+{
+ "end-line-tests": {
+  "ir": {
+   "schema": "agm-ir/1",
+   "screen": {
+    "isProblem": true,
+    "interactive": false,
+    "missingContent": false,
+    "reason": ""
+   },
+   "limits": {
+    "timeMs": 1000,
+    "memoryMb": 256
+   },
+   "judge": {
+    "type": "exact",
+    "floatAbs": null,
+    "floatRel": null,
+    "specialRule": null
+   },
+   "vars": [
+    {
+     "name": "N",
+     "type": "int",
+     "min": 2,
+     "max": 500,
+     "charset": null
+    },
+    {
+     "name": "M",
+     "type": "int",
+     "min": 1,
+     "max": 10000,
+     "charset": null
+    },
+    {
+     "name": "S",
+     "type": "int",
+     "min": 0,
+     "max": "N - 1",
+     "charset": null
+    },
+    {
+     "name": "D",
+     "type": "int",
+     "min": 0,
+     "max": "N - 1",
+     "charset": null
+    },
+    {
+     "name": "U",
+     "type": "int",
+     "min": 0,
+     "max": "N - 1",
+     "charset": null
+    },
+    {
+     "name": "V",
+     "type": "int",
+     "min": 0,
+     "max": "N - 1",
+     "charset": null
+    },
+    {
+     "name": "P",
+     "type": "int",
+     "min": 1,
+     "max": 1000,
+     "charset": null
+    }
+   ],
+   "input": [
+    {
+     "line": [
+      "N",
+      "M"
+     ]
+    },
+    {
+     "line": [
+      "S",
+      "D"
+     ]
+    },
+    {
+     "repeat": "M",
+     "body": [
+      {
+       "line": [
+        "U",
+        "V",
+        "P"
+       ]
+      }
+     ]
+    }
+   ],
+   "multiTest": {
+    "countVar": "until(0 0)"
+   },
+   "structure": {
+    "kind": "none",
+    "notes": ""
+   },
+   "unmodeledConstraints": [
+    "condition 1",
+    "condition 2",
+    "condition 3",
+    "condition 4"
+   ],
+   "constraintCheck": null,
+   "output": {
+    "summary": "",
+    "lines": "var",
+    "maxAbs": "500000"
+   },
+   "restatement": "",
+   "ambiguities": [],
+   "difficulty": {
+    "tier": "gold",
+    "confidence": 0.5
+   },
+   "tags": []
+  },
+  "samples": [
+   {
+    "input": "4 5\n0 3\n0 1 2\n1 3 2\n0 2 3\n2 3 1\n0 3 5\n3 2\n2 0\n2 1 4\n1 0 3\n0 0",
+    "output": "5\n-1"
+   }
+  ]
+ },
+ "end-line-labeled-edges": {
+  "ir": {
+   "schema": "agm-ir/1",
+   "screen": {
+    "isProblem": true,
+    "interactive": false,
+    "missingContent": false,
+    "reason": ""
+   },
+   "limits": {
+    "timeMs": 1000,
+    "memoryMb": 256
+   },
+   "judge": {
+    "type": "exact",
+    "floatAbs": null,
+    "floatRel": null,
+    "specialRule": null
+   },
+   "vars": [
+    {
+     "name": "a",
+     "type": "string",
+     "min": null,
+     "max": null,
+     "charset": "0123456789RB"
+    },
+    {
+     "name": "b",
+     "type": "int",
+     "min": 0,
+     "max": 499500,
+     "charset": null
+    },
+    {
+     "name": "c",
+     "type": "int",
+     "min": 0,
+     "max": 499500,
+     "charset": null
+    },
+    {
+     "name": "z1",
+     "type": "int",
+     "min": 0,
+     "max": 0,
+     "charset": null
+    },
+    {
+     "name": "z2",
+     "type": "int",
+     "min": 0,
+     "max": 0,
+     "charset": null
+    },
+    {
+     "name": "z3",
+     "type": "int",
+     "min": 0,
+     "max": 0,
+     "charset": null
+    }
+   ],
+   "input": [
+    {
+     "repeat": "until(0, 600000)",
+     "body": [
+      {
+       "line": [
+        "a",
+        "b",
+        "c"
+       ]
+      }
+     ]
+    },
+    {
+     "line": [
+      "z1",
+      "z2",
+      "z3"
+     ]
+    }
+   ],
+   "multiTest": null,
+   "structure": {
+    "kind": "connected_graph",
+    "notes": ""
+   },
+   "unmodeledConstraints": [
+    "condition 1",
+    "condition 2",
+    "condition 3"
+   ],
+   "constraintCheck": null,
+   "output": {
+    "summary": "",
+    "lines": "var",
+    "maxAbs": "1"
+   },
+   "restatement": "",
+   "ambiguities": [],
+   "difficulty": {
+    "tier": "gold",
+    "confidence": 0.5
+   },
+   "tags": []
+  },
+  "samples": [
+   {
+    "input": "3 3 1\nB 1 2\nR 2 3\nR 1 3\n3 2 2\nB 1 2\nR 2 3\n0 0 0",
+    "output": "1\n0"
+   }
+  ]
+ },
+ "end-line-weighted-queries": {
+  "ir": {
+   "schema": "agm-ir/1",
+   "screen": {
+    "isProblem": true,
+    "interactive": false,
+    "missingContent": false,
+    "reason": ""
+   },
+   "limits": {
+    "timeMs": 1000,
+    "memoryMb": 256
+   },
+   "judge": {
+    "type": "exact",
+    "floatAbs": null,
+    "floatRel": null,
+    "specialRule": null
+   },
+   "vars": [
+    {
+     "name": "N",
+     "type": "int",
+     "min": 2,
+     "max": 100000,
+     "charset": null
+    },
+    {
+     "name": "M",
+     "type": "int",
+     "min": 1,
+     "max": 100000,
+     "charset": null
+    },
+    {
+     "name": "op",
+     "type": "string",
+     "min": 1,
+     "max": 1,
+     "charset": "!?"
+    },
+    {
+     "name": "a",
+     "type": "int",
+     "min": 1,
+     "max": "N",
+     "charset": null
+    },
+    {
+     "name": "b",
+     "type": "int",
+     "min": 1,
+     "max": "N",
+     "charset": null
+    },
+    {
+     "name": "w",
+     "type": "int",
+     "min": 0,
+     "max": 1000000,
+     "charset": null
+    }
+   ],
+   "input": [
+    {
+     "repeat": "M",
+     "body": [
+      {
+       "line": [
+        "op",
+        "a",
+        "b",
+        "w"
+       ]
+      }
+     ]
+    }
+   ],
+   "multiTest": null,
+   "structure": {
+    "kind": "none",
+    "notes": ""
+   },
+   "unmodeledConstraints": [
+    "condition 1",
+    "condition 2",
+    "condition 3"
+   ],
+   "constraintCheck": null,
+   "output": {
+    "summary": "",
+    "lines": "var",
+    "maxAbs": "1000000"
+   },
+   "restatement": "",
+   "ambiguities": [],
+   "difficulty": {
+    "tier": "gold",
+    "confidence": 0.5
+   },
+   "tags": []
+  },
+  "samples": [
+   {
+    "input": "3 5\n! 1 2 5\n? 1 2\n? 2 3\n! 2 3 7\n? 1 3\n2 1\n? 2 1\n0 0",
+    "output": "5\nUNKNOWN\n12\nUNKNOWN"
+   }
+  ]
+ },
+ "rest-of-line": {
+  "ir": {
+   "schema": "agm-ir/1",
+   "screen": {
+    "isProblem": true,
+    "interactive": false,
+    "missingContent": false,
+    "reason": ""
+   },
+   "limits": {
+    "timeMs": 1000,
+    "memoryMb": 256
+   },
+   "judge": {
+    "type": "exact",
+    "floatAbs": null,
+    "floatRel": null,
+    "specialRule": null
+   },
+   "vars": [
+    {
+     "name": "N",
+     "type": "int",
+     "min": 1,
+     "max": 1000000,
+     "charset": null
+    },
+    {
+     "name": "M",
+     "type": "int",
+     "min": 1,
+     "max": 10000,
+     "charset": null
+    },
+    {
+     "name": "K",
+     "type": "int",
+     "min": 1,
+     "max": 10000,
+     "charset": null
+    },
+    {
+     "name": "A",
+     "type": "int",
+     "min": "-9223372036854775808",
+     "max": "9223372036854775807",
+     "charset": null
+    },
+    {
+     "name": "Q",
+     "type": "int",
+     "min": "-9223372036854775808",
+     "max": "9223372036854775807",
+     "charset": null
+    }
+   ],
+   "input": [
+    {
+     "line": [
+      "N",
+      "M",
+      "K"
+     ]
+    },
+    {
+     "repeat": "N",
+     "body": [
+      {
+       "line": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "repeat": "M + K",
+     "body": [
+      {
+       "line": [
+        {
+         "array": "Q",
+         "len": "until(-999999999999, 4)"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "multiTest": null,
+   "structure": {
+    "kind": "none",
+    "notes": ""
+   },
+   "unmodeledConstraints": [
+    "condition 1",
+    "condition 2",
+    "condition 3"
+   ],
+   "constraintCheck": null,
+   "output": {
+    "summary": "",
+    "lines": "K",
+    "maxAbs": "9223372036854775808"
+   },
+   "restatement": "",
+   "ambiguities": [],
+   "difficulty": {
+    "tier": "gold",
+    "confidence": 0.5
+   },
+   "tags": []
+  },
+  "samples": [
+   {
+    "input": "4 1 2\n3\n-1\n4\n2\n2 1 4\n1 2 3 5\n2 2 4",
+    "output": "8\n15"
+   }
+  ]
+ },
+ "whole-line-string": {
+  "ir": {
+   "schema": "agm-ir/1",
+   "screen": {
+    "isProblem": true,
+    "interactive": false,
+    "missingContent": false,
+    "reason": ""
+   },
+   "limits": {
+    "timeMs": 1000,
+    "memoryMb": 256
+   },
+   "judge": {
+    "type": "exact",
+    "floatAbs": null,
+    "floatRel": null,
+    "specialRule": null
+   },
+   "vars": [
+    {
+     "name": "T",
+     "type": "string",
+     "min": 1,
+     "max": 1000000,
+     "charset": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz "
+    },
+    {
+     "name": "P",
+     "type": "string",
+     "min": 1,
+     "max": 1000000,
+     "charset": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz "
+    }
+   ],
+   "input": [
+    {
+     "line": [
+      "T"
+     ]
+    },
+    {
+     "line": [
+      "P"
+     ]
+    }
+   ],
+   "multiTest": null,
+   "structure": {
+    "kind": "string",
+    "notes": ""
+   },
+   "unmodeledConstraints": [],
+   "constraintCheck": null,
+   "output": {
+    "summary": "",
+    "lines": "2",
+    "maxAbs": "1000000"
+   },
+   "restatement": "",
+   "ambiguities": [],
+   "difficulty": {
+    "tier": "gold",
+    "confidence": 0.5
+   },
+   "tags": []
+  },
+  "samples": [
+   {
+    "input": "xy xyz xy\nxy",
+    "output": "3\n1 4 8"
+   }
+  ]
+ },
+ "odd-count-guarantee": {
+  "ir": {
+   "schema": "agm-ir/1",
+   "screen": {
+    "isProblem": true,
+    "interactive": false,
+    "missingContent": false,
+    "reason": ""
+   },
+   "limits": {
+    "timeMs": 1000,
+    "memoryMb": 256
+   },
+   "judge": {
+    "type": "exact",
+    "floatAbs": null,
+    "floatRel": null,
+    "specialRule": null
+   },
+   "vars": [
+    {
+     "name": "N",
+     "type": "int",
+     "min": 1,
+     "max": 20000,
+     "charset": null
+    },
+    {
+     "name": "A",
+     "type": "int",
+     "min": 1,
+     "max": 2147483647,
+     "charset": null
+    },
+    {
+     "name": "C",
+     "type": "int",
+     "min": 1,
+     "max": 2147483647,
+     "charset": null
+    },
+    {
+     "name": "B",
+     "type": "int",
+     "min": 1,
+     "max": 2147483647,
+     "charset": null
+    }
+   ],
+   "input": [
+    {
+     "line": [
+      "N"
+     ]
+    },
+    {
+     "repeat": "N",
+     "body": [
+      {
+       "line": [
+        "A",
+        "C",
+        "B"
+       ]
+      }
+     ]
+    }
+   ],
+   "multiTest": null,
+   "structure": {
+    "kind": "none",
+    "notes": ""
+   },
+   "unmodeledConstraints": [],
+   "constraintCheck": null,
+   "output": {
+    "summary": "",
+    "lines": "1",
+    "maxAbs": "2147483647"
+   },
+   "restatement": "",
+   "ambiguities": [],
+   "difficulty": {
+    "tier": "gold",
+    "confidence": 0.5
+   },
+   "tags": []
+  },
+  "samples": [
+   {
+    "input": "3\n2 8 3\n5 5 1\n2 2 1",
+    "output": "8 1"
+   }
+  ]
+ },
+ "move-token-pattern": {
+  "ir": {
+   "schema": "agm-ir/1",
+   "screen": {
+    "isProblem": true,
+    "interactive": false,
+    "missingContent": false,
+    "reason": ""
+   },
+   "limits": {
+    "timeMs": 1000,
+    "memoryMb": 256
+   },
+   "judge": {
+    "type": "exact",
+    "floatAbs": null,
+    "floatRel": null,
+    "specialRule": null
+   },
+   "vars": [
+    {
+     "name": "T",
+     "type": "int",
+     "min": 1,
+     "max": 100,
+     "charset": null
+    },
+    {
+     "name": "n",
+     "type": "int",
+     "min": 1,
+     "max": 1000,
+     "charset": null
+    },
+    {
+     "name": "M",
+     "type": "string",
+     "min": 2,
+     "max": 2,
+     "charset": "UDFBLR+-"
+    }
+   ],
+   "input": [
+    {
+     "line": [
+      "T"
+     ]
+    },
+    {
+     "repeat": "T",
+     "body": [
+      {
+       "line": [
+        "n"
+       ]
+      },
+      {
+       "line": [
+        {
+         "array": "M",
+         "len": "n"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "multiTest": null,
+   "structure": {
+    "kind": "none",
+    "notes": ""
+   },
+   "unmodeledConstraints": [],
+   "constraintCheck": null,
+   "output": {
+    "summary": "",
+    "lines": "3 * T",
+    "maxAbs": "unknown"
+   },
+   "restatement": "",
+   "ambiguities": [],
+   "difficulty": {
+    "tier": "gold",
+    "confidence": 0.5
+   },
+   "tags": []
+  },
+  "samples": [
+   {
+    "input": "2\n3\nF+ R- U+\n1\nB-",
+    "output": null
+   }
+  ]
+ }
+}

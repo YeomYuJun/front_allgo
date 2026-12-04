@@ -186,20 +186,74 @@ function walkItems(items, fn) {
   }
 }
 
+// 배열 토큰의 len 표기. "N" 은 공백으로 나눈 N 개, "until(-1, N)" 은 끝 표시 -1 까지 N 개 이하,
+// "bracket(n)" 은 "[a,b,c]" 한 토큰에 n 개, "rest(max)" 는 그 줄의 남은 토큰 max 개 이하(줄의 마지막 토큰에만).
+// 서버 pipeline/normalize.ts 의 ARRAY_LEN 과 같은 규칙이다
+const LEN_UNTIL = /^\s*until\s*\(\s*([^\s,()]+)\s*,\s*(.+?)\s*\)\s*$/i
+const LEN_BRACKET = /^\s*bracket\s*\(\s*(.+?)\s*\)\s*$/i
+const LEN_REST = /^\s*rest\s*\(\s*(.+?)\s*\)\s*$/i
+const LEN_CALL = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*\((.*)\)\s*$/
+
+// 결과: { kind: 'plain' | 'until' | 'bracket' | 'rest', expr, marker }. 읽지 못하는 표기는 IrError
+export function parseArrayLen(len) {
+  if (typeof len === 'number') return { kind: 'plain', expr: len, marker: null }
+  const s = String(len)
+  let m = LEN_UNTIL.exec(s)
+  if (m) return { kind: 'until', expr: m[2], marker: m[1] }
+  m = LEN_BRACKET.exec(s)
+  if (m) return { kind: 'bracket', expr: m[1], marker: null }
+  m = LEN_REST.exec(s)
+  if (m) return { kind: 'rest', expr: m[1], marker: null }
+  m = LEN_CALL.exec(s)
+  if (m) {
+    const name = m[1].toLowerCase()
+    const need = name === 'until' ? 'until(marker, max)' : name === 'bracket' ? 'bracket(count)' : name === 'rest' ? 'rest(max)'
+      : 'an expression, until(marker, max), bracket(count) or rest(max)'
+    throw new IrError('BAD_EXPR', `array length "${s}" must be ${need}`)
+  }
+  return { kind: 'plain', expr: s, marker: null }
+}
+
+// multiTest 의 표기. countVar 가 변수 이름이면 테스트 수 변수를 읽는 방식, "until(0 0)" 이면 그 줄이 나올 때까지 테스트를 반복하는 방식.
+// 결과: { kind: 'count', countVar } | { kind: 'until', marker: [토큰...] } | null(multiTest 없음). 빈 끝 줄은 IrError
+const MULTI_UNTIL = /^\s*until\s*\((.*)\)\s*$/i
+export function parseMultiTest(ir) {
+  const mt = ir && ir.multiTest
+  if (!mt || typeof mt !== 'object' || mt.countVar == null || mt.countVar === '') return null
+  const m = MULTI_UNTIL.exec(String(mt.countVar))
+  if (!m) return { kind: 'count', countVar: mt.countVar }
+  const marker = m[1].trim().split(/\s+/).filter(Boolean)
+  if (!marker.length) throw new IrError('BAD_EXPR', 'multiTest.countVar "until()" needs the end line tokens, for example until(0 0)')
+  return { kind: 'until', marker }
+}
+
+// 줄 하나만 차지하는 string 변수이고 charset 에 공백이 있으면 그 줄 전체(앞뒤 공백 제외)를 한 값으로 읽는다
+function wholeLineVar(item, vars) {
+  if (!item || !Array.isArray(item.line) || item.line.length !== 1 || typeof item.line[0] !== 'string') return null
+  const v = vars.get(item.line[0])
+  return v && v.type === 'string' && v.charset != null && v.charset !== '' && parseCharset(v.charset).includes(' ') ? v : null
+}
+
 // 다른 변수의 반복 횟수, 배열 길이, 문자열 길이로 쓰이는 변수(개수 변수) 이름 집합.
 export function countVars(ir) {
   const acc = new Set()
   const vars = varTable(ir)
   walkItems(ir.input, (it) => {
     if (it.repeat != null) exprVars(it.repeat, acc)
-    for (const tok of it.line || []) if (tok && typeof tok === 'object' && tok.len != null) exprVars(tok.len, acc)
+    for (const tok of it.line || []) {
+      if (!tok || typeof tok !== 'object' || tok.len == null) continue
+      // 읽지 못하는 len 은 게이트 A 의 스키마 검사가 따로 알린다
+      try { exprVars(parseArrayLen(tok.len).expr, acc) } catch { /* skip */ }
+    }
   })
   for (const v of vars.values()) {
     if (v.type === 'string') {
       for (const b of [v.min, v.max]) if (typeof b === 'string' && !isNumericLiteral(b)) exprVars(b, acc)
     }
   }
-  if (ir.multiTest && ir.multiTest.countVar) acc.add(ir.multiTest.countVar)
+  let multi = null
+  try { multi = parseMultiTest(ir) } catch { /* 게이트 A 의 스키마 검사가 따로 알린다 */ }
+  if (multi && multi.kind === 'count') acc.add(multi.countVar)
   // 그래프 구조의 정점 수 변수는 간선 끝점의 상한으로만 쓰여도 개수 변수로 넣어 간선 수와 함께 줄인다.
   const plan = graphPlan(ir)
   if (plan) acc.add(plan.nVar)
@@ -208,15 +262,18 @@ export function countVars(ir) {
 }
 
 // multiTest 가 있으면 [countVar 줄, 테스트 하나의 항목들] 로 나눈다. input 이 countVar 줄로 시작하면 그 줄을 뺀다.
+// 끝 줄 방식이면 until 에 끝 줄 토큰을 담고 input 전체가 테스트 하나다
 function splitMulti(ir) {
   const items = ir.input || []
-  const mt = ir.multiTest && ir.multiTest.countVar
-  if (!mt) return { countVar: null, body: items }
+  const multi = parseMultiTest(ir)
+  if (!multi) return { countVar: null, until: null, body: items }
+  if (multi.kind === 'until') return { countVar: null, until: multi.marker, body: items }
+  const mt = multi.countVar
   const first = items[0]
   if (first && Array.isArray(first.line) && first.line.length === 1 && first.line[0] === mt) {
-    return { countVar: mt, body: items.slice(1) }
+    return { countVar: mt, until: null, body: items.slice(1) }
   }
-  return { countVar: mt, body: items }
+  return { countVar: mt, until: null, body: items }
 }
 
 function parseCharset(cs) {
@@ -247,6 +304,9 @@ function intBounds(v, env) {
   const hi = v.max == null ? lo : evalExpr(v.max, env)
   return [lo, hi]
 }
+
+// 끝 줄 방식 multiTest 에서 만드는 테스트 수의 상한(서버 normalize.ts 의 TEST_COUNT_MAX 와 같다)
+export const UNTIL_TESTS_MAX = 5
 
 // 줄인 상한의 하한. 상한이 작은 문제(N <= 20 등)에서 비율만 곱하면 개수가 전부 최솟값이 된다.
 export const SCALE_FLOOR = 8n
@@ -307,7 +367,7 @@ export function validate(ir, text) {
   const vars = varTable(ir)
   const lines = []
   String(text == null ? '' : text).replace(/\r\n?/g, '\n').split('\n').forEach((l, i) => {
-    if (l.trim() !== '') lines.push({ no: i + 1, toks: l.trim().split(/\s+/) })
+    if (l.trim() !== '') lines.push({ no: i + 1, toks: l.trim().split(/\s+/), text: l.trim() })
   })
   let li = 0
   const env = {}
@@ -319,7 +379,14 @@ export function validate(ir, text) {
 
   function readLine(item) {
     if (li >= lines.length) return fail(lines.length ? lines[lines.length - 1].no + 1 : 1, 0, 'input ended early')
-    const { no, toks } = lines[li++]
+    const { no, toks, text } = lines[li++]
+    const whole = wholeLineVar(item, vars)
+    if (whole) {
+      const r = checkToken(whole, text, env, no, 0)
+      if (!r.ok) return r
+      note(whole.name, r.value)
+      return { ok: true }
+    }
     let ti = 0
     for (const tok of item.line) {
       if (typeof tok === 'string') {
@@ -331,10 +398,61 @@ export function validate(ir, text) {
         continue
       }
       const v = vars.get(tok.array)
+      const seenArr = (val) => {
+        if (typeof val === 'bigint' && (maxSeen[tok.array] === undefined || val > maxSeen[tok.array])) maxSeen[tok.array] = val
+      }
+      let spec
+      try { spec = parseArrayLen(tok.len) } catch (e) { return fail(no, ti, e.message) }
+      // 끝 표시 배열: 끝 표시 토큰이 나올 때까지 max 개 이하
+      const marker = spec.marker
+      if (spec.kind === 'until') {
+        let cap
+        try { cap = evalExpr(spec.expr, env) } catch (e) { return fail(no, ti, e.message) }
+        let k = 0n
+        for (;;) {
+          if (ti >= toks.length) return fail(no, ti, `${tok.array}: line ended before ${marker}`)
+          if (toks[ti] === marker) { ti++; break }
+          if (k >= cap) return fail(no, ti, `${tok.array}: more than ${cap} values before ${marker}`)
+          const r = checkToken(v, toks[ti], env, no, ti)
+          if (!r.ok) return r
+          seenArr(r.value)
+          k++
+          ti++
+        }
+        continue
+      }
+      // 줄 나머지 배열: 남은 토큰 전부, max 개 이하
+      if (spec.kind === 'rest') {
+        let cap
+        try { cap = evalExpr(spec.expr, env) } catch (e) { return fail(no, ti, e.message) }
+        if (BigInt(toks.length - ti) > cap) return fail(no, ti, `${tok.array}: more than ${cap} values left on the line`)
+        while (ti < toks.length) {
+          const r = checkToken(v, toks[ti], env, no, ti)
+          if (!r.ok) return r
+          seenArr(r.value)
+          ti++
+        }
+        continue
+      }
       let len
-      try { len = evalExpr(tok.len, env) } catch (e) { return fail(no, ti, e.message) }
+      try { len = evalExpr(spec.expr, env) } catch (e) { return fail(no, ti, e.message) }
       if (len < 0n) return fail(no, ti, `${tok.array}: negative length ${len}`)
       const n = Number(len)
+      // 대괄호 배열: "[a,b,c]" 한 토큰, 길이 0 이면 "[]"
+      if (spec.kind === 'bracket') {
+        if (ti >= toks.length) return fail(no, ti, `expected ${tok.array}, line ended`)
+        const m = /^\[(.*)\]$/.exec(toks[ti])
+        if (!m) return fail(no, ti, `${tok.array}: "${toks[ti].slice(0, 40)}" is not a [a,b,...] list`)
+        const items = m[1] === '' ? [] : m[1].split(',')
+        if (items.length !== n) return fail(no, ti, `${tok.array}: expected ${n} values, got ${items.length}`)
+        for (const raw of items) {
+          const r = checkToken(v, raw, env, no, ti)
+          if (!r.ok) return r
+          seenArr(r.value)
+        }
+        ti++
+        continue
+      }
       // 문자 배열은 공백 없이 한 토큰으로 붙여 쓴 줄(격자 행)도 받는다.
       if (v && v.type === 'char' && toks.length - ti === 1 && item.line.length === 1 && [...toks[ti]].length === n && n !== 1) {
         for (const ch of toks[ti]) {
@@ -377,8 +495,19 @@ export function validate(ir, text) {
   }
 
   try {
-    const { countVar, body } = splitMulti(ir)
-    if (countVar) {
+    const { countVar, until, body } = splitMulti(ir)
+    if (until) {
+      // 끝 줄 방식: 테스트를 읽기 전에 다음 줄이 끝 줄인지 먼저 본다(끝 줄 값이 변수 범위 밖이어도 된다)
+      const isEnd = (l) => l.toks.length === until.length && l.toks.every((t, i) => t === until[i])
+      while (li < lines.length && !isEnd(lines[li])) {
+        const before = li
+        const r2 = readItems(body)
+        if (!r2.ok) return r2
+        if (li === before) return fail(lines[li].no, 0, 'a test case reads no line')
+      }
+      if (li >= lines.length) return fail(lines.length ? lines[lines.length - 1].no + 1 : 1, 0, `input ended before the end line "${until.join(' ')}"`)
+      li++
+    } else if (countVar) {
       const r = readLine({ line: [countVar] })
       if (!r.ok) return r
       for (let k = 0n; k < env[countVar]; k++) {
@@ -428,7 +557,7 @@ function numericEnv(ir) {
 // 아니면 반복 횟수 변수를 읽는 줄의 다른 변수.
 function vertexVarFor(ir, rep) {
   const vars = varTable(ir)
-  const first = rep.body[0].line[0]
+  const first = rep.body[0].line[endpointIdx(rep.body[0].line, vars)[0]]
   const u = vars.get(first)
   if (u && typeof u.max === 'string' && /^[A-Za-z_]\w*$/.test(u.max.trim())) return u.max.trim()
   const ast = parseExpr(rep.repeat)
@@ -445,13 +574,21 @@ function vertexVarFor(ir, rep) {
   return null
 }
 
+// 간선 줄의 두 끝점 자리. 앞의 두 토큰이 변수면 그 둘, 아니면 줄에서 처음 나오는 int 변수 둘(색 글자 같은 머리 토큰을 건너뛴다)
+function endpointIdx(line, vars) {
+  if (typeof line[0] === 'string' && typeof line[1] === 'string' && !(vars.get(line[0]) && vars.get(line[0]).type !== 'int')) return [0, 1]
+  const ints = []
+  line.forEach((t, i) => { if (typeof t === 'string' && vars.get(t) && vars.get(t).type === 'int') ints.push(i) })
+  return ints.length >= 2 ? [ints[0], ints[1]] : null
+}
+
 function edgeRepeat(ir) {
+  const vars = varTable(ir)
   let rep = null
   walkItems(ir.input, (it) => {
     if (rep || it.repeat == null) return
     const b = it.body || []
-    if (b.length === 1 && Array.isArray(b[0].line) && b[0].line.length >= 2 &&
-      typeof b[0].line[0] === 'string' && typeof b[0].line[1] === 'string') rep = it
+    if (b.length === 1 && Array.isArray(b[0].line) && b[0].line.length >= 2 && endpointIdx(b[0].line, vars)) rep = it
   })
   return rep
 }
@@ -465,7 +602,9 @@ function graphPlan(ir) {
   if (!nVar) return null
   const ast = parseExpr(rep.repeat)
   const mVar = ast.k === 'id' ? ast.v : null
-  return { kind, rep, nVar, mVar, uVar: rep.body[0].line[0], vVar: rep.body[0].line[1] }
+  const line = rep.body[0].line
+  const [uIdx, vIdx] = endpointIdx(line, varTable(ir))
+  return { kind, rep, nVar, mVar, uIdx, vIdx, uVar: line[uIdx], vVar: line[vIdx] }
 }
 
 function shuffle(arr, rng) {
@@ -476,9 +615,13 @@ function shuffle(arr, rng) {
   return arr
 }
 
-function makeEdges(plan, n, m, base, rng, shape) {
-  const label = Array.from({ length: n }, (_, i) => i)
+// fit.u(x), fit.v(x): 정점 번호 x(base 를 더한 값)가 간선 줄의 첫째, 둘째 변수 범위 안인지.
+// 두 변수의 범위가 정점 번호 전체보다 좁으면(예: Y <= N - 1) 그 범위를 벗어나는 자리에 정점을 두지 않는다.
+function makeEdges(plan, n, m, base, rng, shape, fit = { u: () => true, v: () => true }) {
+  let label = Array.from({ length: n }, (_, i) => i)
   if (shape !== 'sorted') shuffle(label, rng)
+  const canU = (i) => fit.u(label[i] + base)
+  const canV = (i) => fit.v(label[i] + base)
   const edges = []
   const seen = new Set()
   const add = (a, b) => {
@@ -489,38 +632,81 @@ function makeEdges(plan, n, m, base, rng, shape) {
     return true
   }
   if (plan.kind === 'dag') {
-    const maxM = (n * (n - 1)) / 2
-    if (m > maxM) throw new IrError('GEN_CONFLICT', `dag with ${n} vertices cannot have ${m} edges`)
-    if (shape === 'sorted') {
-      for (let i = 0; i + 1 < n && edges.length < m; i++) add(i, i + 1)
+    // 둘째 변수가 될 수 없는 정점은 앞으로, 첫째 변수가 될 수 없는 정점은 뒤로 보낸다(같은 무리 안 순서는 유지)
+    const front = label.filter((x) => !fit.v(x + base) && fit.u(x + base))
+    const back = label.filter((x) => !fit.u(x + base) && fit.v(x + base))
+    if (front.length || back.length) {
+      const mid = label.filter((x) => fit.u(x + base) === fit.v(x + base))
+      label = [...front, ...mid, ...back]
     }
-    if (m > maxM / 2) {
+    const ok = (i, j) => i < j && canU(i) && canV(j)
+    let allowed = 0
+    for (let j = 0, us = 0; j < n; j++) {
+      if (canV(j)) allowed += us
+      if (canU(j)) us++
+    }
+    if (m > allowed) throw new IrError('GEN_CONFLICT', `dag with ${n} vertices cannot have ${m} edges within the endpoint bounds`)
+    if (shape === 'sorted') {
+      for (let i = 0; i + 1 < n && edges.length < m; i++) if (ok(i, i + 1)) add(i, i + 1)
+    }
+    const enumerate = () => {
       const all = []
-      for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) all.push([i, j])
+      for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) if (ok(i, j)) all.push([i, j])
       shuffle(all, rng)
       for (const [i, j] of all) { if (edges.length >= m) break; add(i, j) }
-    } else {
-      while (edges.length < m) { const i = rng.int(0, n - 1), j = rng.int(0, n - 1); if (i !== j) add(Math.min(i, j), Math.max(i, j)) }
+    }
+    if (m > allowed / 2) enumerate()
+    else {
+      let misses = 0
+      while (edges.length < m) {
+        const i = rng.int(0, n - 1), j = rng.int(0, n - 1)
+        const a = Math.min(i, j), b = Math.max(i, j)
+        if (i !== j && ok(a, b)) add(a, b)
+        else if (++misses > 50 * m + 1000) { enumerate(); break }
+      }
     }
     const out = edges.map(([i, j]) => [label[i], label[j]])
     // dag 는 방향을 유지한다(앞 정점 -> 뒤 정점)
     return (shape === 'sorted' ? out : shuffle(out, rng)).map(([a, b]) => [a + base, b + base])
   }
-  // tree, connected_graph: 무작위 신장 트리 + 남은 간선
-  for (let i = 1; i < n; i++) add(i, shape === 'sorted' ? i - 1 : rng.int(0, i - 1))
+  // tree, connected_graph: 무작위 신장 트리 + 남은 간선. 간선은 두 방향 중 끝점 범위에 맞는 쪽으로 쓴다
+  const orientable = (a, b) => (canU(a) && canV(b)) || (canU(b) && canV(a))
+  for (let i = 1; i < n; i++) {
+    const first = shape === 'sorted' ? i - 1 : rng.int(0, i - 1)
+    let parent = -1
+    for (let k = 0; k < i && parent < 0; k++) {
+      const p = (first + k) % i
+      if (orientable(i, p)) parent = p
+    }
+    if (parent < 0) throw new IrError('GEN_CONFLICT', `vertex ${label[i] + base} cannot be an endpoint within the endpoint bounds`)
+    add(i, parent)
+  }
   if (plan.kind === 'connected_graph') {
     const maxM = (n * (n - 1)) / 2
     if (m < n - 1 || m > maxM) throw new IrError('GEN_CONFLICT', `connected graph with ${n} vertices cannot have ${m} edges`)
-    if (m > maxM / 2) {
+    const enumerate = () => {
       const all = []
-      for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) all.push([i, j])
+      for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) if (orientable(i, j)) all.push([i, j])
       shuffle(all, rng)
       for (const [i, j] of all) { if (edges.length >= m) break; add(i, j) }
-    } else {
-      while (edges.length < m) add(rng.int(0, n - 1), rng.int(0, n - 1))
+      if (edges.length < m) throw new IrError('GEN_CONFLICT', `connected graph with ${n} vertices cannot have ${m} edges within the endpoint bounds`)
+    }
+    if (m > maxM / 2) enumerate()
+    else {
+      let misses = 0
+      while (edges.length < m) {
+        const i = rng.int(0, n - 1), j = rng.int(0, n - 1)
+        if (orientable(i, j)) add(i, j)
+        else if (++misses > 50 * m + 1000) { enumerate(); break }
+      }
     }
   }
-  const out = edges.map(([a, b]) => (shape !== 'sorted' && rng.int(0, 1) ? [label[b], label[a]] : [label[a], label[b]]))
+  const out = edges.map(([a, b]) => {
+    let flip = shape !== 'sorted' && rng.int(0, 1) === 1
+    const [x, y] = flip ? [b, a] : [a, b]
+    if (!(canU(x) && canV(y))) flip = !flip
+    return flip ? [label[b], label[a]] : [label[a], label[b]]
+  })
   return (shape === 'sorted' ? out : shuffle(out, rng)).map(([a, b]) => [a + base, b + base])
 }
 
@@ -595,6 +781,14 @@ export function generate(ir, seed, scale = 1, opts = {}) {
         if (shape === 'sorted') a.sort()
         out = a.join('')
       }
+      // 공백이 있는 charset 은 줄 전체를 읽으므로 앞뒤 공백을 공백이 아닌 글자로 바꾼다
+      const solid = cs.filter((c) => c !== ' ')
+      if (cs.includes(' ') && solid.length && out.length && (out[0] === ' ' || out[out.length - 1] === ' ')) {
+        const a = [...out]
+        if (a[0] === ' ') a[0] = solid[rng.int(0, solid.length - 1)]
+        if (a[a.length - 1] === ' ') a[a.length - 1] = solid[rng.int(0, solid.length - 1)]
+        out = a.join('')
+      }
     } else {
       throw new IrError('BAD_TYPE', `${name}: unknown type ${v.type}`)
     }
@@ -602,10 +796,28 @@ export function generate(ir, seed, scale = 1, opts = {}) {
     return out
   }
 
-  function arrayOf(tok) {
+  // alone: 그 줄의 유일한 토큰이다(줄 나머지 배열은 빈 줄이 되지 않게 1개 이상 만든다)
+  function arrayOf(tok, alone = false) {
     const v = vars.get(tok.array)
     if (!v) throw new IrError('UNKNOWN_VAR', `unknown variable ${tok.array}`)
-    const n = Number(evalExpr(tok.len, env))
+    const spec = parseArrayLen(tok.len)
+    const marker = spec.marker
+    let n
+    if (spec.kind === 'rest') {
+      const cap = evalExpr(spec.expr, env)
+      const lo = alone ? 1n : 0n
+      if (cap < lo) throw new IrError('GEN_CONFLICT', `${tok.array}: rest(${cap}) cannot fill the line`)
+      const hi = scaledHi(lo, cap, scale)
+      n = Number(countsAt === 'max' ? hi : rng.big(lo, hi))
+    } else if (spec.kind === 'until') {
+      // 끝 표시 배열의 길이는 개수 변수처럼 최대 개수를 scale 로 줄인 범위에서 고른다
+      const cap = evalExpr(spec.expr, env)
+      if (cap < 0n) throw new IrError('GEN_CONFLICT', `${tok.array}: negative length`)
+      const hi = scaledHi(0n, cap, scale)
+      n = Number(countsAt === 'max' ? hi : rng.big(0n, hi))
+    } else {
+      n = Number(evalExpr(spec.expr, env))
+    }
     if (n < 0) throw new IrError('GEN_CONFLICT', `${tok.array}: negative length`)
     if (n * 2 + bytes > maxBytes) throw new IrError('INPUT_TOO_LARGE', `generated input exceeds ${maxBytes} bytes`)
     let a
@@ -628,7 +840,26 @@ export function generate(ir, seed, scale = 1, opts = {}) {
         a.sort((x, y) => (x < y ? -1 : x > y ? 1 : 0))
       }
     }
+    if (marker != null) {
+      // 원소가 끝 표시와 같으면 다시 뽑는다
+      for (let i = 0; i < a.length; i++) {
+        for (let tries = 0; String(a[i]) === marker; tries++) {
+          if (tries >= 20) throw new IrError('GEN_CONFLICT', `${tok.array}: values keep equal the marker ${marker}`)
+          a[i] = valueOf(tok.array)
+        }
+      }
+      return a.length ? `${a.map(String).join(' ')} ${marker}` : marker
+    }
+    if (spec.kind === 'bracket') return `[${a.map(String).join(',')}]`
     return a.map(String).join(' ')
+  }
+
+  // 간선 끝점 변수의 범위 검사 함수. 범위를 지금 계산할 수 없으면(같은 줄 변수 참조 등) 검사하지 않는다
+  function endpointFit(name) {
+    const v = vars.get(name)
+    let lo, hi
+    try { [lo, hi] = intBounds(v, env) } catch { return () => true }
+    return (x) => BigInt(x) >= lo && BigInt(x) <= hi
   }
 
   function genLine(item, edge) {
@@ -636,12 +867,13 @@ export function generate(ir, seed, scale = 1, opts = {}) {
     item.line.forEach((tok, idx) => {
       if (typeof tok === 'string') {
         let val
-        if (edge && idx < 2) val = BigInt(edge[idx])
+        if (edge && idx === plan.uIdx) val = BigInt(edge[0])
+        else if (edge && idx === plan.vIdx) val = BigInt(edge[1])
         else val = valueOf(tok)
         env[tok] = val
         out.push(String(val))
       } else {
-        out.push(arrayOf(tok))
+        out.push(arrayOf(tok, item.line.length === 1))
       }
     })
     emit(out.join(' '))
@@ -657,7 +889,7 @@ export function generate(ir, seed, scale = 1, opts = {}) {
         const nv = plan && it === plan.rep ? Number(env[plan.nVar]) : NaN
         if (plan && it === plan.rep && Number.isFinite(nv) && (plan.kind !== 'tree' || Number(n) === nv - 1)) {
           const base = Number(intBounds(vars.get(plan.uVar), env)[0])
-          const edges = makeEdges(plan, nv, Number(n), base, rng, shape)
+          const edges = makeEdges(plan, nv, Number(n), base, rng, shape, { u: endpointFit(plan.uVar), v: endpointFit(plan.vVar) })
           for (const e of edges) genLine(it.body[0], e)
         } else {
           for (let k = 0n; k < n; k++) genItems(it.body || [])
@@ -666,8 +898,24 @@ export function generate(ir, seed, scale = 1, opts = {}) {
     }
   }
 
-  const { countVar, body } = splitMulti(ir)
-  if (countVar) {
+  const { countVar, until, body } = splitMulti(ir)
+  if (until) {
+    // 끝 줄 방식: 테스트 1~UNTIL_TESTS_MAX 개 뒤에 끝 줄. 첫 줄이 끝 줄과 같은 테스트는 다시 만든다
+    const endLine = until.join(' ')
+    const t = countsAt === 'max' ? UNTIL_TESTS_MAX : rng.int(1, UNTIL_TESTS_MAX)
+    for (let k = 0; k < t; k++) {
+      for (let tries = 0; ; tries++) {
+        const at = parts.length
+        const atBytes = bytes
+        genItems(body)
+        if (parts[at] !== endLine) break
+        parts.length = at
+        bytes = atBytes
+        if (tries >= 20) throw new IrError('GEN_CONFLICT', `test cases keep starting with the end line ${endLine}`)
+      }
+    }
+    emit(endLine)
+  } else if (countVar) {
     const t = countValue(vars.get(countVar))
     env[countVar] = t
     emit(String(t))

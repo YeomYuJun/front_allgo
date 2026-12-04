@@ -2,10 +2,13 @@
 // Worker 안에서 돈다: schema.js, state.js 만 import 하고 DOM 을 참조하지 않는다.
 
 import {
-  SCHEMA_ID, LIMITS, FATAL_CODES, VERB_NAMES, TraceViolation,
+  SCHEMA_ID, LIMITS, FATAL_CODES, VERB_NAMES, TraceViolation, REC_NAME,
   buildViewDecl, mergeViewDecl, buildArgs, violationRecord,
 } from './schema.js'
-import { initState, applyFrame, applyOp, compareState, syncDiff, VERIFIABLE } from './state.js'
+import {
+  initState, applyFrame, applyOp, compareState, syncDiff, VERIFIABLE,
+  normalizeRecValue, resolveRecKind, recEntry,
+} from './state.js'
 
 /* 프레임 1개의 직렬화 크기 추정(바이트). 한글 등 비ASCII 는 3바이트로 센다 */
 function frameBytes(frame) {
@@ -16,7 +19,27 @@ function frameBytes(frame) {
 }
 
 /*
- * opts: { maxFrames, maxBytes, sample }
+ * 불변식 claims: [{ expr, names }] 를 names 만 매개변수로 받는 함수로 만든다.
+ * 반환: [{ fn, names, checked, failed, first, error }]. 만들지 못한 식은 failed 로 시작한다
+ */
+function compileClaims(list) {
+  return (Array.isArray(list) ? list : []).map((c) => {
+    const names = Array.isArray(c && c.names) ? c.names.filter((n) => REC_NAME.test(n)) : []
+    const out = { fn: null, names, checked: 0, failed: false, first: null, error: null }
+    try {
+      out.fn = new Function(...names, `"use strict"; return (${String(c && c.expr)});`)
+    } catch (e) {
+      out.failed = true
+      out.error = String(e && e.message ? e.message : e).slice(0, 200)
+    }
+    return out
+  })
+}
+
+/*
+ * opts: { maxFrames, maxBytes, sample, claims }
+ * claims 가 있으면 rec 값이 기록된 프레임마다 식을 평가해 meta.claims 에 결과를 남긴다.
+ * 식의 예외와 거짓은 기록과 위반에 영향을 주지 않는다.
  * 반환: { __t, envelope(), error() }.
  * 규모 한도 위반(FATAL_CODES)은 기록을 끝내고, 그 뒤의 호출은 같은 위반을 다시 던진다.
  * 그 밖의 위반은 그 호출만 건너뛰고 (code, 줄)마다 한 번씩 횟수와 함께 모은다(code 마다 maxViolationsPerCode 개).
@@ -29,6 +52,8 @@ export function createTracer(opts = {}) {
   const declsById = new Map()
   // 뷰별 현재 상태. 기록한 op 를 그때마다 적용한다(sync 의 비교 기준)
   const states = new Map()
+  // __t.rec 값 저장소: 이름 -> { kind, value }(기록 순서). kind 가 null 이면 빈 배열만 기록한 이름
+  const recValues = new Map()
   const frames = []
   const verifyResults = new Map()
   const violations = []
@@ -38,6 +63,26 @@ export function createTracer(opts = {}) {
   let line = null
   let group = null
   let fatal = null
+  const claims = compileClaims(opts.claims)
+  let claimsDirty = false
+
+  /* 살아 있는 식마다 지금 값으로 평가한다. 참조한 이름 중 기록되지 않은 것이 있으면 건너뛴다 */
+  function checkClaims() {
+    for (const c of claims) {
+      if (c.failed || !c.names.every((n) => recValues.has(n))) continue
+      c.checked++
+      let ok = false
+      try {
+        ok = !!c.fn(...c.names.map((n) => recValues.get(n).value))
+      } catch (e) {
+        c.error = String(e && e.message ? e.message : e).slice(0, 200)
+      }
+      if (!ok) {
+        c.failed = true
+        c.first = { frame: frames.length, line }
+      }
+    }
+  }
 
   function collect(e, view) {
     const hit = violations.find((v) => v.code === e.code && v.line === line)
@@ -79,6 +124,8 @@ export function createTracer(opts = {}) {
 
   function applyLive(ops) {
     for (const o of ops) {
+      // rec 값은 rec() 가 emit 성공 뒤 저장소에 넣는다
+      if (o.op === 'rec') continue
       const decl = declsById.get(o.args.v)
       applyOp(decl, states.get(o.args.v), o.op.slice(o.op.indexOf('.') + 1), o.args, frames.length)
     }
@@ -136,6 +183,45 @@ export function createTracer(opts = {}) {
     emit(ops, true)
   }
 
+  /* __t.rec({ 이름: 값, ... }): 직전 기록과 달라진 이름만 rec 프레임 하나로 기록한다.
+     값 위반(REC_VALUE, REC_KIND, REC_TOO_LARGE)은 그 이름만 건너뛴다 */
+  function rec(obj, ...rest) {
+    if (rest.length || !obj || typeof obj !== 'object' || Array.isArray(obj)) {
+      throw new TraceViolation('BAD_ARGS', '__t.rec takes one object of name: value')
+    }
+    const set = {}
+    const pending = []
+    let added = 0
+    for (const name of Object.keys(obj)) {
+      try {
+        if (!REC_NAME.test(name)) throw new TraceViolation('REC_FORM', `rec name '${name}' must match ${REC_NAME.source}`)
+        const prev = recValues.get(name)
+        if (!prev && recValues.size + added >= LIMITS.maxRecNames) {
+          throw new TraceViolation('REC_TOO_LARGE', `rec '${name}': at most ${LIMITS.maxRecNames} names`)
+        }
+        const next = normalizeRecValue(obj[name], name)
+        const kind = resolveRecKind(prev ? prev.kind : undefined, next.kind, name)
+        const diff = recEntry(prev, kind, next.value, meter)
+        if (!prev) added++
+        if (diff) {
+          set[name] = diff.e
+          pending.push([name, { kind, value: next.value }])
+        }
+      } catch (e) {
+        const v = e instanceof TraceViolation ? e : new TraceViolation('ERROR', String(e && e.message ? e.message : e))
+        if (FATAL_CODES.has(v.code)) throw v
+        collect(v)
+      }
+    }
+    if (!pending.length) return
+    emit([{ op: 'rec', args: { set } }], false)
+    for (const [name, next] of pending) recValues.set(name, next)
+    if (claims.length) {
+      if (group) claimsDirty = true
+      else checkClaims()
+    }
+  }
+
   const __t = {
     view: guard((id, type, shape) => {
       const decl = buildViewDecl(id, type, shape)
@@ -155,8 +241,10 @@ export function createTracer(opts = {}) {
       const g = group.frame
       group = null
       if (g.args.ops.length) pushFrame(g)
+      if (claimsDirty) { claimsDirty = false; checkClaims() }
     }),
     sync: guard(sync),
+    rec: guard(rec),
     // 기계가 넣는 줄 표시. 다음 호출의 frame.line 이 된다
     __l: guard((n) => {
       if (!Number.isInteger(n) || n < 0) throw new TraceViolation('BAD_ARGS', '__l takes a line number')
@@ -192,7 +280,9 @@ export function createTracer(opts = {}) {
       unverifiedViews: views.filter((v) => !verifyResults.has(v.id)).map((v) => v.id),
       verify: verified,
     }
+    if (recValues.size) meta.names = [...recValues].map(([name, x]) => ({ name, kind: x.kind ?? 'list' }))
     if (opts.sample !== undefined) meta.sample = opts.sample
+    if (claims.length) meta.claims = claims.map((c) => ({ checked: c.checked, failed: c.failed, first: c.first, error: c.error }))
     const list = violations.slice()
     if (group) list.push({ code: 'BAD_GROUP', message: '__t.begin without __t.end', frame: frames.length, line: group.frame.line ?? null, count: 1 })
     if (fatal) list.unshift({ ...violationRecord(fatal, fatal.detail?.frame ?? null, fatal.detail?.line ?? null), count: 1 })

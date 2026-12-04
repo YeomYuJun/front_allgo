@@ -203,9 +203,11 @@ export function maxRunTimeout(ir) {
 
 // 결과: { ok, failed, who, checks, warnings, requiresGateD, examplesOnly, stats, counterexample }
 // who: 실패의 원인 쪽. solution | brute | generator | either | null
+// maxInput 이 false 면 최대 입력 실행을 하지 않는다(작은 입력에서만 도는 시각화용 풀이)
 export async function runSolutionGate({
   ir, solution, brute, examples, run,
   seed = 'gateB', stressCount = 200, minExecuted = Math.min(50, stressCount), mismatchCap = 5,
+  maxInput = true,
   onProgress = () => {},
 }) {
   const checks = []
@@ -354,7 +356,7 @@ export async function runSolutionGate({
     // 최대 입력 실행
     const limit = maxRunTimeout(ir)
     const budget = (ir.limits && ir.limits.timeMs) || DEFAULT_LIMITS.timeMs
-    for (const shape of ['random', 'sorted', 'same']) {
+    for (const shape of maxInput ? ['random', 'sorted', 'same'] : []) {
       onProgress({ phase: 'max', shape })
       let input
       try { input = generate(ir, `${seed}:max:${shape}`, 1, { shape, counts: 'max' }) } catch (e) {
@@ -386,7 +388,7 @@ export async function runSolutionGate({
       }
       if (r.timeMs > budget) warnings.push({ kind: 'slow', shape, timeMs: Math.round(r.timeMs), budgetMs: budget })
     }
-    pass('maxInput', { runs: stats.maxRuns, limitMs: limit })
+    if (maxInput) pass('maxInput', { runs: stats.maxRuns, limitMs: limit })
   }
 
   // 결정성

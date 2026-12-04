@@ -82,6 +82,7 @@ function legendOf(frames) {
   const used = new Set()
   for (const f of frames) {
     for (const o of opsOf(f)) {
+      if (o.op === 'rec') continue
       if (o.args.tag) used.add(o.args.tag)
       if (o.op === 'graph.visit' || o.op === 'graph.relax') { used.add('done'); used.add('active') }
       if (o.op === 'tree.enter') { used.add('active'); used.add('candidate') }

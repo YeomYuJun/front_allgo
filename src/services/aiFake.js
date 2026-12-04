@@ -4,7 +4,9 @@
 // trace 첫 추적 삽입이 뷰 일치에 실패한 뒤 수정, none 추적 삽입이 계속 실패해 계획을 다시 받은 끝에 코드만 표시,
 // noarbiter 재질의에서 둘 다 유지하고 중재 모델이 없어(409 NO_ARBITER) 검증 불가,
 // escalate 삽입 수정 2회가 실패하고 상위 모델(escalate)이 통과, revise 계획 revise 뒤의 삽입이 통과,
-// brutefix 완전탐색이 무작위 입력에서 틀리고 재질의에서 둘 다 유지, 중재가 풀이 편이라 완전탐색을 고쳐(bruteRepair) 통과.
+// brutefix 완전탐색이 무작위 입력에서 틀리고 재질의에서 둘 다 유지, 중재가 풀이 편이라 완전탐색을 고쳐(bruteRepair) 통과,
+// kitfail 키트 계측(format kit)이 매번 기록하지 않은 이름을 그려 키트 게이트에 실패, vocab 계획이 어휘 밖(VOCAB)으로 NONE.
+// format kit 계측은 kitfail 이 아니면 DEMO.composition 을 돌려준다.
 // legacy: true 면 새 계약(mode escalate·revise, preVerdict.observed, 2,000자 넘는 detail, signals 선택 필드)을
 // 모르는 서버처럼 400 INVALID_REQUEST 로 거절한다.
 
@@ -70,9 +72,9 @@ export const DEMO = {
     '출력: 가장 큰 연속 부분합을 출력한다.',
   ].join('\n'),
   samples: [
-    { input: '10\n10 -4 3 1 5 6 -35 12 21 -1\n', output: '33\n' },
-    { input: '5\n2 1 -4 3 4\n', output: '7\n' },
-    { input: '3\n-1 -2 -3\n', output: '-1\n' },
+    { input: '8\n4 -6 2 3 -1 5 -9 7\n', output: '9\n' },
+    { input: '6\n-3 8 -2 4 -10 6\n', output: '10\n' },
+    { input: '4\n-2 -5 -3 -9\n', output: '-2\n' },
   ],
   ir: {
     schema: 'agm-ir/1',
@@ -95,6 +97,8 @@ export const DEMO = {
   },
   solution: { code: SOLUTION, complexity: 'O(N)', usesBigInt: false, approach: 'i 에서 끝나는 최대 부분합 dp[i] 를 왼쪽부터 채웁니다.' },
   buggy: { code: BUGGY, complexity: 'O(N)', usesBigInt: false, approach: 'i 에서 끝나는 최대 부분합 dp[i] 를 왼쪽부터 채웁니다.' },
+  // 시각화용 풀이. 줄 번호가 같아야 같은 삽입 목록을 쓸 수 있어 끝에 줄 하나만 더한다
+  vizSolution: { code: `${SOLUTION}\nconst vizDone = true;`, complexity: 'O(N)', usesBigInt: false, approach: 'dp 표를 힙처럼 채웁니다.' },
   brute: { code: BRUTE, checker: null },
   plan: {
     grade: 'FULL',
@@ -125,10 +129,23 @@ export const DEMO = {
     ],
     notes: [{ afterLine: 8, text: 'dp[i] 는 a[i] 혼자이거나 dp[i-1] 에 a[i] 를 더한 값 중 큰 쪽입니다.' }],
   },
+  // 키트 경로의 구성(format kit 계측 산출물). 줄 번호는 SOLUTION 기준
+  composition: {
+    insertions: [
+      { afterLine: 6, call: '__t.rec({ dp, best })' },
+      { afterLine: 8, call: '__t.rec({ dp, i })' },
+      { afterLine: 11, call: '__t.rec({ best })' },
+    ],
+    notes: [{ afterLine: 8, text: 'dp[i] 는 a[i] 혼자이거나 dp[i-1] 에 a[i] 를 더한 값 중 큰 쪽입니다.' }],
+    scene: ["kit.array('dp', { title: 'dp[i]', marks: [{ tag: 'active', at: 'i' }], pointers: [{ name: 'i', at: 'i' }] })"],
+    notShown: [],
+    claims: [],
+  },
   translation: { language: 'python', code: PYTHON, lineMap: [[1, 1], [2, 3], [3, 4], [4, 5], [5, 6], [6, 7], [7, 8], [8, 9], [9, 10], [10, 11], [13, 12]], notes: [] },
 }
 
 const FAKE_QUOTA = 3
+const VIZ_TARGET = { category: 'heap', structure: 'heap' }
 
 function hexHash(s) {
   let h = 0x811c9dc5
@@ -151,6 +168,7 @@ function legacyRejectReason(kind, body) {
     const extra = (body.gates || []).some((g) => Object.keys(g).some((k) => !['gate', 'check', 'result'].includes(k)))
     return extra ? 'body/gates/0 must NOT have additional properties' : null
   }
+  if (body.format) return 'body must NOT have additional properties'
   if (body.mode && !['first', 'repair', 'correction', 'requery', 'arbitrate', 'downgrade'].includes(body.mode)) return 'body/mode must be equal to one of the allowed values'
   if (body.preVerdict && Object.keys(body.preVerdict).some((k) => !['noState', 'scale', 'notes'].includes(k))) return 'body/preVerdict must NOT have additional properties'
   if (body.failure && typeof body.failure.detail === 'string' && body.failure.detail.length > 2000) return 'body/failure/detail must NOT have more than 2000 characters'
@@ -189,7 +207,9 @@ export function createFakeAiHttp({ scenario = 'ok', delayMs = 900, legacy = fals
       if (sp.artifactStage) {
         versions[sp.artifactStage] = (versions[sp.artifactStage] || 0) + 1
         artifact = { stage: sp.artifactStage, ver: versions[sp.artifactStage], model: 'fake', alias: 'fake', promptVersion: 'fake', createdAt: new Date().toISOString(), data: sp.data }
-        if (sp.artifactStage === 'insertions' && versions.plan) artifact.planVer = versions.plan
+        if ((sp.artifactStage === 'insertions' || sp.artifactStage === 'composition') && versions.plan) artifact.planVer = versions.plan
+        if (sp.required) artifact.required = sp.required
+        if (sp.forStage) Object.assign(artifact, { forStage: sp.forStage, forVer: versions[sp.forStage] || null })
         const byStage = store[hash] || (store[hash] = {})
         byStage[sp.artifactStage] = [artifact, ...(byStage[sp.artifactStage] || [])].slice(0, 3)
       }
@@ -221,6 +241,11 @@ export function createFakeAiHttp({ scenario = 'ok', delayMs = 900, legacy = fals
       return [{ stage: 'solve', task: 'arbitrate', data: { expectedOutput: input ? bruteOutput(input) : '', reasoning: '정의대로 계산했습니다.' } }]
     }
     if (mode === 'bruteRepair') return [{ stage: 'solve', task: 'bruteRepair', artifactStage: 'brute', data: DEMO.brute }]
+    // 시각화용 풀이. vizfail 은 무작위 대조에 걸리는 풀이를 두 번 준다
+    if (mode === 'vizSolve' || mode === 'vizRepair') {
+      const code = scenario === 'vizfail' ? DEMO.buggy : DEMO.vizSolution
+      return [{ stage: 'solve', task: mode === 'vizSolve' ? 'vizSolution' : 'vizSolutionRepair', artifactStage: 'viz-solution', data: { ...code, target: VIZ_TARGET } }]
+    }
     return [{ stage: 'solve', task: 'solutionRepair', artifactStage: 'solution', data: scenario === 'fail' ? DEMO.buggy : DEMO.solution }]
   }
 
@@ -256,7 +281,18 @@ export function createFakeAiHttp({ scenario = 'ok', delayMs = 900, legacy = fals
       const down = { ...DEMO.plan, grade: 'PARTIAL', reasons: [{ code: 'FRAMES', detail: '기록을 줄였습니다.' }], notShown: ['구간 시작 위치'] }
       if (mode === 'revise') revised = true
       const task = mode === 'downgrade' ? 'planDowngrade' : mode === 'revise' ? 'planRevise' : 'plan'
-      return enqueue([{ stage, task, artifactStage: 'plan', data: mode === 'downgrade' ? down : DEMO.plan }])
+      const target = body.target || 'solution'
+      // viz, vizfail: 제출용 풀이의 계획이 대표 자료구조가 없다고 알린다
+      const missing = (scenario === 'viz' || scenario === 'vizfail') && target === 'solution'
+      const vocab = { ...DEMO.plan, grade: 'NONE', reasons: [{ code: 'VOCAB', detail: '그릴 뷰 유형이 없습니다.' }], views: [] }
+      const data = mode === 'downgrade' ? down : scenario === 'vocab' ? vocab : missing ? { ...DEMO.plan, structureMissing: { ...VIZ_TARGET, reason: '풀이가 배열 하나로 답을 구해 힙을 만들지 않습니다.' } } : DEMO.plan
+      return enqueue([{ stage, task, artifactStage: 'plan', data, forStage: target }])
+    }
+    if (stage === 'instrument' && body.format === 'kit') {
+      const task = mode === 'repair' ? 'composeRepair' : mode === 'escalate' ? 'composeEscalate' : 'compose'
+      const data = scenario === 'kitfail' ? { ...DEMO.composition, scene: ["kit.array('nope')"] } : DEMO.composition
+      const required = scenario === 'vocab' ? [] : [{ role: 'main', types: ['array1d'] }]
+      return enqueue([{ stage, task, artifactStage: 'composition', data, forStage: body.target || 'solution', required }])
     }
     if (stage === 'instrument') {
       // dp[0] 기록을 빼면 최종 dp 뷰가 실제 배열과 달라 뷰 일치 검사에 걸린다
@@ -266,9 +302,18 @@ export function createFakeAiHttp({ scenario = 'ok', delayMs = 900, legacy = fals
         (scenario === 'escalate' && mode !== 'escalate') ||
         (scenario === 'revise' && !revised)
       const task = mode === 'repair' ? 'instrumentRepair' : mode === 'escalate' ? 'instrumentEscalate' : 'instrument'
-      return enqueue([{ stage, task, artifactStage: 'insertions', data: useBad ? bad : DEMO.insertions }])
+      return enqueue([{ stage, task, artifactStage: 'insertions', data: useBad ? bad : DEMO.insertions, forStage: body.target || 'solution' }])
     }
     if (stage === 'translate') return enqueue([{ stage, task: 'translatePython', artifactStage: 'translation-python', data: DEMO.translation }])
+    // 틀린 변형: nomistake 는 풀이를 바꾸지 않은 변형(반례 없음), 그 밖에는 긴 입력에서만 틀리는 BUGGY
+    if (stage === 'mistake') {
+      const target = body.target || 'solution'
+      const base = target === 'viz-solution' ? DEMO.vizSolution.code : DEMO.solution.code
+      const data = scenario === 'nomistake'
+        ? { code: base, idea: '바꾼 곳이 없습니다.', changedLines: [], why: '바꾼 곳이 없습니다.' }
+        : { code: BUGGY, idea: '13번째 원소부터는 새 구간을 시작하지 않습니다.', changedLines: [8], why: '앞 구간의 합이 음수여도 이어 붙여, 원소가 13개를 넘는 입력에서 답이 작아질 수 있습니다.' }
+      return enqueue([{ stage, task: 'mistake', artifactStage: 'mistake', data, forStage: target }])
+    }
     throw reject(400, 'INVALID_REQUEST')
   }
 

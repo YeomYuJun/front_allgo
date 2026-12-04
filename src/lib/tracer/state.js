@@ -2,7 +2,7 @@
 // runtime.js(__verify)와 traceViews 렌더러가 같은 적용 규칙을 쓴다.
 // Worker 안에서도 돌도록 DOM 과 다른 앱 모듈을 참조하지 않는다(schema.js 만 import).
 
-import { normalizeValue, normalizeKey, LIMITS, TraceViolation, SYNC_TYPES } from './schema.js'
+import { normalizeValue, normalizeKey, LIMITS, TraceViolation, SYNC_TYPES, REC_NAME } from './schema.js'
 
 export function keyOf(k) { return typeof k === 'number' ? `n:${k}` : `s:${k}` }
 
@@ -171,6 +171,7 @@ export function applyOp(decl, st, verb, a, k) {
 export function applyFrame(declsById, states, frame, k) {
   const ops = frame.op === 'group' ? frame.args.ops : [frame]
   for (const f of ops) {
+    if (f.op === 'rec') continue
     const decl = declsById.get(f.args.v)
     const st = states.get(f.args.v)
     if (!decl || !st) continue
@@ -362,9 +363,9 @@ export function compareState(decl, st, actual) {
 function syncFail(code, message) { throw new TraceViolation(code, message) }
 
 /* 비교할 칸 수를 계수기에 더한다. 한 실행의 합이 상한을 넘으면 기록을 끝낸다 */
-function charge(meter, n) {
+function charge(meter, n, who = '__t.sync') {
   meter.cells += n
-  if (meter.cells > LIMITS.maxSyncCells) syncFail('SYNC_BUDGET', `__t.sync compared more than ${LIMITS.maxSyncCells} cells in one run`)
+  if (meter.cells > LIMITS.maxSyncCells) syncFail('SYNC_BUDGET', `${who} compared more than ${LIMITS.maxSyncCells} cells in one run`)
 }
 
 /* 원소 하나를 기록 값으로. undefined 는 null */
@@ -562,4 +563,200 @@ export function syncDiff(decl, st, value, meter) {
     }
   }
   return { ops, size: null }
+}
+
+// ---------- __t.rec: 이름 붙은 값 기록 ----------
+
+function recFail(code, message) { throw new TraceViolation(code, message) }
+
+// 빈 배열로 먼저 기록된 이름이 나중에 가질 수 있는 kind
+const REC_ARRAY_KINDS = new Set(['list', 'table', 'records'])
+
+/* 스칼라 하나를 기록 값으로. 스칼라가 아니면 undefined */
+function recScalar(v) {
+  const t = typeof v
+  if (v === null || t === 'number' || t === 'boolean') return v
+  if (t === 'bigint') return v.toString(10)
+  if (t === 'string') return v.length <= LIMITS.maxString ? v : undefined
+  return undefined
+}
+
+/* 스칼라 목록을 스칼라 배열로 복사한다 */
+function recRow(list, where) {
+  const out = new Array(list.length)
+  for (let i = 0; i < list.length; i++) {
+    const s = recScalar(list[i])
+    if (s === undefined) recFail('REC_VALUE', `${where}[${i}]: items must be numbers, booleans, null, BigInt or strings of <=${LIMITS.maxString}`)
+    out[i] = s
+  }
+  return out
+}
+
+function recCount(where, n, max) {
+  if (n > max) recFail('REC_TOO_LARGE', `${where}: ${n} items exceeds ${max}`)
+}
+
+/*
+ * __t.rec 값 하나를 복사해 정규화한다. 반환: { kind, value }. 빈 배열은 kind 가 null 이다.
+ * 받지 않는 값은 REC_VALUE, 한도를 넘으면 REC_TOO_LARGE 를 던진다.
+ */
+export function normalizeRecValue(v, name) {
+  const where = `rec '${name}'`
+  const s = recScalar(v)
+  if (s !== undefined) return { kind: 'scalar', value: s }
+  if (Array.isArray(v)) {
+    if (!v.length) return { kind: null, value: [] }
+    const first = v[0]
+    if (toList(first)) {
+      if (v.length > LIMITS.maxRecRows) recFail('REC_TOO_LARGE', `${where}: ${v.length} rows exceeds ${LIMITS.maxRecRows}`)
+      const rows = new Array(v.length)
+      let cells = 0
+      for (let i = 0; i < v.length; i++) {
+        const row = toList(v[i])
+        if (!row) recFail('REC_VALUE', `${where}[${i}]: every row of a table must be an array`)
+        cells += row.length
+        if (cells > LIMITS.maxRecCells) recFail('REC_TOO_LARGE', `${where}: more than ${LIMITS.maxRecCells} cells`)
+        rows[i] = recRow(row, `${where}[${i}]`)
+      }
+      return { kind: 'table', value: rows }
+    }
+    recCount(where, v.length, LIMITS.maxRecItems)
+    if (plainObject(first)) {
+      const out = new Array(v.length)
+      for (let i = 0; i < v.length; i++) {
+        const o = v[i]
+        if (!plainObject(o)) recFail('REC_VALUE', `${where}[${i}]: every record must be a plain object`)
+        const keys = Object.keys(o)
+        if (keys.length > LIMITS.maxRecFields) recFail('REC_VALUE', `${where}[${i}]: a record has at most ${LIMITS.maxRecFields} fields`)
+        const r = {}
+        for (const k of keys) {
+          const x = recScalar(o[k])
+          if (x === undefined) recFail('REC_VALUE', `${where}[${i}].${k}: record fields must be scalars`)
+          r[k] = x
+        }
+        out[i] = r
+      }
+      return { kind: 'records', value: out }
+    }
+    return { kind: 'list', value: recRow(v, where) }
+  }
+  const typed = toList(v)
+  if (typed) {
+    recCount(where, typed.length, LIMITS.maxRecItems)
+    return { kind: 'list', value: recRow(typed, where) }
+  }
+  if (v instanceof Set) {
+    recCount(where, v.size, LIMITS.maxRecItems)
+    return { kind: 'list', value: recRow([...v], where) }
+  }
+  if (v instanceof Map || plainObject(v)) {
+    const isMap = v instanceof Map
+    recCount(where, isMap ? v.size : Object.keys(v).length, LIMITS.maxRecItems)
+    const pairs = []
+    for (const [k, x] of isMap ? v.entries() : Object.entries(v)) {
+      const key = isMap ? normalizeKey(k) : k
+      if (key === undefined) recFail('REC_VALUE', `${where}: Map keys must be strings, finite numbers or BigInt`)
+      const val = recScalar(x)
+      if (val === undefined) recFail('REC_VALUE', `${where}[${String(key)}]: dictionary values must be scalars`)
+      pairs.push([key, val])
+    }
+    return { kind: 'dict', value: pairs }
+  }
+  recFail('REC_VALUE', `${where}: value must be a scalar, an array of scalars, an array of arrays, a Map or plain object of scalars, or an array of plain objects`)
+}
+
+/* 이름의 기존 kind(처음이면 undefined, 빈 배열만 기록했으면 null)와 새 값의 kind 로 정할 kind. 맞지 않으면 REC_KIND */
+export function resolveRecKind(prevKind, nextKind, name) {
+  if (nextKind === null) {
+    if (prevKind === undefined || prevKind === null || REC_ARRAY_KINDS.has(prevKind)) return prevKind ?? null
+  } else if (prevKind === undefined || prevKind === nextKind || (prevKind === null && REC_ARRAY_KINDS.has(nextKind))) {
+    return nextKind
+  }
+  recFail('REC_KIND', `rec '${name}' was ${prevKind ?? 'an empty array'}, now ${nextKind ?? 'an empty array'}; a name keeps one kind in a run`)
+}
+
+/* 정규화한 rec 값끼리 비교한다(배열은 원소별, 객체는 키 순서와 값) */
+function sameRecValue(a, b) {
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false
+    for (let i = 0; i < a.length; i++) if (!sameRecValue(a[i], b[i])) return false
+    return true
+  }
+  if (a && b && typeof a === 'object' && typeof b === 'object') {
+    const ka = Object.keys(a), kb = Object.keys(b)
+    return ka.length === kb.length && ka.every((k, i) => k === kb[i] && same(a[k], b[k]))
+  }
+  return same(a, b)
+}
+
+function recCells(kind, value) {
+  if (kind === 'scalar') return 1
+  if (kind === 'table') return value.reduce((n, r) => n + r.length, 0)
+  if (kind === 'records') return value.reduce((n, r) => n + Object.keys(r).length, 0)
+  return value.length
+}
+
+/*
+ * 직전 값(prev: { kind, value } 또는 undefined)과 새 값의 차이를 args.set 항목으로 만든다.
+ * 반환: 같으면 null, 다르면 { e }. e 는 전체 값이거나 패치다.
+ * 패치: list 는 { p: [[i, v]...], n? }(n 은 길이가 바뀐 때 새 길이), table 은 행 수와 행 길이가 같을 때 { p: [[r, c, v]...] }.
+ * 비교한 칸 수를 meter 에 더한다.
+ */
+export function recEntry(prev, kind, value, meter) {
+  if (!prev) return { e: value }
+  charge(meter, recCells(kind, value), '__t.sync and __t.rec')
+  if (kind === 'list' && prev.kind === 'list') {
+    const a = prev.value, p = []
+    for (let i = 0; i < value.length; i++) if (i >= a.length || !same(a[i], value[i])) p.push([i, value[i]])
+    if (!p.length && a.length === value.length) return null
+    if (p.length * 2 > value.length) return { e: value }
+    return { e: a.length === value.length ? { p } : { p, n: value.length } }
+  }
+  const a = prev.value
+  if (kind === 'table' && prev.kind === 'table' && a.length === value.length && a.every((r, i) => r.length === value[i].length)) {
+    const p = []
+    let cells = 0
+    for (let r = 0; r < value.length; r++) {
+      for (let c = 0; c < value[r].length; c++) if (!same(a[r][c], value[r][c])) p.push([r, c, value[r][c]])
+      cells += value[r].length
+    }
+    if (!p.length) return null
+    return { e: p.length * 2 > cells ? value : { p } }
+  }
+  return sameRecValue(a, value) ? null : { e: value }
+}
+
+/* 재생용 사본. 패치가 제자리에서 바꾸는 list, table 만 복사한다 */
+export function cloneRecValue(kind, value) {
+  if (!Array.isArray(value)) return value
+  if (kind === 'table') return value.map((r) => r.slice())
+  return kind === 'list' ? value.slice() : value
+}
+
+export function cloneRecValues(values) {
+  const out = new Map()
+  for (const [name, x] of values) out.set(name, { kind: x.kind, value: cloneRecValue(x.kind, x.value) })
+  return out
+}
+
+/* rec 프레임의 args.set 을 값 저장소(Map: 이름 -> { kind, value })에 적용한다. kinds: 이름 -> kind(meta.names) */
+export function applyRecSet(values, set, kinds) {
+  for (const name of Object.keys(set)) {
+    if (!REC_NAME.test(name)) continue
+    const e = set[name]
+    const kind = kinds.get(name) || 'list'
+    if (e !== null && typeof e === 'object' && !Array.isArray(e)) {
+      const cur = values.get(name)
+      if (!cur || !Array.isArray(cur.value) || !Array.isArray(e.p)) continue
+      const v = cur.value
+      if (kind === 'table') {
+        for (const [r, c, x] of e.p) if (Array.isArray(v[r])) v[r][c] = x
+      } else {
+        if (Number.isInteger(e.n)) v.length = e.n
+        for (const [i, x] of e.p) v[i] = x
+      }
+    } else {
+      values.set(name, { kind, value: cloneRecValue(kind, e) })
+    }
+  }
 }

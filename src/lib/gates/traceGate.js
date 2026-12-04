@@ -1,5 +1,6 @@
 // 게이트 C: 삽입 목록 검사(호출 형식, 인자 순수성, 위치, 정적 검사), 출력 동일, 프레임 수, 기록 스키마,
-// 뷰 커버리지, 뷰 일치, 결정성을 예제마다 검사한다. 프레임이 없거나 규모 한도를 넘은 예제는 빼고 남은 예제로 판정한다.
+// 뷰 일치, 결정성을 예제마다 검사하고 뷰 커버리지는 남은 예제 전체로 본다.
+// 프레임이 없거나 규모 한도 또는 뷰 선언 크기 한도를 넘은 예제는 빼고 남은 예제로 판정한다.
 // run(lang, { code, stdin, timeoutMs, seed, prelude }) 는 sandbox 실행 함수다(host.js 의 createSandboxRunner).
 
 import schemaSrc from '../tracer/schema.js?raw'
@@ -54,7 +55,7 @@ export async function observeSamples({ solutionCode, examples, run, seed = 'obse
 }
 
 // 삽입 위반 코드를 검사 이름으로. 검사 이름은 서버 signals 의 고정 목록 안에 둔다
-const INSERT_CHECK = {
+export const INSERT_CHECK = {
   BAD_CALL: 'callForm', BAD_PLAN: 'callForm', BAD_NOTE: 'callForm',
   IMPURE_ARG: 'argPurity',
   BAD_POSITION: 'position', BAD_LINE: 'position', PARSE_ERROR: 'position', CALL_BEFORE_VIEW: 'position',
@@ -62,7 +63,13 @@ const INSERT_CHECK = {
   BAD_SHAPE: 'recordSchema', BAD_TAG: 'recordSchema', VIEW_TYPE_MISMATCH: 'recordSchema',
   VIEW_UNUSED: 'coverage',
 }
-const INSERT_CHECK_ORDER = ['callForm', 'argPurity', 'position', 'recordSchema', 'coverage']
+export const INSERT_CHECK_ORDER = ['callForm', 'argPurity', 'position', 'recordSchema', 'coverage']
+
+/* 예제의 위반이 선언 크기 초과(SHAPE_TOO_LARGE)와 그 뷰를 쓰는 뒤따르는 UNKNOWN_VIEW 뿐인가 */
+export function onlyShapeTooLarge(list) {
+  const big = new Set(list.filter((v) => v.code === 'SHAPE_TOO_LARGE').map((v) => v.view))
+  return big.size > 0 && list.every((v) => v.code === 'SHAPE_TOO_LARGE' || (v.code === 'UNKNOWN_VIEW' && big.has(v.view)))
+}
 
 function viewIdsOf(frames) {
   const ids = new Set()
@@ -79,7 +86,7 @@ export function categoriesOf(plan) {
   return list.length ? list : null
 }
 
-function clip(s, n = 2000) { return typeof s === 'string' && s.length > n ? s.slice(0, n) : s }
+export function clip(s, n = 2000) { return typeof s === 'string' && s.length > n ? s.slice(0, n) : s }
 
 /*
  * plan: 단계 3 산출물({ grade, views: [{ id, type, bind, bindScope }] ... })
@@ -87,7 +94,7 @@ function clip(s, n = 2000) { return typeof s === 'string' && s.length > n ? s.sl
  * examples: [{ input, output }]
  * 결과: { ok, failed, checks, warnings, envelopes, code, unverifiedViews, repair, excluded }
  * envelopes 의 meta.sample 이 예제 번호다(빠진 예제가 있으면 배열 위치와 다르다).
- * repair 는 삽입 목록 수정 요청에 붙일 위반 목록이다. excluded 는 프레임이 없거나 규모 한도를 넘어 뺀 예제 번호다.
+ * repair 는 삽입 목록 수정 요청에 붙일 위반 목록이다. excluded 는 프레임이 없거나 규모 한도, 뷰 선언 크기 한도를 넘어 뺀 예제 번호다.
  */
 export async function runTraceGate({
   solutionCode, plan, insertions, examples, run,
@@ -98,6 +105,8 @@ export async function runTraceGate({
   const envelopes = []
   const excluded = []
   const unverified = new Set()
+  // 예제 번호별로 기록된 뷰 id(coverage 를 예제 전체로 판정할 때 쓴다)
+  const seenBy = new Map()
   let code = null
   const result = (failed, repair) => ({
     ok: !failed, failed: failed || null, checks, warnings, envelopes, code,
@@ -140,6 +149,12 @@ export async function runTraceGate({
       warnings.push({ kind: 'frame-limit', example: i, code: env.violation.code })
       continue
     }
+    // 선언 크기가 뷰 한도를 넘은 예제(입력이 큰 예제)도 같은 방식으로 뺀다
+    if (env && env.violation && onlyShapeTooLarge(env.violations || [env.violation])) {
+      excluded.push(i)
+      warnings.push({ kind: 'frame-limit', example: i, code: 'SHAPE_TOO_LARGE' })
+      continue
+    }
     if (env && env.violation) {
       return fail('recordSchema', { example: i, violations: env.violations || [env.violation] })
     }
@@ -164,9 +179,7 @@ export async function runTraceGate({
     const violations = validateTrace(env)
     if (violations.length) return fail('recordSchema', { example: i, violations: violations.slice(0, REPAIR_VIOLATIONS) })
 
-    const seen = viewIdsOf(env.frames)
-    const missing = views.map((v) => v.id).filter((id) => !seen.has(id))
-    if (missing.length) return fail('coverage', { example: i, missing })
+    seenBy.set(i, viewIdsOf(env.frames))
 
     const mismatch = (env.meta.verify || []).filter((r) => !r.ok)
     if (mismatch.length) return fail('viewMatch', { example: i, mismatch })
@@ -180,7 +193,15 @@ export async function runTraceGate({
     if (categories) env.meta.categories = categories
     envelopes.push(env)
   }
-  if (!envelopes.length) return fail('frameCount', { excluded, max: maxFrames, message: 'no example left to replay: every example recorded no frames or exceeded the frame, size or sync limit' })
+  if (!envelopes.length) {
+    const reasons = warnings.filter((w) => w.kind === 'frame-limit' || w.kind === 'no-frames').map((w) => ({ example: w.example, code: w.code || 'NO_FRAMES' }))
+    return fail('frameCount', { excluded, reasons, max: maxFrames, message: 'no example left to replay: every example recorded no frames or exceeded the frame, size, view size or sync limit' })
+  }
+  // 계획의 뷰는 focusSample 예제에서 기록되어야 한다. focusSample 이 빠졌으면 남은 예제 중 하나에서 기록되면 된다
+  const focus = plan && Number.isInteger(plan.focusSample) && seenBy.has(plan.focusSample) ? plan.focusSample : null
+  const recorded = (id) => (focus !== null ? seenBy.get(focus).has(id) : [...seenBy.values()].some((s) => s.has(id)))
+  const missing = views.map((v) => v.id).filter((id) => !recorded(id))
+  if (missing.length) return fail('coverage', focus !== null ? { example: focus, missing } : { examples: [...seenBy.keys()], missing })
   pass('outputSame')
   pass('frameCount', { frames: envelopes.map((e) => e.frames.length), excluded })
   pass('recordSchema')

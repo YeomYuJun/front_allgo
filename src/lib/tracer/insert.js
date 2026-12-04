@@ -3,7 +3,7 @@
 // 계측 코드에서 삽입한 줄을 빼면 풀이 코드와 같다.
 
 import { parse } from 'acorn'
-import { CALLABLE, LIMITS, VIEW_TYPES, TAGS, SYNC_TYPES, paramsOf } from './schema.js'
+import { CALLABLE, KIT_CALLABLE, REC_NAME, LIMITS, VIEW_TYPES, TAGS, SYNC_TYPES, paramsOf } from './schema.js'
 
 const PARSE_OPTS = { ecmaVersion: 'latest', sourceType: 'script', allowHashBang: true }
 
@@ -29,8 +29,74 @@ function children(node) {
   return out
 }
 
-/* 인자 식이 값을 읽기만 하는지 검사한다. 허용: 식별자, 멤버 접근, 리터럴, 배열·객체 리터럴, 단항(delete 제외)·이항·논리 연산 */
-function checkPure(node, where) {
+// 값을 읽기만 하는 호출. 전역 함수, 정적 메서드, 아무 값에나 붙는 메서드 이름
+const PURE_GLOBALS = new Set(['String', 'Number', 'Boolean', 'BigInt', 'parseInt', 'parseFloat', 'isNaN', 'isFinite'])
+const PURE_STATICS = {
+  Math: null, // Math.random 만 뺀다
+  Number: new Set(['isInteger', 'isFinite', 'isNaN', 'isSafeInteger', 'parseInt', 'parseFloat']),
+  String: new Set(['fromCharCode', 'fromCodePoint']),
+  Array: new Set(['from', 'isArray', 'of']),
+  Object: new Set(['keys', 'values', 'entries']),
+  JSON: new Set(['stringify']),
+}
+const PURE_METHODS = new Set([
+  'slice', 'subarray', 'join', 'toString', 'toFixed', 'concat', 'indexOf', 'lastIndexOf', 'includes', 'has',
+  'charAt', 'charCodeAt', 'codePointAt', 'padStart', 'padEnd', 'split', 'substring', 'trim', 'toUpperCase', 'toLowerCase', 'repeat',
+])
+const CALLBACK_METHODS = new Set(['map', 'filter'])
+
+/* 콜백이 식 하나를 돌려주는 함수 식인지. 함수 참조(parseInt 등)는 index 인자를 받아 값이 바뀌므로 뺀다.
+   exprOnly 면 식 본문 화살표 함수만 받는다 */
+function pureCallback(fn, where, exprOnly = false) {
+  if (fn.type !== 'ArrowFunctionExpression' && fn.type !== 'FunctionExpression') return false
+  if (fn.async || fn.generator || fn.params.some((p) => p.type !== 'Identifier')) return false
+  let body = fn.body
+  if (exprOnly && (fn.type !== 'ArrowFunctionExpression' || body.type === 'BlockStatement')) return false
+  if (body.type === 'BlockStatement') {
+    if (body.body.length !== 1 || body.body[0].type !== 'ReturnStatement' || !body.body[0].argument) return false
+    body = body.body[0].argument
+  }
+  checkPure(body, where)
+  return true
+}
+
+/* 값을 읽기만 하는 호출이면 true. 인자도 같은 규칙으로 검사한다 */
+function pureCall(node, where) {
+  if (node.optional) return false
+  const callee = node.callee
+  let ok = false
+  let callbackAt = -1
+  let exprOnly = false
+  if (callee.type === 'Identifier') ok = PURE_GLOBALS.has(callee.name)
+  else if (callee.type === 'MemberExpression' && !callee.computed && !callee.optional) {
+    const name = callee.property.name
+    const obj = callee.object
+    if (obj.type === 'Identifier' && Object.hasOwn(PURE_STATICS, obj.name)) {
+      const allowed = PURE_STATICS[obj.name]
+      ok = allowed === null ? name !== 'random' : allowed.has(name)
+    }
+    if (!ok && PURE_METHODS.has(name)) ok = true
+    if (!ok && CALLBACK_METHODS.has(name) && node.arguments.length === 1) { ok = true; callbackAt = 0 }
+    // Array.from(x, (v, i) => 식): 둘째 인자는 식 본문 화살표 함수만
+    if (ok && obj.type === 'Identifier' && obj.name === 'Array' && name === 'from' && node.arguments.length >= 2) { callbackAt = 1; exprOnly = true }
+    if (ok && !(obj.type === 'Identifier' && Object.hasOwn(PURE_STATICS, obj.name))) checkPure(obj, where)
+  }
+  if (!ok) return false
+  node.arguments.forEach((a, i) => {
+    if (a.type === 'SpreadElement') fail('IMPURE_ARG', `${where}: spread is not allowed`)
+    if (i === callbackAt) {
+      if (!pureCallback(a, where, exprOnly)) {
+        fail('IMPURE_ARG', exprOnly
+          ? `${where}: the second argument of Array.from must be an arrow function with an expression body`
+          : `${where}: the callback of map or filter must return one expression`)
+      }
+    } else checkPure(a, where)
+  })
+  return true
+}
+
+/* 인자 식이 값을 읽기만 하는지 검사한다. 허용: 식별자, 멤버 접근, 리터럴, 배열·객체 리터럴, 단항(delete 제외)·이항·논리·삼항 연산, 값을 읽기만 하는 호출 */
+export function checkPure(node, where) {
   switch (node.type) {
     case 'Identifier':
       if (node.name === '__t') fail('IMPURE_ARG', `${where}: __t cannot be passed as an argument`)
@@ -64,7 +130,14 @@ function checkPure(node, where) {
       checkPure(node.left, where)
       checkPure(node.right, where)
       return
+    case 'ConditionalExpression':
+      checkPure(node.test, where)
+      checkPure(node.consequent, where)
+      checkPure(node.alternate, where)
+      return
     case 'CallExpression':
+      if (pureCall(node, where)) return
+      fail('IMPURE_ARG', `${where}: function calls are not allowed in arguments (except value-reading calls such as String(x), Math.max(a, b), a.slice(i), a.join(' '), Array.from(a), Array.from(a, (v, i) => expr), s.has(k))`)
     case 'NewExpression':
     case 'TaggedTemplateExpression':
       fail('IMPURE_ARG', `${where}: function calls are not allowed in arguments`)
@@ -73,17 +146,34 @@ function checkPure(node, where) {
     case 'UpdateExpression':
       fail('IMPURE_ARG', `${where}: ++ and -- are not allowed in arguments`)
     default:
-      fail('IMPURE_ARG', `${where}: ${node.type} is not allowed in arguments (use identifiers, member access, literals, arrays, objects, unary and binary operators)`)
+      fail('IMPURE_ARG', `${where}: ${node.type} is not allowed in arguments (use identifiers, member access, literals, arrays, objects, unary, binary and conditional operators)`)
   }
 }
 
 /* call 문자열 하나를 검사한다. 반환: 정규화한 호출식 원문(끝 세미콜론 없음) */
-export function checkCall(call) {
-  return parseCall(call).text
+export function checkCall(call, mode) {
+  return parseCall(call, mode).text
 }
 
-/* call 문자열 하나를 검사하고 메서드 이름과 인자 AST 를 함께 돌려준다 */
-function parseCall(call) {
+/* __t.rec 인자 형식: 객체 리터럴 하나, 키는 이름 규칙을 지키는 식별자나 문자열, 계산 키·전개·메서드·중복 없음 */
+function checkRecForm(args) {
+  if (args.length !== 1 || args[0].type !== 'ObjectExpression') fail('REC_FORM', '__t.rec takes one object literal { name: value, ... }')
+  const props = args[0].properties
+  if (!props.length) fail('REC_FORM', '__t.rec needs at least one name')
+  const seen = new Set()
+  for (const p of props) {
+    if (p.type === 'SpreadElement') fail('REC_FORM', '__t.rec: spread is not allowed')
+    if (p.computed) fail('REC_FORM', '__t.rec: computed keys are not allowed')
+    if (p.kind !== 'init' || p.method) fail('REC_FORM', '__t.rec: only name: value properties are allowed')
+    const name = p.key.type === 'Identifier' ? p.key.name : strLit(p.key)
+    if (name === null || !REC_NAME.test(name)) fail('REC_FORM', `__t.rec: name must match ${REC_NAME.source}`)
+    if (seen.has(name)) fail('REC_FORM', `__t.rec: name '${name}' appears twice`)
+    seen.add(name)
+  }
+}
+
+/* call 문자열 하나를 검사하고 메서드 이름과 인자 AST 를 함께 돌려준다. mode 'kit' 이면 KIT_CALLABLE 만 받는다 */
+function parseCall(call, mode) {
   if (typeof call !== 'string' || !call.trim()) fail('BAD_CALL', 'call must be a non-empty string')
   if (LINE_BREAK.test(call)) fail('BAD_CALL', 'call must be a single line')
   let prog
@@ -97,7 +187,10 @@ function parseCall(call) {
     fail('BAD_CALL', 'callee must be __t.<method>')
   }
   const method = callee.property.name
-  if (!CALLABLE.has(method)) fail('BAD_CALL', `__t.${method} is not an allowed method`)
+  if (mode === 'kit') {
+    if (!KIT_CALLABLE.has(method)) fail('BAD_CALL', `__t.${method} is not allowed here. Allowed: rec, begin, end, and view, child, enter, exit for tree views`)
+  } else if (!CALLABLE.has(method)) fail('BAD_CALL', `__t.${method} is not an allowed method`)
+  if (method === 'rec') checkRecForm(expr.arguments)
   expr.arguments.forEach((a, i) => {
     if (a.type === 'SpreadElement') fail('IMPURE_ARG', `__t.${method} argument ${i + 1}: spread is not allowed`)
     checkPure(a, `__t.${method} argument ${i + 1}`)
@@ -124,6 +217,8 @@ export function analyzeSource(source) {
   }
   // 블록, 프로그램, switch case 바로 아래 문장의 끝 위치를 줄별로 모은다. 함수 본문의 줄 범위도 모은다
   const endsByLine = new Map()
+  // 블록을 여는 { 의 줄과 그 { 바로 뒤 위치. 그 줄 뒤에 넣으면 블록 맨 앞에서 실행된다
+  const opensByLine = new Map()
   const topNames = new Set()
   const fnRanges = []
   const visit = (node) => {
@@ -136,6 +231,7 @@ export function analyzeSource(source) {
         endsByLine.set(line, Math.max(endsByLine.get(line) ?? -1, s.end))
       }
     }
+    if (node.type === 'BlockStatement') opensByLine.set(node.loc.start.line, node.start + 1)
     if (FUNCTIONS.has(node.type)) fnRanges.push([node.loc.start.line, node.loc.end.line])
     for (const c of children(node)) visit(c)
   }
@@ -152,7 +248,7 @@ export function analyzeSource(source) {
   const topStarts = prog.body.map((s) => s.loc.start.line)
   const topEnds = prog.body.map((s) => s.loc.end.line)
   const starts = lineStarts(source)
-  return { source, starts, lineCount: starts.length, endsByLine, comments, topNames, topVars, topStarts, topEnds, fnRanges, hashBang: source.startsWith('#!') }
+  return { source, starts, lineCount: starts.length, endsByLine, opensByLine, comments, topNames, topVars, topStarts, topEnds, fnRanges, hashBang: source.startsWith('#!') }
 }
 
 const FUNCTIONS = new Set(['FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression'])
@@ -166,8 +262,19 @@ function collectNames(pattern, out) {
   else if (pattern.type === 'AssignmentPattern') collectNames(pattern.left, out)
 }
 
-/* afterLine 이 블록이나 프로그램 바로 아래 문장의 마지막 줄(또는 0)인지 검사한다 */
+/* afterLine 이 블록이나 프로그램 바로 아래 문장의 마지막 줄, 블록을 여는 { 로 끝나는 줄, 또는 0 인지 검사한다 */
 function checkPosition(info, afterLine) {
+  try {
+    checkLineEnd(info, afterLine, info.endsByLine.get(afterLine))
+  } catch (e) {
+    const open = info.opensByLine.get(afterLine)
+    if (open === undefined || !(e instanceof InsertViolation) || e.code !== 'BAD_POSITION') throw e
+    checkLineEnd(info, afterLine, open)
+  }
+}
+
+/* end 위치 뒤로 그 줄에 공백과 주석만 남았는지 검사한다. end 가 없으면 위치 위반 */
+function checkLineEnd(info, afterLine, end) {
   if (!Number.isInteger(afterLine) || afterLine < 0 || afterLine > info.lineCount) {
     fail('BAD_LINE', `afterLine must be an integer in 0..${info.lineCount}`)
   }
@@ -175,7 +282,6 @@ function checkPosition(info, afterLine) {
     if (info.hashBang) fail('BAD_POSITION', 'afterLine 0 is not allowed before a #! line')
     return
   }
-  const end = info.endsByLine.get(afterLine)
   if (end === undefined) fail('BAD_POSITION', `line ${afterLine} does not end a statement directly inside a block or the program`)
   const lineEnd = afterLine < info.lineCount ? info.starts[afterLine] : info.source.length
   // 문장 끝 뒤로 그 줄에 공백과 주석만 남아야 한다. 다음 줄로 넘어가는 블록 주석도 거절한다
@@ -231,7 +337,7 @@ function literalKeys(node) {
  * items: [{ afterLine, index, method, args }], views: 계획의 뷰([{ id, type }])
  * 반환: 위반 목록({ code, message, index, afterLine, view? })
  */
-function staticCheck(info, items, views) {
+function staticCheck(info, items, views, kit) {
   const out = []
   const perCode = new Map()
   const push = (code, message, it, view) => {
@@ -251,6 +357,7 @@ function staticCheck(info, items, views) {
     const n = it.args.length
     if (n < 2 || n > 3) { push('BAD_ARGS', `__t.view takes 2 or 3 arguments (id, type, shape), got ${n}`, it); continue }
     const id = strLit(it.args[0]), type = strLit(it.args[1])
+    if (kit && type !== 'tree') { push('BAD_CALL', `__t.view: only 'tree' views are allowed here (type must be the string 'tree')`, it, id ?? undefined); continue }
     if (id === null) { dynamicDecl = true; continue }
     if (type !== null) {
       const def = VIEW_TYPES[type]
@@ -278,7 +385,7 @@ function staticCheck(info, items, views) {
   const used = new Set()
   let dynamicCall = false
   for (const it of items) {
-    if (it.method === 'view') continue
+    if (it.method === 'view' || it.method === 'rec') continue
     const n = it.args.length
     if (it.method === 'begin' || it.method === 'end') {
       if (n) push('BAD_ARGS', `__t.${it.method} takes no arguments`, it)
@@ -315,7 +422,8 @@ function staticCheck(info, items, views) {
     })
   }
 
-  if (!dynamicCall) {
+  if (kit && !items.some((it) => it.method === 'rec')) push('REC_NONE', 'no __t.rec call: record at least one value with __t.rec({ name: value })', null)
+  if (!dynamicCall && !kit) {
     for (const pv of views) {
       if (pv && typeof pv.id === 'string' && !used.has(pv.id)) {
         const d = decls.get(pv.id)
@@ -349,8 +457,10 @@ function buildCode(info, items, verifyLines) {
  * 반환: { code, violations, verifyTargets, unbound }. violations 가 비어 있지 않으면 code 는 null
  * 호출 형식·위치 위반과 정적 검사(staticCheck) 위반을 함께 모은다. views 는 계획의 뷰 목록이다.
  * verify 는 bind 가 최상위 범위 변수인 뷰만 프로그램 끝에 __t.__verify(id, bind) 로 넣는다.
+ * opts.mode 'kit': rec, begin, end 와 tree 뷰의 view, child, enter, exit 만 받고, rec 이 없으면 REC_NONE, VIEW_UNUSED 는 보지 않는다.
  */
-export function instrument(source, plan = {}) {
+export function instrument(source, plan = {}, opts = {}) {
+  const kit = opts && opts.mode === 'kit'
   const violations = []
   let info
   try { info = analyzeSource(source) } catch (e) {
@@ -363,14 +473,14 @@ export function instrument(source, plan = {}) {
     if (violations.length >= LIMITS.maxViolations) return
     const afterLine = ins && ins.afterLine
     try {
-      const { text, method, args } = parseCall(ins && ins.call)
+      const { text, method, args } = parseCall(ins && ins.call, kit ? 'kit' : undefined)
       checkPosition(info, afterLine)
       items.push({ afterLine, text, method, args, index })
     } catch (e) {
       violations.push(record(e, index, afterLine))
     }
   })
-  for (const v of staticCheck(info, items, Array.isArray(plan.views) ? plan.views : [])) {
+  for (const v of staticCheck(info, items, Array.isArray(plan.views) ? plan.views : [], kit)) {
     if (violations.length >= LIMITS.maxViolations) break
     violations.push(v)
   }

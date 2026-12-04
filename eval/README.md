@@ -6,7 +6,7 @@
 
 - 서버: `allgomath-ai` 의 평가 전용 진입점 `dist/eval/main.js`. 도구가 직접 띄우고 끝나면 끈다. `127.0.0.1` 에만 열고 Redis 대신 프로세스 메모리 저장소를 쓴다. 그래서 공유 Redis 의 산출물 캐시와 일일 예산 원장(`ai:budget`)을 건드리지 않고, 설정마다 캐시가 비어 있는 상태에서 시작한다.
 - 브라우저: Playwright 헤드리스 chromium 1개. Vite 개발 서버(기본 포트 5175)의 `eval/harness.html` 을 열어 실제 페이지와 같은 `useAiPipeline`, 게이트 A~C, sandbox 로 문제를 돌린다. 이 페이지는 빌드 입력이 아니라 `dist` 에 들어가지 않는다.
-- 비용: 평가 서버의 감사 로그(`eval/out/<실행>/<설정>/logs/ai-audit-*.jsonl`)에서 문제별·단계별 토큰과 금액을 읽는다.
+- 비용: 평가 서버의 감사 로그(`eval/out/<실행>/<설정>/logs/ai-audit-*.jsonl`)에서 문제별·단계별 토큰과 금액을 읽는다. 접수 선별 호출(`event: "screen"`, 작업 이름 `screen`)도 문제의 금액에 넣는다.
 
 ## 준비
 
@@ -43,7 +43,7 @@ node scripts/ai-eval.mjs --category dp-1d,greedy --tier easy --no-audit
 # 이전 실행과 통과 비교(통과에서 실패로 바뀐 문제를 따로 적는다)
 node scripts/ai-eval.mjs --no-audit --baseline eval/out/<이전 실행 폴더>
 
-# 이전 결과 폴더를 지금의 통과 기준으로 다시 판정(API 호출 없음). rescore.md 를 그 폴더에 쓴다
+# 이전 결과 폴더를 지금의 통과 기준과 실패 분류로 다시 판정(API 호출 없음). rescore.md 를 그 폴더에 쓴다. 카탈로그를 고치지 않으려면 --no-catalog
 node scripts/ai-eval.mjs --rescore eval/out/<실행 폴더> --baseline eval/out/<비교할 폴더>
 ```
 
@@ -68,14 +68,17 @@ node scripts/ai-eval.mjs --dry-run
 | `--limit <N>` | 전부 | 앞에서부터 N문제만 |
 | `--only <id,...>` | 전부 | 지정한 id 만 |
 | `--category <id,...>` | 전부 | 지정한 분류(`category`)의 문제만 |
-| `--tier <easy,medium>` | 전부 | 지정한 난이도(`tier`)의 문제만 |
+| `--tier <easy,medium,hard>` | 전부(`hard` 제외) | 지정한 난이도(`tier`)의 문제만. `hard` 문제는 `--tier hard` 나 `--only` 로 고를 때만 돈다 |
 | `--baseline <폴더>` | 없음 | 이전 실행 결과 폴더. 보고서 끝에 문제별 통과 비교와 통과에서 실패로 바뀐 문제를 적는다 |
-| `--rescore <폴더>` | 없음 | 실행하지 않고 그 폴더의 `results.json` 을 지금의 통과 기준으로 다시 판정해 `rescore.md`, `rescored.json` 을 쓴다. 분류·난이도는 `--problems` 의 문제 파일에서 채운다 |
+| `--rescore <폴더>` | 없음 | 실행하지 않고 그 폴더의 `results.json` 을 지금의 통과 기준과 실패 분류("실패 분류" 절)로 다시 판정해 `rescore.md`, `rescored.json` 을 쓴다. 키트 기록으로 끝까지 간 행은 등급도 지금 규칙("실패 분류" 절의 키트 등급)으로 다시 계산한다. 분류·난이도는 `--problems` 의 문제 파일에서 채운다 |
 | `--fe-root <폴더>` | 이 저장소 | Vite 루트로 쓸 FE 폴더. 이 도구의 하네스를 그 폴더의 `eval/` 에 복사한다 |
 | `--env-file <파일>` | `<--ai-dir>/.env` | 평가 서버에 넘길 키 파일(실제 실행만) |
 | `--concurrency <N>` | 1 | 헤드리스 페이지 N 개(1~16)가 공유 대기열에서 문제를 하나씩 가져가 동시에 돌린다. 결과 행은 문제 순서대로 둔다. 진행 중인 문제가 지금까지의 문제당 평균만큼 더 쓴다고 보고 `--max-usd` 를 넘으면 더 꺼내지 않는다. 서버가 `RUN_ACTIVE`, `RATE_LIMITED`, `QUEUE_FULL` 로 거절하거나 작업이 `Retry-After` 와 함께 실패하면 그 시간(없으면 10초, 최대 120초) 뒤 같은 문제를 4번까지 다시 돌린다. 평가 서버의 같은 IP 동시 실행 수는 `allgomath-ai/config/eval/guard.yml` 의 `limits.concurrency.runsPerIp` 다 |
+| `--scene <off,fallback,prefer>` | off | 키트 경로 설정. 하네스가 파이프라인(`useAiPipeline` 의 `scene` 옵션)에 넘긴다. `fallback` 은 기존 계측이 실패해 코드만 표시로 갈 때와 계획 등급이 NONE 이고 사유에 `VOCAB` 이 있을 때 `format: 'kit'` 계측을 한다. `prefer` 는 키트 계측을 먼저 하고 실패하면 기존 계측을 한다. 보고서 머리에 값을 적는다 |
+| `--mistake <off,on>` | off | 틀린 변형 설정. 하네스가 파이프라인(`useAiPipeline` 의 `mistake` 옵션)에 넘긴다. `on` 이면 시각화가 끝난 뒤 `mistake` 단계를 1회 요청하고, 브라우저가 예제와 생성 입력(작은 것부터 최대 200개)에서 정답 풀이와 출력이 다른 가장 작은 입력을 찾는다. 결과는 `result.mistake` 에 남고 판정에는 쓰지 않는다. `on` 이면 보고서 머리에 적는다 |
+| `--custom <off,on>` | off | 모델이 쓴 구성 요소(`kit.custom`)를 받는다. `on` 이면 하네스 페이지를 `?custom=on` 으로 열고(개발 서버에서만 주소 값을 읽는다), 키트 구성 요청에 `custom: true` 를 보낸다. AI 서버의 `kit.customComponents`(평가 덧씌우기 `config/eval/guard.yml` 은 켬)도 켜져 있어야 모델이 custom 을 쓴다. 키트 게이트는 `customBuild` 에서 custom 코드를 sandbox 로 실행해 남은 예제마다 노드를 미리 만든다. 보고서 머리에 켬을 적는다 |
 | `--code <baseline,branch>` | 자동 | 카탈로그에 적을 코드 구분. 없으면 `--fe-root` 가 이 저장소가 아닐 때 개선 전(baseline)으로 본다 |
-| `--replay <폴더>` | 없음 | 고정 재생. 그 결과 폴더에서 게이트 B 를 통과한 문제만 고르고, 그 IR·풀이·완전탐색을 `<결과>/replay-seed.json`(`[{ hash, stage, data, model }]`)으로 써서 평가 서버에 `ALLGOMATH_AI_EVAL_SEED_FILE` 로 넘긴다. 서버가 시작할 때 저장소에 넣으면 브라우저는 캐시에서 풀이를 받고 계획·계측만 새로 요청한다. 접수가 캐시에 맞지 않은 문제가 나오면 더 꺼내지 않고 멈춘다 |
+| `--replay <폴더>` | 없음 | 고정 재생. 그 결과 폴더에서 게이트 B 를 통과한 문제만 고르고, 그 IR·풀이·완전탐색을 `<결과>/replay-seed.json`(`[{ hash, stage, data, model }]`)으로 써서 평가 서버에 `ALLGOMATH_AI_EVAL_SEED_FILE` 로 넘긴다. 서버가 시작할 때 저장소에 넣으면 브라우저는 캐시에서 풀이를 받고 계획·계측만 새로 요청한다(계획이 `structureMissing` 을 알리면 시각화용 풀이 `vizSolve`·`vizRepair` 도 요청한다). 접수가 캐시에 맞지 않은 문제가 나오면 더 꺼내지 않고 멈춘다 |
 | `--extract-exemplars <폴더,...>` | 없음 | 실행하지 않고, 결과 폴더들에서 보조 세트(직접 쓴 문제) 통과 사례를 `eval/out/exemplars/<분류>/<id>.json`(`{ problem, solutionExcerpt, plan, insertions, source: "aux-pass", runId }`)으로 쓴다. 같은 문제는 나중 실행이 덮는다 |
 | `--import-boj <번호,...>` | 없음 | 실행하지 않고 백준 문제를 받아 `eval/problems/boj-<번호>.json` 을 만든다. `--category`(하나)와 `--tier`(하나)가 필요하다. 아래 "백준 문제 가져오기" |
 | `--catalog <파일>` | `../docs/ai-eval-catalog.md` | 실제 실행(과 실제 실행 결과의 `--rescore`)이 끝나면 생성 구간을 다시 쓸 카탈로그 문서 |
@@ -89,7 +92,59 @@ node scripts/ai-eval.mjs --dry-run
 | `--port`, `--ai-port`, `--admin-port` | 5175, 8091, 9191 | Vite, 평가 서버 HTTP, 평가 서버 관리 포트 |
 | `--chromium <경로>` | Playwright 기본 | chromium 실행 파일 |
 
-결과 폴더에는 `report.md`(표, 통과 기준 집계, 금액, 실패 상세), `results.json`, 설정별 `logs/`(감사 로그), `*.metrics.prom`(종료 직전 `/metrics`)이 생긴다. `eval/out/` 은 git 에 올리지 않는다. Vite 의 HMR 은 끈 채로 띄우므로, 실행 중 다른 작업이 `src/` 를 고쳐도 페이지가 다시 불러와지지 않는다(이미 불러온 코드로 끝까지 돈다).
+결과 폴더에는 `report.md`(첫머리의 실패 분류, 표, 통과 기준 집계, 금액, 실패 상세), `results.json`, 설정별 `logs/`(감사 로그), `*.metrics.prom`(종료 직전 `/metrics`)이 생긴다. `eval/out/` 은 git 에 올리지 않는다. Vite 의 HMR 은 끈 채로 띄우므로, 실행 중 다른 작업이 `src/` 를 고쳐도 페이지가 다시 불러와지지 않는다(이미 불러온 코드로 끝까지 돈다).
+
+## 저장 결과 재실행
+
+`scripts/ai-replay.mjs` 는 결과 폴더의 `results.json` 에서 통과 행(저장된 `judge.pass`)을 골라, Claude API 없이 Vite 개발 서버(기본 포트 5176)의 `eval/replay.html` 에서 게이트 C 와 렌더러를 다시 돌린다(`--all` 이면 통과하지 않은 행도). 렌더러별 그림을 나란히 놓아 비교하는 데 쓴다. 재실행 여부와 무관하게 결과 행마다 과정 보고서를 쓴다.
+
+```powershell
+node scripts/ai-replay.mjs eval/out/<실행 폴더>
+node scripts/ai-replay.mjs eval/out/<실행 폴더> --only boj-11000,boj-1715 --renderers legacy
+node scripts/ai-replay.mjs eval/out/<실행 폴더> --all
+```
+
+- 입력: 풀이는 `artifacts.solution.code`, 시각화용 풀이로 통과한 행은 `trail` 에서 `versions['viz-solution']` 버전의 `viz-solution` 산출물이다. 계획은 `artifacts.plan`, 예제는 문제 파일의 `samples` 다. 삽입 목록은 같은 대상(풀이 또는 시각화용 풀이)으로 요청한 `insertions` 산출물 중 `versions.insertions` 버전을 먼저, 나머지를 최근 것부터 시도해 게이트 C 를 처음 통과한 것을 쓴다. seed 는 하네스와 같은 `<hash>:C` 다.
+- 키트 기록 행(`result.record` 가 `kit`): 구성은 `artifacts.composition`, 없으면 `trail` 에서 `versions.composition` 버전의 `composition` 산출물이다. 게이트 C 대신 `runKitGate` 를 한 번 돌린다. `required`(역할 목록)는 `trail` 의 그 `composition` 작업 기록에서 `artifact.required`, 없으면 그 기록의 `required` 를 읽어 `sceneRole` 을 검사한다. 둘 다 없는 옛 결과는 빈 목록으로 돌려 `sceneMoves` 를 검사한다. 구성에 `custom` 이 있으면 설정과 무관하게 받아 `customBuild` 로 노드를 다시 만든다. 불변식을 무작위 입력으로도 검사하도록 IR 을 `artifacts.ir`, 없으면 `trail` 의 `versions.ir` 버전(없으면 마지막) `ir` 산출물에서 꺼내 넘긴다. IR 이 없으면 불변식은 예제로만 검사한다.
+- 그림: 프레임이 있는 첫 예제의 봉투를 프레임 수의 0, 25, 50, 75, 100% 위치(반올림, 최소 1)에서 그린다. 렌더러는 `eval/replay.js` 의 등록표에 있는 것이다: `legacy`(`genericRenderer`), `kit`(`src/lib/viz/kitRenderer.js`, 기존 봉투는 `meta.views` 를 `fromLegacy` 로 바꾼 기본 구성으로 그린다). 위치마다 렌더러를 새로 만들어 전환 없이 그린다. 키트 기록은 `kit` 렌더러에 `{ record: 'kit', composition }` 을 넘겨 구성 줄로 그리고, 키트 기록을 그리지 못하는 `legacy` 칸은 "해당 없음" 이다.
+- 지표: `kit` 처럼 장면 노드를 내는 렌더러는 위치마다 `src/lib/viz/core/metrics.js` 로 캔버스 밖으로 나간 노드 수(`outside`)와 겹친 글자 수(`overlaps`)를 센다. `overlaps` 는 글자 상자끼리 겹친 쌍(`textText`)과 따로 놓인 글자(눈금, 라벨 등 `text` 노드)가 원이나 선을 덮는 쌍(`textShape`, 같은 값에서 나온 노드끼리는 빼고, 원은 1px 닿는 것도 셈)의 합이다. 문제별 값은 다섯 위치 중 가장 큰 값이다.
+- 출력(`<결과 폴더>/replay/`): `index.html`(문제별로 렌더러를 행으로 나란히, 그림마다 지표, 맨 위에 렌더러별 예외·캔버스 밖·겹침 문제 목록), `<id>/<렌더러>-<위치%>.png`, `<id>/envelope.json`(그린 봉투), `summary.json`(행별 결과와 실패 사유 집계, `byRecord` 의 기록 방식별 행 수, `items[].checks` 의 재실행에서 돈 검사 이름, `items[].required` 의 읽은 역할 목록(못 읽었으면 null), `items[].renderers` 의 해당 없음 `{ na: true }`, `items[].renderers` 의 렌더러별 `{ error }` 또는 `{ outside, overlaps }`, 키트 기록 행의 `items[].claims`(재실행한 키트 게이트가 거른 불변식, `result.claims` 와 같은 모양, 불변식이 없으면 null)와 `items[].irFound`(IR 을 꺼냈는지), 그 목록을 모은 `claims`(`[{ id, claims }]`), 최종 구성이 모델이 쓴 구성 요소를 쓴 행의 목록 `custom`(`[{ id, custom: [{ name, why }] }]`), `metrics` 의 렌더러별 `{ errors, outside, overlaps }` 문제 id 목록). 꺼내지 못한 행은 `extract:<사유>`(문제 파일 없음, 잘린 산출물 등), 게이트 C 를 통과하지 못한 행은 `gateC:<실패 검사>` 로 센다.
+- 과정 보고서(`<결과 폴더>/replay/<id>/process.html`, 모든 행): `trail` 순서대로 요청(단계, 모드, 형식, 대상, 수정 요청에 넣은 실패)과 작업(모델, 시간, 오류, 호출 비용, 입력 기록, 출력)을 놓는다. 입력 기록은 감사 로그(`<결과 폴더>/<설정>/logs/ai-audit-*.jsonl`)의 `event: 'prompt'` 줄(블록 이름·바이트·캐시, 유형 문서, 사용자 메시지, 같은 작업 id 의 줄이 여럿이면 차례로. 평가 덧씌우기의 `debug.recordPrompts` 가 켜져 있을 때만 생긴다)이고, 접수 선별의 입력 기록(작업 id 없음)은 보고서 맨 위에 둔다. 호출 비용은 같은 작업 id 의 `event: 'stage'` 줄이다. 키트 구성 출력은 구성 줄, 삽입, `notShown`, `claims`, `rationale`, `gaps`, `custom`(이름, 이유, 코드), `required` 를 보인다. 키트 기록의 재실행 결과에는 검사한 입력 수와 남은 불변식(평가한 프레임 수), 버린 불변식(사유, 처음 거짓이 된 입력·프레임·줄)을 표로 둔다. `index.html` 의 키트 기록 행에는 남음·버림 수를 한 줄로 적는다. 그 뒤에 원래 실행의 게이트 A~C 결과, 감사 로그의 게이트 신호(`event: 'signals'`), 행의 호출 비용 표와 합계, 재실행 결과와 그림을 둔다. 없는 기록은 "기록 없음" 이다. `index.html` 의 문제 제목 옆 "과정" 이 이 파일로 간다. `summary.json` 의 `gaps` 는 문제별 `{ id, gaps: [{ ver, state, why, closest }] }`(모든 구성 산출물에서 모아 같은 것을 하나로, `ver` 는 처음 나온 구성 버전)이고 `items[].gaps` 에도 같은 값이 있다.
+
+| 옵션 | 기본값 | 뜻 |
+| --- | --- | --- |
+| `--all` | 끔 | 통과하지 않은 행도 재실행한다(입력을 꺼낼 수 있는 행만 그림이 나온다) |
+| `--only <id,...>` | 통과 행 전부 | 지정한 id 만 |
+| `--renderers <이름,...>` | 등록된 전부 | 그릴 렌더러 |
+| `--problems <폴더>` | `results.json` 의 `meta.problemsDir`, 없으면 `eval/problems` | 문제 파일 폴더 |
+| `--out <폴더>` | `<결과 폴더>/replay` | 출력 폴더 |
+| `--size <WxH>` | `960x540` | 그림 크기 |
+| `--port` | 5176 | Vite 포트 |
+| `--chromium <경로>` | Playwright 기본 | chromium 실행 파일 |
+
+## 실패 분류
+
+`report.md`(와 `--rescore` 의 `rescore.md`) 첫머리에 설정마다 행 분류 수 표와 통과하지 못한 문제 목록을 둔다. 결과 행에는 `classify` 로 남는다. 규칙은 `src/lib/evalClassify.js` 다.
+
+- `infra`: 하네스 오류, 또는 게이트 실패 없이 종류 `error`·`limit`(네트워크, 시간 초과, 서버 오류, 한도)로 끝남. `end` 에 종료 종류.
+- `gate`: 게이트 A·B·C 실패, 재생 기록 없음, 그 밖의 종료(분석 거절, 검증 실패 등)와 negative 문제의 등급 불일치. `gate`, `check`(마지막 실패 검사 또는 종료 종류), `codes`(마지막 게이트의 위반 코드).
+- `partial`: 끝까지 돌았지만 등급이 기대보다 낮음. 키트 기록이면 `items` 에 notShown 항목마다 분류를 둔다. 기존 경로면 `reasons` 에 계획 사유 코드를 둔다.
+  - `noComponent`: 항목의 식별자가 구성 `gaps` 의 `state` 에도 있거나, 항목 문장이 `state` 와 같다.
+  - `drawable`: 항목이 그때 시각화에 쓴 풀이 코드에 선언된 이름(변수, 함수, 매개변수)을 가리키고 `gaps` 에는 없다. 그릴 수 있었는데 구성에서 뺀 것이다.
+  - `notState`: 선언된 이름을 가리키지 않는다(입력 파싱 과정처럼 상태가 아닌 것).
+- `views`: 판정 사유가 `views.*`.
+- `pass`: 통과.
+
+키트 등급: 키트 경로는 구성의 `notShown` 항목 중 `notState` 인 것을 등급 계산에서 뺀다(같은 함수 `splitNotShown`). 남은 항목이 없으면 FULL, 있으면 PARTIAL(사유 `VOCAB`, 첫 남은 항목)이다. 결과 행의 `result.notShown` 은 센 항목, `result.notShownIgnored` 는 뺀 항목이고, 구성 원문은 `artifacts.composition.notShown` 에 그대로 있다. `--rescore` 는 이 원문과 그때 시각화에 쓴 풀이 코드로 키트 행의 등급을 다시 계산하고, 등급이 바뀌면 원래 등급을 `result.gradeBefore` 에 남긴다. 입력을 그대로 담은 배열처럼 선언된 이름을 가리키는 항목은 빼지 않는다.
+
+## custom 승격 초안
+
+```
+node scripts/kit-promote.mjs eval/out/<실행 폴더> <문제 id> <name>
+```
+
+- `results.json` 에서 문제 id 의 키트 기록 행이 최종 구성에 쓴 custom 항목(`name`)을 찾아 `<실행 폴더>/promote/<name>.js`(구성 요소 틀의 `fromValues`·`build` 에 모델 코드를 `draw(value, box)` 로 옮긴 초안)와 `<name>.spec.js`(테스트 초안, `VALUE` 를 채우면 노드 검사가 돈다)를 쓴다. 후보 목록은 재실행 도구의 `summary.json` 의 `custom` 이다.
+- 초안은 검토한 뒤 사람이 `src/lib/viz/components/` 와 그 `__tests__/` 로 옮긴다. `name` 은 영문자로 시작하는 24자 이하(영문자, 숫자, 밑줄)여야 한다. Claude API 를 부르지 않는다.
 
 ## 통과 기준
 
@@ -104,10 +159,26 @@ node scripts/ai-eval.mjs --dry-run
    - 원소에 `graph|array2d` 처럼 `|` 로 대안을 적으면, 대안 유형 중 하나의 뷰라도 위 조건을 만족하면 된다. 실패 사유에는 원소 전체(`views.missing.graph|array2d`)를 적는다.
    - `expected.views` 가 비어 있으면 scalars, log 가 아닌 뷰 중 하나 이상이 같은 조건(화면 상태가 바뀐 프레임 2개 이상)을 만족해야 한다. 아니면 `views.noStructure` 로 실패다.
    - `results.json` 의 `result.viewStats` 에 기록마다 뷰별 `changes`(화면 상태)와 `valueChanges`(tag, mark, pointer, `current` 를 뺀 값만)가 있다.
+   - 키트 경로로 만든 결과(`result.record` 가 `kit`)는 키트 게이트가 센 통계를 쓴다. 뷰 하나가 구성 줄 하나이고(id `line<줄 번호>`), 유형은 구성 요소의 대응 뷰 유형(없으면 구성 요소 이름)이며, `changes` 는 그 줄이 참조한 기록 이름이 바뀐 프레임 수다. `result.viewTypes` 도 이 유형 목록이다.
 
 `category` 가 `negative` 인 문제와, `category` 가 없고 기대 등급이 NONE 인 문제는 끝까지 돌고 판정 등급이 기대 등급과 같으면 통과로 따로 센다. 이 문제들은 전체 통과율의 분모에 넣지 않는다.
 
-목표선: 전체 통과가 95% 이상, 분류마다 75% 이상(4문제 중 3). `report.md` 의 "통과 기준" 절에 분류별 통과 수, 전체 통과 수, 실패 사유(`게이트.검사`, 등급, 뷰) 분포, 실패한 문제의 마지막 위반 코드 분포, 수정 요청에 보낸 위반 코드 분포, 무작위 대조를 실제로 한 문제 수, 문제별 금액과 시간을 적는다. 하네스가 뷰 통계를 돌려주지 않은 옛 결과는 4번을 "판정 불가"(`views.undetermined`)로 적는다.
+목표선: 전체 통과가 95% 이상, 분류마다 75% 이상(4문제 중 3). `report.md` 의 "통과 기준" 절에 분류별 통과 수, 전체 통과 수, 실패 사유(`게이트.검사`, 등급, 뷰) 분포, 실패한 문제의 마지막 위반 코드 분포, 수정 요청에 보낸 위반 코드 분포, 무작위 대조를 실제로 한 문제 수, 문제별 금액과 시간, 제공 단계별 문제 수와 문제별 제공 단계를 적는다. 하네스가 뷰 통계를 돌려주지 않은 옛 결과는 4번을 "판정 불가"(`views.undetermined`)로 적는다.
+
+## 제공 단계
+
+통과 판정과 따로, 문제마다 사용자에게 무엇을 제공했는지를 1~5 로 적는다. 통과 판정은 바꾸지 않는다.
+
+| 단계 | 조건 |
+| --- | --- |
+| 1 | 통과했고 재생을 제출용 풀이로 만들었다 |
+| 2 | 통과했고 재생을 시각화용 풀이(`viz-solution`)로 만들었다 |
+| 3 | 통과하지 못했지만 게이트 B 를 통과하고 끝까지 갔다(등급 NONE, 기대 뷰·등급 미달, 게이트 C 실패로 코드만 표시). 시각화 없이 검증된 풀이를 보여 준다 |
+| 4 | 풀이를 검증하지 못하고 끝났다(종료 종류 `unverified`) |
+| 5 | 그 밖: 거절, 분석 실패, 오류(게이트 B 를 통과한 뒤 오류로 끝난 경우 포함), 결과 없음 |
+
+- 시각화용 풀이 여부는 하네스 결과의 `result.vizSolution` 으로 본다. 이 값이 없는 옛 결과는 `result.trail` 에서 마지막 계획 버전을 만든 plan 요청의 `target` 이 `viz-solution` 이거나 `basedOn` 에 `viz-solution` 이 있으면 시각화용 풀이로 본다.
+- 집계는 negative 와 retired 를 뺀 문제로 한다. `report.md` 에 단계별 문제 수, 1~2 단계 비율, 1~3 단계 비율을 적고, `results.json` 의 `configs[].pass.tiers` 에 `{ n, counts: { 1..5 }, upTo2, upTo3 }`(비율은 0~1)로 남긴다.
 
 ## 백준 문제 가져오기
 
@@ -126,7 +197,7 @@ node scripts/ai-eval.mjs --import-boj 1003,9095 --category dp-1d --tier easy
   - `trend[]`: 실행마다 runId, at, set, baseline, pass, judged, prevRunId(같은 세트의 바로 앞 실행), regressed, fixed, fresh, common(두 실행에 모두 있는 문제 수), passSame(그중 통과 여부가 같은 수), comboPairs(두 실행 모두 계획이 있는 문제 수), comboSame(그중 뷰 조합이 같은 수). 코드가 같은 두 실행이면 passSame, comboSame 이 측정 잡음의 크기다.
   - `categories[]`: id, content, topFailure, 그리고 세트별 `main`·`aux` 에 pass, total, run, prev(이번 갱신 직전의 통과 수), first(`{ runId, at, pass, n }`, 그 유형·세트 문제가 처음 들어간 실행), planned(최근 결과에 계획이 있는 문제 수), comboTop(가장 흔한 뷰 조합), comboSame(그 조합과 같은 문제 수), freeform(계획이 `freeform` 을 쓴 문제 수).
   - `problems[]`: id, set, url, title, tier, category, summary, expectedViews, expectedGrade, last, history. `history` 는 그 문제를 포함한 실행마다의 `{ runId, at, pass, stage, code, combo, freeform }` 를 시각 순으로 담고, `last` 는 그 마지막 항목이다. `combo` 는 계획의 뷰 유형에서 scalars, log 를 뺀 것을 정렬해 `+` 로 이은 값이다.
-  - `runs[]`: runId, at, outDir, set, problems, pass, judged, usd, baseline(개선 전 코드 실행이면 true, `--code` 참고), ids(그 실행에 들어간 문제 id), feHead·aiHead(시작할 때 `--fe-root`, `--ai-dir` 의 git 커밋, 바뀐 파일이 있으면 `+dirty`).
+  - `runs[]`: runId, at, outDir, set, problems, pass, judged, usd, tiers(제공 단계 집계 `{ n, counts, upTo2, upTo3 }`, 위 "제공 단계"), baseline(개선 전 코드 실행이면 true, `--code` 참고), ids(그 실행에 들어간 문제 id), feHead·aiHead(시작할 때 `--fe-root`, `--ai-dir` 의 git 커밋, 바뀐 파일이 있으면 `+dirty`).
 - `--catalog` 문서의 `<!-- generated:start -->` 와 `<!-- generated:end -->` 사이: 개선 추이(실행마다 통과율과, 같은 문제 묶음을 돌린 직전 실행 대비 통과에서 실패·실패에서 통과로 바뀐 수), 유형별 결과(처음 실행 대비 포함), 주 세트(백준)·보조 세트(직접 쓴 문제)의 문제별 결과, 실행 기록.
 - `--rebuild-catalog [폴더,...]`: 실행하지 않고, `catalog.json` 의 `runs[].outDir` 과 인자로 준 결과 폴더를 시각 순으로 다시 읽어 카탈로그를 처음부터 만든다. 판정은 지금의 통과 기준으로 한다.
 
@@ -147,8 +218,12 @@ node scripts/ai-eval.mjs --import-boj 1003,9095 --category dp-1d --tier easy
 `results.json` 의 문제별 항목:
 
 - `result.gates`: 게이트 A~C 의 검사별 통과 여부. 실패한 검사는 게이트가 돌려준 `detail`(예: 게이트 C viewMatch 면 예제 번호, 뷰 id, 실제 값과 뷰 값이 다른 위치)과 수정 요청용 `repair` 를 담는다.
-- `result.trail`: 단계 요청(단계, 모드, 수정 요청에 보낸 실패 정보, `basedOn`)과 끝난 작업(작업 이름, 모델, 산출물 버전과 내용, 오류)을 시간 순으로 담는다. 브라우저가 계획을 NONE 으로 내려도 서버가 낸 원래 계획과 모든 삽입 목록이 여기에 남는다.
-- `result.artifacts`: 마지막 상태의 IR, 풀이, 완전탐색, 추적 계획.
+- `result.vizSolution`: 재생을 시각화용 풀이로 만들었으면 true.
+- `result.record`: 재생 기록의 방식. `verbs`(뷰 동사 삽입) 또는 `kit`(값 기록과 구성 줄).
+- `result.claims`: 키트 게이트가 거른 불변식 `{ kept: [{ index, expr, text, checked }], dropped: [{ index, expr, text, reason, detail }], inputs: { examples, random } }`. `reason` 은 `invalid`(식 검사 위반), `false`(거짓 또는 평가 예외), `unchecked`(한 번도 평가되지 않음)다. 키트 경로가 아니거나 구성에 불변식이 없으면 null 이다. `report.md` 의 문제 표 "불변식(남음/버림)" 칸이 이 수다.
+- `result.mistake`: 틀린 변형 결과 `{ ok, state, reason, size, source, tried }`. `ok` 는 반례를 찾았는지, `reason` 은 못 찾은 사유(`NO_COUNTEREXAMPLE`, `SYNTAX`, `SPECIAL_JUDGE`, `RUNTIME`, 요청이 실패했으면 `REQUEST_FAILED`, 하네스가 기다린 120초 안에 끝나지 않았으면 `TIMEOUT`), `size` 는 반례 입력의 바이트 수, `source` 는 `example` 또는 `random`, `tried` 는 두 코드를 모두 실행해 비교한 입력 수다. `--mistake on` 이 아니면 null 이다.
+- `result.trail`: 단계 요청(단계, 모드, 계획·계측 대상 `target`, 계측 형식 `format`, 수정 요청에 보낸 실패 정보, `basedOn`)과 끝난 작업(작업 이름, 모델, 산출물 버전과 내용, 오류, 키트 계측 산출물이면 게이트에 넘긴 역할 목록 `artifact.required`)을 시간 순으로 담는다. 브라우저가 계획을 NONE 으로 내려도 서버가 낸 원래 계획과 모든 삽입 목록이 여기에 남는다.
+- `result.artifacts`: 마지막 상태의 IR, 풀이, 완전탐색, 추적 계획, 키트 경로의 구성(`composition`: `scene`, `insertions`, `notes`, `notShown`, `claims`, `rationale`, `gaps`, `custom`. 기존 경로면 null).
 - `audit`: 감사 계획, 계측 시도별 게이트 C 결과(`attempts`), 감사 단계의 `trail`.
 - `cost`: 감사 로그에서 읽은 단계별 모델, 토큰, 금액.
 
@@ -156,7 +231,7 @@ node scripts/ai-eval.mjs --import-boj 1003,9095 --category dp-1d --tier easy
 
 평가 서버는 `config/ai-guard.yml`, `config/ai-routing.yml` 위에 아래 파일을 합친다(객체는 키별로 합치고 배열과 값은 바꾼다). 운영 진입점 `dist/main.js` 는 이 변수를 읽지 않는다.
 
-- `ALLGOMATH_AI_GUARD_FILE`: 도구가 항상 `allgomath-ai/config/eval/guard.yml` 을 준다. 한 IP 로 세트 전체를 돌리므로 새 지문 하루 한도, IP 금액 한도, 분당 요청 한도, 수정 하루 한도를 풀고, 허용 출처에 `http://localhost:5175` 를 더한다.
+- `ALLGOMATH_AI_GUARD_FILE`: 도구가 항상 `allgomath-ai/config/eval/guard.yml` 을 준다. 한 IP 로 세트 전체를 돌리므로 새 지문 하루 한도(IP·cid·전체), IP 금액 한도, 분당 요청 한도, 수정 하루 한도를 풀고, 허용 출처에 `http://localhost:5175` 를 더한다.
 - `ALLGOMATH_AI_ROUTING_FILE`: `--routing`, `--compare` 로 준 파일. 예: `config/eval/routing-fable.yml`(Fable 5.2 켬). 이 파일은 단계 1 이 플래티넘 이상으로 매긴 문제의 풀이, 수정 승급, Opus·Sonnet 쌍의 중재만 바꾼다. Fable 비교에 쓰려면 평가 세트에 플래티넘 이상 문제가 들어 있어야 한다. dry-run 의 가짜 게이트웨이는 모델과 관계없이 같은 답을 내므로 비교표의 판정은 같고 단가 차이만 보인다.
 
 ## 거짓 거절 감사
@@ -202,7 +277,7 @@ node scripts/ai-eval.mjs --import-boj 1003,9095 --category dp-1d --tier easy
 | `expected.grade` | 예 | 운영자가 정한 기대 등급(이 어휘로 그릴 수 있는가): `FULL`, `PARTIAL`, `NONE` |
 | `expected.views` | 예 | 기대 뷰 유형 목록. `NONE` 이면 빈 배열 |
 | `category` | 아니오 | `retired` 면 교체해 뺀 문제다. `--only` 로 직접 고르지 않으면 실행하지 않고, 통과 집계와 카탈로그 집계에서 빼며, 카탈로그 6.3절과 이력에만 남긴다. 다시 판정할 때 결과 행의 분류와 기대 값은 지금 문제 파일의 값을 쓴다. 그 밖의 값은 분류 id(`impl-sim`, `sorting`, `binary-search`, `parametric-search`, `two-pointers`, `sliding-window`, `prefix-sum`, `greedy`, `dp-1d`, `dp-2d`, `dp-knapsack`, `dp-interval`, `grid-search`, `graph-traversal`, `shortest-path`, `mst`, `topo-sort`, `union-find`, `range-tree`, `stack`, `queue-deque`, `heap`, `string`, `number-theory`, `backtracking`) 또는 `negative` |
-| `tier` | 아니오 | `easy` 또는 `medium` |
+| `tier` | 아니오 | `easy`, `medium` 또는 `hard`. 백준 문제 중 `hard` 는 고난도 세트(`set: hard`)로 주 세트 집계에서 빠진다 |
 | `dryRun` | 아니오 | dry-run 에서 가짜 게이트웨이가 돌려줄 단계별 산출물. 스키마는 `allgomath-ai/src/schemas/stages.ts`. `auditPlan`, `auditInsertions` 는 감사 단계의 답이다(없으면 `plan`, `insertions`) |
 
 분류마다 4문제(쉬운 것 2, 중간 것 2), 그리고 지금 어휘로 그릴 수 없거나 일부만 그릴 수 있는 `negative` 문제를 둔다.

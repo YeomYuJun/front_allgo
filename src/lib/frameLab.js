@@ -2,7 +2,7 @@ import { makeTicker } from './clock.js'
 
 // 표준 trace envelope({ meta, frames })의 공통 재생 엔진.
 // 그리기/통계는 문제 모듈의 renderer가 담당: { draw(ctx, view), stat(view) }
-// view = { meta, frames, head, phase, W, H, input }
+// view = { meta, frames, head, phase, W, H, input, speed, playing }. speed 는 프레임/초
 export function createFrameLab(canvas, opts = {}) {
   const ctx = canvas.getContext('2d')
   const renderer = opts.renderer
@@ -27,6 +27,7 @@ export function createFrameLab(canvas, opts = {}) {
       meta, frames,
       head: phase === 'idle' ? 0 : Math.min(head, frames.length),
       phase, W, H, input: getInput(),
+      speed: st.speed, playing,
     }
   }
 

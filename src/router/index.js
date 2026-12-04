@@ -107,6 +107,10 @@ const routes = [
       component: () => import('../components/AiProblemLab.vue'),
     }]
     : []),
+  // 개발 서버에서만 여는 시각화 키트 확인 화면
+  ...(import.meta.env.DEV
+    ? [{ path: '/dev/viz', name: 'VizDemo', component: () => import('../components/dev/VizDemo.vue') }]
+    : []),
   {
     path: '/privacy',
     name: 'Privacy',

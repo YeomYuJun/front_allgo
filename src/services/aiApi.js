@@ -1,11 +1,12 @@
 import axios from 'axios'
+import { customEnabled } from '../lib/viz/customSetting.js'
 
 // AI Problem Lab 서버(allgomath-ai, /api/ai/**) 호출 래퍼. 계약은 allgomath-ai/README.md 의 API 절.
 // 상대 경로 /api/ai 를 쓰는 전용 인스턴스다. 개발 서버는 이 경로를 :8081 로 프록시한다.
 // 공용 api.js 의 오류 토스트를 쓰지 않는다(작업 조회 실패가 토스트로 쌓이지 않게).
 // 화면 쪽 예제는 { input, output }, 서버 본문은 { in, out } 이다. 변환은 이 파일에서만 한다.
 
-export const STAGES = ['analyze', 'solve', 'plan', 'instrument', 'translate']
+export const STAGES = ['analyze', 'solve', 'plan', 'instrument', 'translate', 'mistake']
 export const FEEDBACK_KINDS = ['wrong_answer', 'viz_mismatch', 'playback_bug', 'misread', 'unclear']
 
 // 게이트 검사 이름을 서버 signals 의 고정 검사 이름으로. 표에 없는 검사는 보내지 않는다
@@ -19,8 +20,17 @@ const SIGNAL_CHECK = {
     callForm: 'callForm', argPurity: 'argPurity', position: 'position', outputSame: 'outputSame',
     frameCount: 'frameCount', recordSchema: 'recordSchema', coverage: 'coverage', viewMatch: 'viewMatch',
     determinism: 'determinism',
+    sceneForm: 'sceneForm', sceneBind: 'sceneBind', sceneRole: 'sceneRole', sceneMoves: 'sceneMoves', customBuild: 'customBuild',
   },
   D: { examples: 'translationMatch', stress: 'translationMatch', max: 'translationMatch', compare: 'translationMatch', runtime: 'translationMatch' },
+}
+
+/* 접수 산출물 중 지금 설정으로 쓸 수 없는 것을 뺀다: custom 설정이 꺼져 있으면 custom 을 쓴 구성 */
+export function usableArtifacts(artifacts, custom = customEnabled()) {
+  const list = artifacts && Array.isArray(artifacts.composition) ? artifacts.composition : null
+  if (custom || !list) return artifacts
+  const kept = list.filter((a) => !(a && a.data && Array.isArray(a.data.custom) && a.data.custom.length))
+  return { ...artifacts, composition: kept }
 }
 
 export class AiApiError extends Error {
@@ -45,11 +55,14 @@ export function fromWireSamples(samples) {
 export const VIEW_TYPE_NAMES = ['array1d', 'array2d', 'graph', 'tree', 'stack', 'queue', 'heap', 'map', 'scalars', 'intervals', 'log']
 const GRADES = ['FULL', 'PARTIAL', 'NONE']
 // signals 의 선택 필드. 이 필드를 모르는 서버에는 빼고 다시 보낸다
-const SIGNAL_EXTRA_KEYS = ['code', 'viewType', 'attempt', 'grade']
+const SIGNAL_EXTRA_KEYS = ['code', 'viewType', 'attempt', 'grade', 'stage', 'ver']
+const ARTIFACT_STAGES = ['ir', 'solution', 'brute', 'plan', 'insertions', 'translation-python', 'viz-solution', 'composition']
 
 /*
  * 게이트 결과(checks 배열)를 signals 본문의 gates 항목으로.
- * extra: { attempt, grade, code, viewType }. attempt·grade 는 모든 항목에, code·viewType 은 실패 항목에만 붙인다
+ * extra: { attempt, grade, code, viewType, subjects }. attempt·grade 는 모든 항목에, code·viewType 은 실패 항목에만 붙인다.
+ * subjects: 그 게이트가 판정한 산출물 [{ stage, ver, checks? }]. 검사마다 해당 산출물 수만큼 stage·ver 를 단 항목을 낸다.
+ * checks(게이트의 검사 이름 목록, 예 examples)가 있는 산출물은 그 검사에만 붙는다. 버전이 없는 산출물은 건너뛰고, 남는 것이 없으면 stage·ver 없이 낸다
  */
 export function gateSignals(gate, checks, extra = {}) {
   const table = SIGNAL_CHECK[gate] || {}
@@ -59,11 +72,15 @@ export function gateSignals(gate, checks, extra = {}) {
   const onFail = {}
   if (typeof extra.code === 'string' && extra.code) onFail.code = extra.code.slice(0, 40)
   if (VIEW_TYPE_NAMES.includes(extra.viewType)) onFail.viewType = extra.viewType
+  const subjects = (extra.subjects || []).filter((s) => s && ARTIFACT_STAGES.includes(s.stage) && Number.isInteger(s.ver) && s.ver >= 1)
   const out = []
   for (const c of checks || []) {
     const name = table[c.check]
     if (!name) continue
-    out.push({ gate, check: name, result: c.ok ? 'pass' : 'fail', ...common, ...(c.ok ? {} : onFail) })
+    const base = { gate, check: name, result: c.ok ? 'pass' : 'fail', ...common, ...(c.ok ? {} : onFail) }
+    const mine = subjects.filter((s) => !s.checks || s.checks.includes(c.check))
+    if (!mine.length) out.push(base)
+    for (const s of mine) out.push({ ...base, stage: s.stage, ver: s.ver })
   }
   return out
 }
@@ -112,10 +129,13 @@ export function createAiApi({ http } = {}) {
       return { ok: true, site: d.site ?? null, number: d.number ?? null, title: d.title ?? null, statement: d.statement || '', samples: fromWireSamples(d.samples) }
     },
 
-    /* 접수. 반환: { problemHash, cache, artifacts, jobId, runId }. artifacts 는 단계별 산출물 봉투 목록(최신 버전부터) */
-    async intake({ statement, samples, cid = null }) {
-      const d = await call('post', '/problems', { statement, samples: toWireSamples(samples), cid })
-      return { problemHash: d.problemHash, cache: d.cache || 'miss', artifacts: d.artifacts || {}, jobId: d.jobId || null, runId: d.runId || null }
+    /* 접수. 반환: { problemHash, cache, artifacts, jobId, runId }. artifacts 는 단계별 산출물 봉투 목록(최신 버전부터).
+       turnstileToken 이 있을 때만 본문에 싣는다 */
+    async intake({ statement, samples, cid = null, turnstileToken = null }) {
+      const body = { statement, samples: toWireSamples(samples), cid }
+      if (turnstileToken) body.turnstileToken = turnstileToken
+      const d = await call('post', '/problems', body)
+      return { problemHash: d.problemHash, cache: d.cache || 'miss', artifacts: usableArtifacts(d.artifacts || {}), jobId: d.jobId || null, runId: d.runId || null }
     },
 
     /* 오늘 남은 새 지문 횟수. 서버가 IP 와 cid 중 작은 값을 준다. 반환: { remaining, limit, resetInSec } */
@@ -131,6 +151,8 @@ export function createAiApi({ http } = {}) {
       if (!STAGES.includes(stage)) throw new AiApiError(0, 'BAD_STAGE', `unknown stage ${stage}`)
       const b = { ...body }
       if (b.samples) b.samples = toWireSamples(b.samples)
+      // custom 설정이 켜졌을 때만 키트 구성 요청에 모델이 쓴 구성 요소를 받겠다고 알린다
+      if (stage === 'instrument' && b.format === 'kit' && customEnabled()) b.custom = true
       const d = await call('post', `/problems/${hash}/stages/${stage}`, b)
       return { runId: d.runId || null, jobs: Array.isArray(d.jobs) ? d.jobs : [] }
     },

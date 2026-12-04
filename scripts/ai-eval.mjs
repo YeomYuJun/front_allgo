@@ -7,6 +7,7 @@ import { randomBytes } from 'node:crypto'
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { classifyRow, classifySummary, classifyText, splitNotShown, kitGrade, CLASSES, ITEM_CLASSES } from '../src/lib/evalClassify.js'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const GRADES = ['FULL', 'PARTIAL', 'NONE']
@@ -22,7 +23,11 @@ const NEGATIVE = 'negative'
 const RETIRED = 'retired'
 const SOURCES = ['operator', 'licensed', 'boj']
 const BOJ_INTERVAL_MS = 2000
-const TIERS = ['easy', 'medium']
+const TIERS = ['easy', 'medium', 'hard']
+// 키트 경로 설정(--scene). 하네스가 useAiPipeline 의 scene 옵션으로 넘긴다
+export const SCENES = ['off', 'fallback', 'prefer']
+// 틀린 변형 설정(--mistake). 하네스가 useAiPipeline 의 mistake 옵션으로 넘긴다
+export const MISTAKES = ['off', 'on']
 // 실제 API 총액 상한(금액 원장 eval/out/spend-YYYY-MM.md 의 누계 기준). --total-cap 으로 바꾼다
 const TOTAL_CAP_USD = 50
 // 통과 목표: 전체(negative 제외) 95%, 분류마다 75%(4문제 중 3)
@@ -56,6 +61,9 @@ function parseArgs(argv) {
     totalCap: TOTAL_CAP_USD,
     importBoj: null,
     concurrency: 1,
+    scene: 'off',
+    mistake: 'off',
+    custom: 'off',
     catalog: path.resolve(ROOT, '..', 'docs', 'ai-eval-catalog.md'),
   }
   const list = (s) => new Set(s.split(',').map((x) => x.trim()).filter(Boolean))
@@ -87,6 +95,9 @@ function parseArgs(argv) {
     else if (a === '--env-file') o.envFile = path.resolve(need(i++))
     else if (a === '--total-cap') o.totalCap = Number(need(i++))
     else if (a === '--concurrency') o.concurrency = Number(need(i++))
+    else if (a === '--scene') o.scene = need(i++)
+    else if (a === '--mistake') o.mistake = need(i++)
+    else if (a === '--custom') o.custom = need(i++)
     else if (a === '--code') o.code = need(i++)
     else if (a === '--replay') o.replay = path.resolve(need(i++))
     else if (a === '--extract-exemplars') o.extractExemplars = need(i++).split(',').map((s) => path.resolve(s.trim()))
@@ -105,12 +116,15 @@ function parseArgs(argv) {
   if (!(o.totalCap > 0)) throw new Error('--total-cap must be positive')
   if (!(Number.isInteger(o.concurrency) && o.concurrency >= 1 && o.concurrency <= 16)) throw new Error('--concurrency must be an integer from 1 to 16')
   if (o.code != null && o.code !== 'baseline' && o.code !== 'branch') throw new Error('--code must be baseline or branch')
+  if (!SCENES.includes(o.scene)) throw new Error(`--scene must be ${SCENES.join(', ')}`)
+  if (!MISTAKES.includes(o.mistake)) throw new Error(`--mistake must be ${MISTAKES.join(', ')}`)
+  if (o.custom !== 'off' && o.custom !== 'on') throw new Error('--custom must be off or on')
   for (const c of o.category || []) if (c !== NEGATIVE && !CATEGORIES.includes(c)) throw new Error(`unknown category ${c}`)
   for (const t of o.tier || []) if (!TIERS.includes(t)) throw new Error(`--tier must be ${TIERS.join(' or ')}`)
   if (o.importBoj) {
     if (!o.importBoj.every((n) => /^\d{1,6}$/.test(n))) throw new Error('--import-boj takes problem numbers separated by commas')
     if (!o.category || o.category.size !== 1 || o.category.has(NEGATIVE)) throw new Error('--import-boj needs one --category id')
-    if (!o.tier || o.tier.size !== 1) throw new Error('--import-boj needs one --tier (easy or medium)')
+    if (!o.tier || o.tier.size !== 1) throw new Error('--import-boj needs one --tier (easy, medium or hard)')
   }
   if (!o.envFile) o.envFile = path.join(o.aiDir, '.env')
   return o
@@ -299,11 +313,14 @@ function readAudit(logDir) {
   return rows
 }
 
-/* 감사 로그의 단계 항목을 실행 id 기준으로 나눈다. 반환: { pipeline, audit } 각각 { usd, calls: [...] } */
+// 금액이 드는 감사 로그 항목: 단계 호출과 접수 선별
+const BILLED_EVENTS = new Set(['stage', 'screen'])
+
+/* 감사 로그의 단계·선별 항목을 실행 id 기준으로 나눈다(선별은 실행 id 가 없어 pipeline 에 든다). 반환: { pipeline, audit } 각각 { usd, calls: [...] } */
 function costsFor(rows, hash, auditRunId) {
   const pick = (pred) => {
     const calls = rows
-      .filter((x) => x.event === 'stage' && x.hash === hash && pred(x))
+      .filter((x) => BILLED_EVENTS.has(x.event) && x.hash === hash && pred(x))
       .map((x) => ({ task: x.task, model: x.model, inputTokens: x.inputTokens || 0, outputTokens: x.outputTokens || 0, cacheReadTokens: x.cacheReadTokens || 0, cacheWriteTokens: x.cacheWriteTokens || 0, usd: x.costUsd || 0, outcome: x.outcome }))
     return { usd: calls.reduce((s, c) => s + c.usd, 0), calls }
   }
@@ -445,13 +462,13 @@ function renderSpend(s) {
   return lines.join('\n')
 }
 
-/* 결과 폴더 아래 모든 감사 로그의 단계 금액 합(실행이 중간에 죽어도 쓴 금액을 센다) */
+/* 결과 폴더 아래 모든 감사 로그의 단계·선별 금액 합(실행이 중간에 죽어도 쓴 금액을 센다) */
 function spentIn(outDir) {
   let sum = 0
   if (!existsSync(outDir)) return 0
   for (const d of readdirSync(outDir, { withFileTypes: true })) {
     if (!d.isDirectory()) continue
-    for (const x of readAudit(path.join(outDir, d.name, 'logs'))) if (x.event === 'stage') sum += x.costUsd || 0
+    for (const x of readAudit(path.join(outDir, d.name, 'logs'))) if (BILLED_EVENTS.has(x.event)) sum += x.costUsd || 0
   }
   return sum
 }
@@ -544,6 +561,79 @@ export function judgeRow(row) {
   return { pass: true, reason: null }
 }
 
+/*
+ * 재생을 시각화용 풀이로 만들었는지. 하네스의 vizSolution 이 없는 옛 결과는 trail 에서 본다:
+ * 마지막 계획 버전을 만든 plan 요청의 basedOn 에 viz-solution 이 있으면 시각화용 풀이 경로다
+ */
+export function usedVizSolution(r) {
+  if (!r) return false
+  if (typeof r.vizSolution === 'boolean') return r.vizSolution
+  const planVer = r.versions && r.versions.plan
+  if (!Number.isInteger(planVer) || !(r.versions && Number.isInteger(r.versions['viz-solution']))) return false
+  const trail = r.trail || []
+  const job = trail.find((e) => e.kind === 'job' && e.artifact && e.artifact.stage === 'plan' && e.artifact.ver === planVer)
+  if (!job) return false
+  const req = trail.find((e) => e.kind === 'request' && (e.jobs || []).some((j) => j.jobId === job.jobId))
+  return !!(req && (req.target === 'viz-solution' || (req.basedOn && req.basedOn['viz-solution'] != null)))
+}
+
+/* 그때 시각화에 쓴 풀이 코드: 시각화용 풀이 경로면 trail 의 viz-solution 산출물, 아니면 제출용 풀이 */
+export function solutionCodeOf(r) {
+  if (!r) return ''
+  if (usedVizSolution(r)) {
+    const ver = r.versions && r.versions['viz-solution']
+    const jobs = (r.trail || []).filter((e) => e.kind === 'job' && e.artifact && e.artifact.stage === 'viz-solution' && e.artifact.data && typeof e.artifact.data.code === 'string')
+    const job = jobs.filter((e) => e.artifact.ver === ver).pop() || jobs[jobs.length - 1]
+    if (job) return job.artifact.data.code
+  }
+  return (r.artifacts && r.artifacts.solution && typeof r.artifacts.solution.code === 'string') ? r.artifacts.solution.code : ''
+}
+
+/*
+ * 키트 기록으로 끝까지 간 행의 등급을 지금 규칙(splitNotShown, kitGrade)으로 다시 계산한다.
+ * 구성의 notShown 원문과 그때 시각화에 쓴 풀이 코드로 계산하고, 등급이 바뀌면 원래 값을 gradeBefore 에 남긴다
+ */
+export function regradeKit(r) {
+  if (!r || r.record !== 'kit' || r.phase !== 'done') return
+  const comp = r.artifacts && r.artifacts.composition
+  if (!comp || !Array.isArray(comp.notShown) || (r.grade !== 'FULL' && r.grade !== 'PARTIAL')) return
+  const { counted, ignored } = splitNotShown(comp.notShown, solutionCodeOf(r), comp.gaps)
+  const g = kitGrade(counted)
+  if (g.grade !== r.grade && r.gradeBefore === undefined) r.gradeBefore = r.grade
+  r.grade = g.grade
+  r.reasons = g.reasons.map((x) => x.code)
+  r.notShown = counted
+  r.notShownIgnored = ignored
+}
+
+/* 판정이 붙은 행의 실패 분류(src/lib/evalClassify.js) */
+export function classifyOf(row) {
+  return classifyRow(row, { judge: row.judge || judgeRow(row), solutionCode: solutionCodeOf(row.result), codes: violationCodes(row.result).final })
+}
+
+/*
+ * 제공 단계(1~5). 통과 판정 j 를 받아 정한다. 기준은 eval/README.md 의 "제공 단계".
+ * 1 제출용 풀이로 통과, 2 시각화용 풀이로 통과, 3 게이트 B 를 통과하고 끝까지 갔지만 통과 못함,
+ * 4 검증하지 못한 풀이로 끝남, 5 그 밖(거절, 분석 실패, 오류)
+ */
+export function tierOf(row, j = row.judge || judgeRow(row)) {
+  const r = row.result
+  if (!r) return 5
+  if (j.pass) return usedVizSolution(r) ? 2 : 1
+  if (r.phase === 'done' && r.gates && r.gates.B && r.gates.B.ok) return 3
+  if (r.phase === 'ended' && r.end && r.end.kind === 'unverified') return 4
+  return 5
+}
+
+/* 제공 단계별 문제 수와 1~2, 1~3 단계 비율. rows 는 negative 와 retired 를 뺀 행 */
+export function tierSummary(rows) {
+  const counts = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 }
+  for (const row of rows) counts[tierOf(row)]++
+  const n = rows.length
+  const rate = (k) => (n ? Math.round((10000 * k) / n) / 10000 : null)
+  return { n, counts, upTo2: rate(counts[1] + counts[2]), upTo3: rate(counts[1] + counts[2] + counts[3]) }
+}
+
 /* 통과 집계: 분류별, 전체(negative 제외), negative, 실패 사유와 위반 코드 분포, 무작위 대조 수 */
 export function passSummary(rows) {
   const judged = rows.map((row) => ({ row, j: row.judge || judgeRow(row) }))
@@ -572,6 +662,7 @@ export function passSummary(rows) {
     targetMet: main.length > 0 && passN >= Math.ceil(TARGET_ALL * main.length),
     categories: [...cats.values()].sort((a, b) => CATEGORIES.indexOf(a.category) - CATEGORIES.indexOf(b.category)),
     negative: { n: neg.length, pass: neg.filter((x) => x.j.pass).length },
+    tiers: tierSummary(main.map((x) => x.row)),
     undetermined: judged.filter((x) => x.j.undetermined).length,
     reasons: count(fails.map((x) => x.j.reason)),
     codes: count(fails.flatMap((x) => violationCodes(x.row.result).final)),
@@ -659,6 +750,12 @@ function verdictText(r) {
   return `ended: ${r.result.end ? r.result.end.kind : r.result.phase}`
 }
 
+/* 불변식 남음/버림 수. 결과 행에 claims 가 없으면 - */
+export function claimsText(res) {
+  const c = res && res.claims
+  return c ? `${(c.kept || []).length}/${(c.dropped || []).length}` : '-'
+}
+
 function gateText(g) {
   if (!g) return '-'
   return g.ok ? 'pass' : `fail(${g.failed})`
@@ -709,13 +806,13 @@ function renderConfig(cfg) {
   const lines = []
   lines.push(`## ${cfg.label}`, '')
   lines.push(`라우팅 덧씌우기: ${cfg.routing || '없음(config/ai-routing.yml 그대로)'}${cfg.stoppedByCap ? ` / 비용 상한으로 ${cfg.rows.length}문제에서 멈춤` : ''}`, '')
-  lines.push('| 문제 | 기대 | 판정 | 등급 일치 | 기대 뷰 | 판정 뷰 | A | B | C | 수정(분석/풀이/계측) | 감사 | 파이프라인 비용 | 감사 비용 | 시간(s) |')
-  lines.push('|---|---|---|---|---|---|---|---|---|---|---|---|---|---|')
+  lines.push('| 문제 | 기대 | 판정 | 등급 일치 | 기대 뷰 | 판정 뷰 | A | B | C | 수정(분석/풀이/계측) | 불변식(남음/버림) | 감사 | 파이프라인 비용 | 감사 비용 | 시간(s) |')
+  lines.push('|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|')
   for (const r of cfg.rows) {
     const res = r.result
     const g = res ? res.gates : {}
     lines.push(
-      `| ${r.id} | ${r.expected.grade} | ${verdictText(r)} | ${res && res.phase === 'done' ? (res.grade === r.expected.grade ? 'O' : 'X') : '-'} | ${r.expected.views.join(', ') || '-'} | ${res ? res.viewTypes.join(', ') || '-' : '-'} | ${gateText(g.A)} | ${gateText(g.B)} | ${gateText(g.C)} | ${res ? `${res.repairs.analyze}/${res.repairs.solve}/${res.repairs.instrument}` : '-'} | ${auditText(r.audit)} | ${usd(r.cost.pipeline.usd)} | ${usd(r.cost.audit.usd)} | ${res ? (res.ms / 1000).toFixed(1) : '-'} |`,
+      `| ${r.id} | ${r.expected.grade} | ${verdictText(r)} | ${res && res.phase === 'done' ? (res.grade === r.expected.grade ? 'O' : 'X') : '-'} | ${r.expected.views.join(', ') || '-'} | ${res ? res.viewTypes.join(', ') || '-' : '-'} | ${gateText(g.A)} | ${gateText(g.B)} | ${gateText(g.C)} | ${res ? `${res.repairs.analyze}/${res.repairs.solve}/${res.repairs.instrument}` : '-'} | ${claimsText(res)} | ${auditText(r.audit)} | ${usd(r.cost.pipeline.usd)} | ${usd(r.cost.audit.usd)} | ${res ? (res.ms / 1000).toFixed(1) : '-'} |`,
     )
   }
   lines.push('')
@@ -744,6 +841,10 @@ function renderPass(cfg) {
   lines.push(`- 전체(negative 제외): ${p.pass}/${p.total} ${pct(p.pass, p.total)} / 목표 ${Math.round(TARGET_ALL * 100)}% ${p.targetMet ? '충족' : '미달'}`)
   lines.push(`- 분류별 목표(${Math.round(TARGET_CATEGORY * 100)}%) 미달: ${p.categories.filter((c) => !c.targetMet).map((c) => `${c.category} ${c.pass}/${c.n}`).join(', ') || '없음'}`)
   if (p.negative.n) lines.push(`- negative: ${p.negative.pass}/${p.negative.n} (기대 등급과 같음)`)
+  if (p.tiers) {
+    const t = p.tiers
+    lines.push(`- 제공 단계(negative 제외): 1단계 ${t.counts[1]}, 2단계 ${t.counts[2]}, 3단계 ${t.counts[3]}, 4단계 ${t.counts[4]}, 5단계 ${t.counts[5]} / 1~2단계 ${pct(t.counts[1] + t.counts[2], t.n)}, 1~3단계 ${pct(t.counts[1] + t.counts[2] + t.counts[3], t.n)}`)
+  }
   lines.push(`- 무작위 대조를 실제로 한 문제: ${p.randomCompared}/${cfg.rows.length}`)
   if (p.escalated) lines.push(`- 계측을 상위 모델로 다시 받은 문제: ${p.escalated}`)
   if (p.legacyServer) lines.push(`- 서버가 새 요청 형식을 거절해 옛 순서로 진행한 문제: ${p.legacyServer} (이 문제들은 새 서버를 잰 결과가 아니다)`)
@@ -752,11 +853,11 @@ function renderPass(cfg) {
   lines.push('| 분류 | 통과 | 문제 수 | 목표 |', '|---|---|---|---|')
   for (const c of p.categories) lines.push(`| ${c.category} | ${c.pass} | ${c.n} | ${c.targetMet ? 'O' : 'X'} |`)
   lines.push('')
-  lines.push('| 문제 | 분류 | 난이도 | 통과 | 실패 사유 | 위반 코드 | 무작위 대조 | 금액 | 시간(s) |', '|---|---|---|---|---|---|---|---|---|')
+  lines.push('| 문제 | 분류 | 난이도 | 통과 | 제공 단계 | 실패 사유 | 위반 코드 | 무작위 대조 | 금액 | 시간(s) |', '|---|---|---|---|---|---|---|---|---|---|')
   for (const r of cfg.rows) {
     const j = r.judge || judgeRow(r)
     const codes = violationCodes(r.result).final
-    lines.push(`| ${r.id} | ${r.category || '-'} | ${r.tier || '-'} | ${j.pass ? 'O' : 'X'} | ${j.reason || '-'} | ${codes.join(', ') || '-'} | ${randomCompared(r.result) ? 'O' : '-'} | ${usd(r.cost.pipeline.usd + r.cost.audit.usd)} | ${r.result ? (r.result.ms / 1000).toFixed(1) : '-'} |`)
+    lines.push(`| ${r.id} | ${r.category || '-'} | ${r.tier || '-'} | ${j.pass ? 'O' : 'X'} | ${isNegative(r) ? '-' : tierOf(r, j)} | ${j.reason || '-'} | ${codes.join(', ') || '-'} | ${randomCompared(r.result) ? 'O' : '-'} | ${usd(r.cost.pipeline.usd + r.cost.audit.usd)} | ${r.result ? (r.result.ms / 1000).toFixed(1) : '-'} |`)
   }
   lines.push('')
   if (p.reasons.length) {
@@ -816,6 +917,22 @@ function renderCompare(configs) {
   return lines.join('\n')
 }
 
+/* 보고서 첫머리의 실패 분류 표와 실패한 문제 목록. 판정 기준과 분류 규칙은 eval/README.md 의 "실패 분류" */
+export function renderClassify(cfg) {
+  const rows = cfg.rows.map((r) => (r.classify ? r : { ...r, classify: classifyOf(r) }))
+  const s = classifySummary(rows)
+  const lines = [`## 실패 분류 (${cfg.label})`, '']
+  lines.push(`| ${CLASSES.join(' | ')} |`, `|${CLASSES.map(() => '---').join('|')}|`, `| ${CLASSES.map((k) => s.counts[k]).join(' | ')} |`, '')
+  if (s.counts.partial) lines.push(`키트 partial 의 notShown 항목: ${ITEM_CLASSES.map((k) => `${k} ${s.items[k]}`).join(', ')}`, '')
+  const bad = rows.filter((r) => r.classify.kind !== 'pass')
+  if (bad.length) {
+    lines.push('| 문제 | 분류 | 판정 사유 |', '|---|---|---|')
+    for (const r of bad) lines.push(`| ${r.id} | ${classifyText(r.classify).replace(/\|/g, '/')} | ${r.classify.reason || '-'} |`)
+    lines.push('')
+  }
+  return lines.join('\n')
+}
+
 function renderReport(meta, configs) {
   const head = [
     `# AI Problem Lab 평가 결과 ${meta.startedAt}`,
@@ -824,12 +941,15 @@ function renderReport(meta, configs) {
     `- 평가 세트: ${meta.problemCount}문제 (${meta.problemsDir})`,
     `- 비용 상한: $${meta.maxUsd} / 누적 ${usd(meta.spentUsd)}${meta.stoppedByCap ? ' / 상한에 도달해 멈춤' : ''}`,
     `- 감사: ${meta.audit ? '켬' : '끔'}`,
+    meta.scene ? `- 키트 경로: ${meta.scene}` : '',
+    meta.mistake === 'on' ? '- 틀린 변형: on' : '',
+    meta.custom === 'on' ? '- 모델이 쓴 구성 요소(custom): 켬' : '',
     `- FE 코드: ${meta.feRoot || ROOT} / AI 서버: ${meta.aiDir || '-'}`,
     meta.command ? `- 명령: \`${meta.command}\`` : '',
     '',
   ].join('\n')
   const tail = meta.baseline ? renderBaseline(meta.baseline.label, meta.baseline.compare) : ''
-  return [head, ...configs.map(renderConfig), configs.length > 1 ? renderCompare(configs) : '', tail].join('\n')
+  return [head, ...configs.map(renderClassify), ...configs.map(renderConfig), configs.length > 1 ? renderCompare(configs) : '', tail].join('\n')
 }
 
 /* 결과 행에 분류·난이도를 채우고 통과 판정을 다시 계산한다(이전 결과 파일에도 쓴다) */
@@ -847,7 +967,9 @@ function annotate(rows, byId) {
       // 기대 뷰는 지금 문제 파일의 값으로 판정한다
       r.expected = { grade: p.expected.grade, views: p.expected.views }
     }
+    regradeKit(r.result)
     r.judge = judgeRow(r)
+    r.classify = classifyOf(r)
   }
 }
 
@@ -910,9 +1032,9 @@ const CATEGORY_LABEL = {
 }
 const GEN_START = '<!-- generated:start -->'
 const GEN_END = '<!-- generated:end -->'
-const TIER_TEXT = { easy: '쉬움', medium: '중간' }
+const TIER_TEXT = { easy: '쉬움', medium: '중간', hard: '고난도' }
 
-const setOf = (p) => (p.category === RETIRED ? 'retired' : p.source === 'boj' ? 'main' : p.category === NEGATIVE ? 'negative' : 'aux')
+const setOf = (p) => (p.category === RETIRED ? 'retired' : p.source === 'boj' && p.tier === 'hard' ? 'hard' : p.source === 'boj' ? 'main' : p.category === NEGATIVE ? 'negative' : 'aux')
 const cell = (s) => String(s == null ? '' : s).replace(/\|/g, '/').replace(/\s*\n\s*/g, ' ')
 
 function catalogJsonPath() {
@@ -1149,11 +1271,12 @@ function catalogRunOf(all, { rows, meta, outDir, usdSpent }) {
   // 통과 수와 ids 는 지금 세트에 남은 문제만 센다(뺀 문제는 이력에만 남는다)
   const live = inSet.filter((r) => r.category !== RETIRED)
   const sets = new Set(live.map((r) => setOf(byId.get(r.id))))
-  const label = { main: '주', aux: '보조', negative: 'negative' }
+  const label = { main: '주', aux: '보조', hard: '고난도', negative: 'negative' }
   const run = {
     runId: path.basename(outDir), at: meta.startedAt, outDir: path.relative(ROOT, outDir).replace(/\\/g, '/'),
     set: [...sets].map((s) => label[s]).join('+'), problems: inSet.length,
     pass: live.filter((r) => r.judge.pass).length, judged: live.length, usd: usdSpent,
+    tiers: tierSummary(live.filter((r) => !isNegative(r))),
     // --code 로 정한 값이 우선이고, 없으면 다른 FE 폴더(예: origin/main 워크트리)로 돈 실행을 개선 전 코드로 본다
     baseline: meta.code ? meta.code === 'baseline' : path.resolve(meta.feRoot || ROOT) !== ROOT,
     feHead: meta.feHead || null,
@@ -1426,7 +1549,7 @@ async function runOne(o, page, p, server) {
   const row = { id: p.id, category: p.category ?? null, tier: p.tier ?? null, expected: { grade: p.expected.grade, views: p.expected.views }, result: null, audit: { status: 'skipped' }, error: null, retries: 0 }
   try {
     for (;;) {
-      row.result = await page.evaluate(([pr]) => window.__agmEval.runProblem(pr), [problem])
+      row.result = await page.evaluate(([pr, scene, mistake]) => window.__agmEval.runProblem(pr, { scene, mistake }), [problem, o.scene, o.mistake])
       const wait = retryDelayOf(row.result)
       if (wait == null || row.retries >= MAX_RETRIES) break
       row.retries++
@@ -1444,6 +1567,7 @@ async function runOne(o, page, p, server) {
   row.viewsMatch = !!(r && p.expected.views.every((v) => r.viewTypes.includes(v)))
   row.cost = r && r.hash ? costsFor(readAudit(server.logDir), r.hash, row.audit && row.audit.runId) : { pipeline: { usd: 0, calls: [] }, audit: { usd: 0, calls: [] } }
   row.judge = judgeRow(row)
+  row.classify = classifyOf(row)
   return row
 }
 
@@ -1463,6 +1587,8 @@ async function main() {
   if (o.tier) problems = problems.filter((p) => o.tier.has(p.tier))
   // 뺀 문제는 --only 로 직접 고른 경우에만 돌린다
   if (!o.only) problems = problems.filter((p) => p.category !== RETIRED)
+  // 고난도 세트(tier hard)는 --tier hard 나 --only 로 고른 경우에만 돌린다
+  if (!o.only && !o.tier) problems = problems.filter((p) => p.tier !== 'hard')
   if (o.dryRun) {
     const without = problems.filter((p) => !p.dryRun).map((p) => p.id)
     if (without.length) console.log(`dry-run: skipping ${without.length} problem(s) without a dryRun block: ${without.join(', ')}`)
@@ -1530,7 +1656,8 @@ async function main() {
     for (let k = 0; k < Math.min(o.concurrency, problems.length); k++) {
       const page = await browser.newPage()
       page.on('pageerror', (e) => console.error(`[page ${k}] ${e.message}`))
-      await page.goto(`http://localhost:${o.port}/eval/harness.html`)
+      // --custom on: 하네스 페이지의 ?custom=on 으로 모델이 쓴 구성 요소를 받는다(개발 서버에서만 주소 값을 읽는다)
+      await page.goto(`http://localhost:${o.port}/eval/harness.html${o.custom === 'on' ? '?custom=on' : ''}`)
       await page.waitForFunction(() => window.__agmEval && window.__agmEval.ready, null, { timeout: 60000 })
       pages.push(page)
     }
@@ -1603,7 +1730,7 @@ async function main() {
   const meta = {
     startedAt, dryRun: o.dryRun, problemsDir: o.problems, problemCount: problems.length, maxUsd: o.maxUsd, spentUsd: spent, stoppedByCap, audit: o.audit,
     feRoot: o.feRoot, aiDir: o.aiDir, command, spend, load, code: o.code || null, feHead: heads.fe, aiHead: heads.ai,
-    concurrency: o.concurrency, baseline: results.length ? baselineOf(o, byId, results[0].rows) : null,
+    concurrency: o.concurrency, scene: o.scene, mistake: o.mistake, custom: o.custom, baseline: results.length ? baselineOf(o, byId, results[0].rows) : null,
   }
   writeFileSync(path.join(outDir, 'results.json'), JSON.stringify({ meta, configs: results }, null, 2), 'utf8')
   writeFileSync(path.join(outDir, 'report.md'), `${renderReport(meta, results)}\n${renderSpend(spend)}\n${renderLoad(load, o.concurrency)}`, 'utf8')

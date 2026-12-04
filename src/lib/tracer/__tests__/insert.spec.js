@@ -64,9 +64,43 @@ describe('tracer insert', () => {
   })
 
   it('rejects arguments that call, assign or increment', () => {
-    expect(one(SOLUTION, { afterLine: 7, call: "__t.set('dp', [i, c], Math.max(1, 2))" })).toEqual(['IMPURE_ARG'])
+    expect(one(SOLUTION, { afterLine: 7, call: "__t.set('dp', [i, c], f(1))" })).toEqual(['IMPURE_ARG'])
+    expect(one(SOLUTION, { afterLine: 7, call: "__t.set('dp', [i, c], Math.random())" })).toEqual(['IMPURE_ARG'])
+    expect(one(SOLUTION, { afterLine: 7, call: "__t.set('dp', [i, c], a.push(1))" })).toEqual(['IMPURE_ARG'])
+    expect(one(SOLUTION, { afterLine: 7, call: "__t.set('dp', [i, c], a.slice(f(0)))" })).toEqual(['IMPURE_ARG'])
+    expect(one(SOLUTION, { afterLine: 7, call: "__t.set('dp', [i, c], a.map((x) => { x++; return x }))" })).toEqual(['IMPURE_ARG'])
+    expect(one(SOLUTION, { afterLine: 7, call: "__t.set('dp', [i, c], a.map(parseInt))" })).toEqual(['IMPURE_ARG'])
+    expect(one(SOLUTION, { afterLine: 7, call: "__t.set('dp', [i, c], Array.from({ length: c }, (_, r) => { return r }))" })).toEqual(['IMPURE_ARG'])
+    expect(one(SOLUTION, { afterLine: 7, call: "__t.set('dp', [i, c], Array.from(a, parseInt))" })).toEqual(['IMPURE_ARG'])
+    expect(one(SOLUTION, { afterLine: 7, call: "__t.set('dp', [i, c], Array.from(a, (x) => a.push(x)))" })).toEqual(['IMPURE_ARG'])
+    expect(one(SOLUTION, { afterLine: 7, call: "__t.set('dp', [i, c], t.get(1))" })).toEqual(['IMPURE_ARG'])
     expect(one(SOLUTION, { afterLine: 7, call: "__t.set('dp', [i, c], c = 1)" })).toEqual(['IMPURE_ARG'])
     expect(one(SOLUTION, { afterLine: 7, call: "__t.set('dp', [i++, c], 1)" })).toEqual(['IMPURE_ARG'])
+  })
+
+  it('accepts a conditional expression whose three parts are pure', () => {
+    const ok = instrument(SOLUTION, { ...PLAN, insertions: [PLAN.insertions[0], { afterLine: 7, call: "__t.set('dp', [i, c], c > 0 ? dp[i][c - 1] : dp[i][c])" }] })
+    expect(ok.violations).toEqual([])
+    expect(one(SOLUTION, { afterLine: 7, call: "__t.set('dp', [i, c], f(i) ? 1 : 0)" })).toEqual(['IMPURE_ARG'])
+    expect(one(SOLUTION, { afterLine: 7, call: "__t.set('dp', [i, c], i ? a.push(1) : 0)" })).toEqual(['IMPURE_ARG'])
+    expect(one(SOLUTION, { afterLine: 7, call: "__t.set('dp', [i, c], i ? 0 : c++)" })).toEqual(['IMPURE_ARG'])
+  })
+
+  it('accepts calls that only read values', () => {
+    for (const v of ['Math.max(1, 2)', 'String(c)', 'a.slice(1)', "a.join(' ')", 'Array.from(a)', 's.has(c)', 'a.map((x) => x[0])', 'a.map(function (x) { return x * 2 })',
+      'Array.from({ length: c }, (_, r) => Array.from(a.slice(r * c, r * c + c)))']) {
+      // dp 를 선언하지 않은 삽입 하나라서 UNKNOWN_VIEW 만 남는다
+      expect(one(SOLUTION, { afterLine: 7, call: `__t.set('dp', [i, c], ${v})` })).toEqual(['UNKNOWN_VIEW'])
+    }
+  })
+
+  it('accepts a line that opens a block', () => {
+    const src = ['let x = 0;', 'for (let i = 0; i < 3; i++) {', '  if (i) {', '    x += i;', '  } else {', '    x--;', '  }', '}', 'function f(a) {', '  return a;', '}'].join('\n')
+    const call = '__t.begin()'
+    expect(one(src, { afterLine: 2, call })).toEqual([])
+    expect(one(src, { afterLine: 3, call })).toEqual([])
+    expect(one(src, { afterLine: 5, call })).toEqual([])
+    expect(one(src, { afterLine: 9, call })).toEqual([])
   })
 
   it('rejects a line that does not end a statement directly inside a block', () => {

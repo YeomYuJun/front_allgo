@@ -61,9 +61,10 @@ function project(x, valuesOnly) {
   return typeof x === 'bigint' ? String(x) : x
 }
 
+// rec 프레임(키트 경로의 값 기록)은 뷰 id 가 없어 세지 않는다
 function touchedIds(frame) {
   const ops = frame.op === 'group' ? (frame.args && frame.args.ops) || [] : [frame]
-  return [...new Set(ops.map((o) => o && o.args && o.args.v).filter((v) => v != null))]
+  return [...new Set(ops.filter((o) => o && o.op !== 'rec').map((o) => o.args && o.args.v).filter((v) => v != null))]
 }
 
 /*
@@ -129,7 +130,7 @@ function recordingApi(base) {
     },
     async requestStage(hash, stage, body) {
       const r = markJobs(await base.requestStage(hash, stage, body))
-      trail.push({ kind: 'request', stage, mode: body.mode, failure: plain(body.failure), basedOn: plain(body.basedOn), jobs: r.jobs.map((j) => ({ jobId: j.jobId, task: j.task, model: j.model })) })
+      trail.push({ kind: 'request', stage, mode: body.mode, target: body.target || null, format: body.format || null, failure: plain(body.failure), basedOn: plain(body.basedOn), jobs: r.jobs.map((j) => ({ jobId: j.jobId, task: j.task, model: j.model })) })
       return r
     },
     async getJob(jobId) {
@@ -140,7 +141,8 @@ function recordingApi(base) {
         const a = j.artifact
         trail.push({
           kind: 'job', jobId, task: j.task, status: j.status, error: plain(j.error), ms: Math.round(performance.now() - startedAt.get(jobId)),
-          artifact: a ? { stage: a.stage, ver: a.ver, model: a.model, data: plain(a.data) } : null,
+          // 키트 계측 산출물(composition)은 게이트에 넘긴 역할 목록 required 도 남긴다(재실행이 sceneRole 을 검사한다)
+          artifact: a ? { stage: a.stage, ver: a.ver, model: a.model, data: plain(a.data), ...(Array.isArray(a.required) ? { required: plain(a.required) } : {}) } : null,
           data: plain(j.data),
         })
       }
@@ -156,21 +158,36 @@ function repairDetailOf(repair) {
   return clip(JSON.stringify(repair ? repair.detail : null))
 }
 
+function mistakeOf(m) {
+  if (!m || m.state === 'idle') return null
+  const g = m.gate
+  const c = g && g.ok ? g.counterexample : null
+  return { ok: !!(g && g.ok), state: m.state, reason: g && !g.ok ? g.reason : m.state === 'fail' ? 'REQUEST_FAILED' : m.state === 'loading' ? 'TIMEOUT' : null, size: c ? c.bytes : null, source: c ? c.source : null, tried: g ? g.tried : 0 }
+}
+
 function errorOf(e) {
   if (e instanceof AiApiError) return { status: e.status, code: e.code, reason: e.reason }
   return { status: null, code: 'ERROR', reason: e && e.message ? e.message : String(e) }
 }
 
-/* problem: { statement, samples: [{ input, output }] }. 반환: 파이프라인 최종 상태 요약과 산출물 */
+/*
+ * problem: { statement, samples: [{ input, output }] }. 반환: 파이프라인 최종 상태 요약과 산출물
+ * opts.scene: 키트 경로 설정(off, fallback, prefer). 없으면 파이프라인의 기본값(주소의 ?scene=, VITE_AI_SCENE)
+ * opts.mistake: 틀린 변형 설정(off, on). 없으면 파이프라인의 기본값(주소의 ?mistake=, VITE_AI_MISTAKE)
+ * opts.mistakeWaitMs: 틀린 변형이 끝나기를 기다리는 시간(기본 120초). 넘으면 result.mistake.reason 이 TIMEOUT
+ */
 async function runProblem(problem, opts = {}) {
   const rec = recordingApi(api)
-  const p = useAiPipeline({ api: rec.api, runner, pollMs: opts.pollMs || 700 })
+  const p = useAiPipeline({ api: rec.api, runner, pollMs: opts.pollMs || 700, ...(opts.scene ? { scene: opts.scene } : {}), ...(opts.mistake ? { mistake: opts.mistake } : {}) })
   const t0 = performance.now()
   await p.start({ statement: problem.statement, samples: problem.samples })
   const s = p.state
   // 정수 범위 조건에 걸린 문제는 완료 직후 Python 번역을 스스로 요청한다. 다음 문제가 RUN_ACTIVE 에 걸리지 않게 끝을 기다린다
   const until = Date.now() + (opts.pythonWaitMs || 90000)
   while (s.python.state === 'loading' && Date.now() < until) await sleep(500)
+  // 틀린 변형도 완료 직후 스스로 요청하므로 Python 대기와 따로 끝을 기다린다
+  const mistakeUntil = Date.now() + (opts.mistakeWaitMs || 120000)
+  while (s.mistake && s.mistake.state === 'loading' && Date.now() < mistakeUntil) await sleep(500)
   const out = {
     phase: s.phase,
     hash: s.hash,
@@ -179,7 +196,9 @@ async function runProblem(problem, opts = {}) {
     grade: s.grade,
     reasons: (s.reasons || []).map((r) => r.code),
     notShown: s.notShown || [],
-    viewTypes: s.plan && Array.isArray(s.plan.views) ? s.plan.views.map((v) => v.type) : [],
+    // 키트 경로에서 등급 계산에서 뺀 notShown 항목(풀이에 선언된 이름을 가리키지 않는 것)
+    notShownIgnored: s.notShownIgnored || [],
+    viewTypes: viewTypesOf(s),
     gates: { A: gateOf(s.gates.A), B: gateOf(s.gates.B), C: gateOf(s.gates.C) },
     repairs: { ...s.repairs },
     downgraded: s.downgraded,
@@ -187,19 +206,36 @@ async function runProblem(problem, opts = {}) {
     versions: { ...s.versions },
     warnings: (s.warnings || []).map((w) => w.kind),
     frames: (s.envelopes || []).map((e) => e.frames.length),
-    viewStats: viewStatsOf(s.envelopes),
+    // 키트 경로는 게이트가 구성 줄마다 센 통계를 쓴다(같은 겉 구조)
+    viewStats: s.record === 'kit' && s.gates.C && Array.isArray(s.gates.C.viewStats) ? plain(s.gates.C.viewStats) : viewStatsOf(s.envelopes),
+    record: s.record || 'verbs',
+    // 키트 게이트가 거른 불변식 { kept, dropped, inputs }. 키트 경로가 아니거나 구성에 불변식이 없으면 null
+    claims: s.record === 'kit' && s.gates.C && s.gates.C.claims ? plain(s.gates.C.claims) : null,
     excludedSamples: (s.gates.C && s.gates.C.excluded) || [],
     escalated: !!s.escalated,
     legacyServer: !!s.legacyServer,
     solutionStats: s.gates.B ? { examplesOnly: !!s.gates.B.examplesOnly, stats: plain(s.gates.B.stats), warnings: (s.gates.B.warnings || []).map((w) => w.kind) } : null,
     unverifiedViews: s.unverifiedViews || [],
+    // 재생을 시각화용 풀이(viz-solution)로 만들었는지
+    vizSolution: !!s.vizSolution,
     python: s.python.state,
+    // 틀린 변형. 요청하지 않았으면 null. size 는 반례 입력의 바이트 수
+    mistake: mistakeOf(s.mistake),
     ms: Math.round(performance.now() - t0),
-    artifacts: { ir: s.ir, solution: s.solution, brute: s.brute, plan: s.plan },
+    artifacts: { ir: s.ir, solution: s.solution, brute: s.brute, plan: s.plan, composition: s.composition || null },
     trail: rec.trail,
   }
   p.cancel()
   return out
+}
+
+/* 그린 뷰 유형. 키트 경로는 게이트 통계의 구성 줄 유형(legacyType, 없으면 구성 요소 이름), 기존 경로는 계획의 뷰 유형 */
+function viewTypesOf(s) {
+  if (s.record === 'kit' && s.gates.C && Array.isArray(s.gates.C.viewStats)) {
+    const first = s.gates.C.viewStats[0]
+    return first ? first.views.map((v) => v.type) : []
+  }
+  return s.plan && Array.isArray(s.plan.views) ? s.plan.views.map((v) => v.type) : []
 }
 
 async function waitJob(a, jobId, pollMs) {

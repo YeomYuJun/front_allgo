@@ -4,8 +4,14 @@ import { createSandboxRunner, consumeAbnormalExit } from '../lib/sandbox/host.js
 import { runFormatGate, runConstraintCheck } from '../lib/gates/formatGate.js'
 import { runSolutionGate, parseJs, compareOutput, judgeOutputs, maxRunTimeout, EXAMPLE_TIMEOUT_MS } from '../lib/gates/solutionGate.js'
 import { runTraceGate, tracerPrelude, observeSamples, repairDetail, failureCodeOf, categoriesOf } from '../lib/gates/traceGate.js'
-import { validateTrace } from '../lib/tracer/schema.js'
+import { validateTrace, FATAL_CODES } from '../lib/tracer/schema.js'
 import { runTranslationGate } from '../lib/gates/translationGate.js'
+import { runKitGate } from '../lib/gates/kitGate.js'
+import { splitNotShown, kitGrade } from '../lib/evalClassify.js'
+import { runMistakeGate } from '../lib/gates/mistakeGate.js'
+import { attachCustomScenes } from '../lib/viz/custom.js'
+import { parseLine } from '../lib/viz/compose.js'
+import { getComponent } from '../lib/viz/registry.js'
 
 // AI Problem Lab 단계 상태기(docs/10 2절). 서버에는 단계 요청과 작업 조회만 하고,
 // 게이트 A~D 는 브라우저 sandbox 에서 돌린다. 화면은 state 만 읽는다.
@@ -22,6 +28,55 @@ const ACTIVE_RETRIES = 12
 export const KEEP_RESULTS = 3
 // 직접 입력 실행이 받는 입력 길이
 export const CUSTOM_INPUT_MAX = 100000
+
+// 키트 경로 설정: off(쓰지 않음), fallback(기존 계측이 실패했을 때만), prefer(키트 먼저)
+export const SCENES = ['off', 'fallback', 'prefer']
+
+/* 키트 경로 설정. 명시값, 개발 서버·평가 하네스의 주소 ?scene=, VITE_AI_SCENE 순. 모르는 값이면 off */
+export function resolveScene({ explicit = null, search = '', envValue = null, dev = false } = {}) {
+  if (SCENES.includes(explicit)) return explicit
+  if (dev && search) {
+    const q = new URLSearchParams(search).get('scene')
+    if (SCENES.includes(q)) return q
+  }
+  return SCENES.includes(envValue) ? envValue : 'off'
+}
+
+// 틀린 변형과 반례 설정: off(요청하지 않음), on(시각화가 끝난 뒤 1회)
+export const MISTAKES = ['off', 'on']
+
+/* 틀린 변형 설정. 명시값, 개발 서버·평가 하네스의 주소 ?mistake=, VITE_AI_MISTAKE 순. 모르는 값이면 off */
+export function resolveMistake({ explicit = null, search = '', envValue = null, dev = false } = {}) {
+  if (MISTAKES.includes(explicit)) return explicit
+  if (dev && search) {
+    const q = new URLSearchParams(search).get('mistake')
+    if (MISTAKES.includes(q)) return q
+  }
+  return MISTAKES.includes(envValue) ? envValue : 'off'
+}
+
+/* 실패한 키트 게이트의 첫 위반이 가리키는 구성 줄의 기존 뷰 유형(신호의 viewType). 없으면 null */
+export function kitViewType(g, composition) {
+  if (!g || !['sceneForm', 'sceneBind', 'sceneRole', 'sceneMoves'].includes(g.failed)) return null
+  const d = g.repair ? g.repair.detail : null
+  const list = Array.isArray(d) ? d : d && Array.isArray(d.violations) ? d.violations : []
+  const first = list[0] || null
+  if (!first) return null
+  const line = Number.isInteger(first.line) ? first.line : Array.isArray(first.lines) && Number.isInteger(first.lines[0]) ? first.lines[0] : null
+  if (line === null) return Array.isArray(first.types) && first.types.length ? first.types[0] : null
+  const scene = composition && Array.isArray(composition.scene) ? composition.scene : []
+  try {
+    const c = getComponent(parseLine(scene[line]).name)
+    return c && c.legacyType ? c.legacyType : null
+  } catch {
+    return null
+  }
+}
+
+/* 계획 사유에 어휘 밖(VOCAB)이 있는지 */
+function hasVocab(plan) {
+  return Array.isArray(plan && plan.reasons) && plan.reasons.some((r) => r && r.code === 'VOCAB')
+}
 
 class Cancelled extends Error {}
 
@@ -112,6 +167,20 @@ function traceFailure(g, max) {
   return failureOf(g.failed, { detail: repairDetail(g.repair, max) }, max)
 }
 
+// 게이트 B 결과에서 산출물마다 붙일 검사(게이트 검사 이름). 통과한 검사는 풀이에, 구문·무작위 대조 통과는 완전탐색에도 붙인다.
+// 실패한 검사는 원인 쪽(who)에만 붙이고, 반례 없는 무작위 대조 실패(생성기 실패, 대조 수 부족)는 어느 쪽에도 붙이지 않는다
+export function gateBChecks(g) {
+  const passed = g.checks.filter((c) => c.ok).map((c) => c.check)
+  const sol = [...passed]
+  const bru = passed.filter((c) => c === 'syntax' || c === 'stress')
+  const blameless = g.failed === 'stress' && !g.counterexample
+  if (g.failed && !blameless) {
+    if (g.who === 'solution' || g.who === 'either') sol.push(g.failed)
+    if (g.who === 'brute' || g.who === 'either') bru.push(g.failed)
+  }
+  return { solution: sol, brute: bru }
+}
+
 // 서버 거절 코드별 종료 문구(allgomath-ai README 의 API 절)
 const API_ERRORS = {
   DISABLED: ['지금은 이 기능을 쓸 수 없습니다', '서비스가 꺼져 있습니다.'],
@@ -121,6 +190,8 @@ const API_ERRORS = {
   TOO_LARGE: ['요청이 너무 큽니다', '문제와 예제의 길이를 줄여 주세요.'],
   RATE_LIMITED: ['요청이 너무 잦습니다', '잠시 뒤 다시 시도해 주세요.'],
   NEW_PROBLEM_LIMIT: ['오늘 새 문제 한도를 다 썼습니다', '한국 시간 자정에 초기화됩니다. 이미 만든 문제는 다시 볼 수 있습니다.'],
+  'NEW_PROBLEM_LIMIT:newproblem-global': ['오늘 받을 수 있는 새 문제가 모두 찼습니다', '모든 사용자를 합친 하루 새 문제 수가 상한에 도달했습니다. 한국 시간 자정에 초기화됩니다. 이미 만든 문제는 다시 볼 수 있습니다.'],
+  REJECTED_INPUT: ['입력을 처리할 수 없습니다', '문제 풀이와 관계없는 지시가 들어 있는 것으로 판정했습니다. 문제 지문과 예제만 넣어 다시 시도해 주세요.'],
   RUN_ACTIVE: ['다른 실행이 진행 중입니다', '진행 중인 실행이 끝난 뒤 시작해 주세요.'],
   QUEUE_FULL: ['요청이 몰려 대기열이 찼습니다', '잠시 뒤 다시 시도해 주세요.'],
   IP_BUDGET: ['오늘 쓸 수 있는 금액을 넘었습니다', '한국 시간 자정에 초기화됩니다.'],
@@ -129,6 +200,9 @@ const API_ERRORS = {
   STAGE_LIMIT: ['이 단계의 요청 한도에 도달했습니다', '같은 문제를 다시 시작해 주세요.'],
   DOWNGRADE_LIMIT: ['기록 범위를 더 줄일 수 없습니다', '같은 문제를 다시 시작해 주세요.'],
   REFUSED_RECENTLY: ['이 문제는 최근 처리를 거절했습니다', '잠시 뒤 다시 시도해 주세요.'],
+  TURNSTILE_REQUIRED: ['보안 확인을 마치지 않았습니다', '입력 화면의 확인 상자를 마친 뒤 다시 시작해 주세요.'],
+  TURNSTILE_FAILED: ['보안 확인에 실패했습니다', '확인은 한 번만 쓸 수 있고 5분 뒤 만료됩니다. 확인 상자를 다시 마친 뒤 시작해 주세요.'],
+  TURNSTILE_UNAVAILABLE: ['보안 확인 서버가 응답하지 않습니다', '잠시 뒤 다시 시도해 주세요.'],
   NOT_A_PROBLEM: ['알고리즘 문제로 읽히지 않습니다', '입력한 글에서 입력과 출력이 정해진 문제를 찾지 못했습니다.'],
   HASH_MISMATCH: ['문제 내용이 접수한 것과 다릅니다', '처음부터 다시 시작해 주세요.'],
   RUN_NOT_FOUND: ['실행 기록이 만료됐습니다', '처음부터 다시 시작해 주세요.'],
@@ -169,11 +243,22 @@ function initial() {
     ir: null,
     solution: null,
     brute: null,
+    // 시각화용 풀이와 그 게이트 B 결과(최대 입력 검사 제외). 재생이 이 풀이로 만들어졌을 때만 채운다
+    vizSolution: null,
+    vizGate: null,
+    // 제출용 풀이의 계획이 알린 대표 자료구조 부재 { category, structure, reason }. 시각화용 풀이 경로가 실패해도 남긴다
+    structureMissing: null,
     plan: null,
     grade: null,
     reasons: [],
     notShown: [],
+    // 키트 경로에서 상태가 아니라 등급 계산에서 뺀 notShown 항목(풀이에 선언된 이름을 가리키지 않는 것)
+    notShownIgnored: [],
     gates: { A: null, B: null, C: null },
+    // 재생 기록의 방식: verbs(뷰 동사 삽입) 또는 kit(값 기록과 구성 줄)
+    record: 'verbs',
+    // 키트 경로일 때만 { scene, insertions, notes, notShown, claims, rationale, gaps }
+    composition: null,
     repairs: { analyze: 0, solve: 0, instrument: 0 },
     // downgraded: 계측 실패 뒤 계획을 다시 받았다(revise, 옛 서버면 downgrade). escalated: 상위 모델에 계측을 맡겼다
     downgraded: false,
@@ -186,6 +271,8 @@ function initial() {
     warnings: [],
     end: null,
     python: { state: 'idle', code: null, lineMap: [], notes: [], counts: null, mismatch: null, suspect: false, warnings: [], error: null },
+    // 틀린 변형. state: idle, loading, ok(반례 있음), none(반례 없음·변형 구문 오류 등), fail(요청 실패). 결과 상태와 무관하다
+    mistake: { state: 'idle', code: null, variant: null, gate: null, error: null },
   }
 }
 
@@ -199,7 +286,21 @@ export const BUSY_TOTAL_MS = 120000
 
 // activeWaitMs: RUN_ACTIVE 뒤 다시 요청하기까지의 대기. null 이면 서버의 Retry-After 를 쓴다.
 // busyWaitMs: 대기열 초과·속도 제한 뒤 실제로 기다리는 시간(시험용). null 이면 계산한 대기를 쓴다. 합계 한도는 계산한 대기로 센다
-export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, activeWaitMs = null, busyWaitMs = null } = {}) {
+// scene: 키트 경로 설정(SCENES). null 이면 resolveScene 의 규칙으로 정한다
+// mistake: 틀린 변형 설정(MISTAKES). null 이면 resolveMistake 의 규칙으로 정한다
+export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, activeWaitMs = null, busyWaitMs = null, scene = null, mistake = null } = {}) {
+  const sceneMode = resolveScene({
+    explicit: scene,
+    search: typeof location !== 'undefined' ? location.search : '',
+    envValue: import.meta.env.VITE_AI_SCENE || null,
+    dev: !!import.meta.env.DEV,
+  })
+  const mistakeMode = resolveMistake({
+    explicit: mistake,
+    search: typeof location !== 'undefined' ? location.search : '',
+    envValue: import.meta.env.VITE_AI_MISTAKE || null,
+    dev: !!import.meta.env.DEV,
+  })
   const state = reactive(initial())
   // 오늘 남은 새 지문 횟수. remaining 이 null 이면 모른다(조회 실패, 서비스 꺼짐)
   const quota = reactive({ remaining: null, limit: null, resetInSec: null })
@@ -246,15 +347,29 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
     state.progress = progress
   }
 
-  function report(gate, checks, extra) {
+  // 게이트가 판정한 산출물 버전. vers 를 주지 않은 단계는 지금 state.versions 의 값을 쓴다
+  function subjectsOf(gate, vers = {}, g = null) {
+    const v = (k) => (vers[k] != null ? vers[k] : state.versions[k])
+    if (gate === 'A') return [{ stage: 'ir', ver: v('ir') }]
+    if (gate === 'B') {
+      const c = gateBChecks(g)
+      return [{ stage: 'solution', ver: v('solution'), checks: c.solution }, { stage: 'brute', ver: v('brute'), checks: c.brute }]
+    }
+    if (gate === 'C') return [{ stage: 'insertions', ver: v('insertions') }]
+    if (gate === 'D') return [{ stage: 'translation-python', ver: v('translation-python') }]
+    return []
+  }
+
+  // g: 게이트 B 의 결과 전체(실패 원인 who 를 본다)
+  function report(gate, checks, extra, vers, g) {
     if (!state.hash) return
-    const gates = gateSignals(gate, checks, extra)
+    const gates = gateSignals(gate, checks, { ...extra, subjects: subjectsOf(gate, vers, g) })
     if (gates.length) api.sendSignals(state.hash, { gates }).catch(() => {})
   }
 
   function basedOn() {
     const out = {}
-    for (const k of ['ir', 'solution', 'brute', 'plan', 'insertions', 'translation-python']) {
+    for (const k of ['ir', 'solution', 'brute', 'plan', 'insertions', 'translation-python', 'viz-solution', 'composition']) {
       if (Number.isInteger(state.versions[k])) out[k] = state.versions[k]
     }
     return Object.keys(out).length ? out : undefined
@@ -399,6 +514,7 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
     state.gates.A = gate
     report('A', gate.checks)
     if (!gate.ok && gate.failed === 'constraintCheck') endWith('format', '입력 조건을 구조화하지 못했습니다', '문제 분석 결과의 입력 조건 검사가 예제 입력을 통과시키지 못했습니다. 예제가 원문과 같은지 확인해 주세요.', { gate: 'A' })
+    if (!gate.ok && gate.failed === 'outputLines') endWith('format', '출력 형식을 구조화하지 못했습니다', '문제 분석 결과가 정한 출력 줄 수가 예제 출력의 줄 수와 다릅니다. 예제 출력이 원문과 같은지 확인해 주세요.', { gate: 'A' })
     if (!gate.ok) endWith('format', '입력 형식을 구조화하지 못했습니다', '예제 입력을 문제 분석 결과의 입력 형식으로 읽지 못했습니다. 예제가 원문과 같은지 확인해 주세요.', { gate: 'A' })
     if (ir.screen && ir.screen.missingContent) state.warnings.push({ kind: 'missing-content' })
     if (examples.length === 1) state.warnings.push({ kind: 'single-example' })
@@ -406,10 +522,13 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
   }
 
   // ---------- 단계 2: 풀이 작성과 게이트 B ----------
-  async function gateB(my, solution, brute, stressCount) {
+  // vers: 캐시 후보처럼 state.versions 에 아직 없는 풀이·완전탐색 버전({ solution, brute })
+  // viz 가 true 면 시각화용 풀이 검사: 최대 입력 실행을 하지 않고 신호도 보내지 않는다
+  async function gateB(my, solution, brute, stressCount, vers, viz = false) {
     const g = await runSolutionGate({
       ir: state.ir, solution, brute, examples: state.problem.samples, run: runFor(my), stressCount,
-      seed: `${state.hash}:B`,
+      seed: viz ? `${state.hash}:BV` : `${state.hash}:B`,
+      maxInput: !viz,
       onProgress: (p) => {
         if (my !== gen) return
         if (p.phase === 'stress') setActivity('무작위 입력으로 완전탐색과 대조하고 있습니다', { done: p.done, total: p.total })
@@ -418,7 +537,7 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
       },
     })
     check(my)
-    report('B', g.checks)
+    if (!viz) report('B', g.checks, undefined, vers, g)
     return g
   }
 
@@ -450,7 +569,10 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
       for (const s of sols) {
         setActivity('저장된 풀이를 다시 검사하고 있습니다')
         const cand = { solution: s.data, brute: brs[0].data }
-        const r = await gateB(my, cand.solution, cand.brute, STRESS_CACHED)
+        const vers = { solution: s.ver, brute: brs[0].ver }
+        let r = await gateB(my, cand.solution, cand.brute, STRESS_CACHED, vers)
+        // 반례 없이 대조 수만 모자라면 전체 개수로 한 번 더 대조한다
+        if (!r.ok && r.failed === 'stress' && !r.counterexample) r = await gateB(my, cand.solution, cand.brute, STRESS_FRESH, vers)
         if (r.ok) { pair = cand; g = r; state.versions.solution = s.ver; state.versions.brute = brs[0].ver; break }
         pair = cand; g = r
       }
@@ -466,7 +588,7 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
       const gNow = g, pairNow = pair
       const endUnverified = (message) => {
         state.gates.B = gNow
-        endWith('unverified', '풀이를 검증하지 못했습니다', message, { gate: 'B', counterexample: cex, code: pairNow.solution && pairNow.solution.code })
+        endWith('unverified', '풀이를 검증하지 못했습니다', message, { gate: 'B', counterexample: cex, code: pairNow.solution && pairNow.solution.code, approach: pairNow.solution && pairNow.solution.approach, brute: pairNow.brute || null })
       }
       if (state.repairs.solve >= MAX_REPAIRS) endUnverified(unverifiedText(g))
       // 풀이를 고쳐서는 풀리지 않는 실패는 수정 호출을 쓰지 않고 끝낸다
@@ -500,7 +622,7 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
           } catch (e) {
             if (!(e instanceof AiApiError && e.code === 'NO_ARBITER')) throw e
             state.gates.B = g
-            endWith('unverified', '풀이를 검증하지 못했습니다', '풀이와 완전탐색이 다른 답을 냈고, 둘 다 자기 답을 유지했습니다. 어느 쪽이 맞는지 따로 계산할 모델이 설정되어 있지 않아 여기서 끝냅니다.', { gate: 'B', counterexample: cex, code: pair.solution && pair.solution.code })
+            endWith('unverified', '풀이를 검증하지 못했습니다', '풀이와 완전탐색이 다른 답을 냈고, 둘 다 자기 답을 유지했습니다. 어느 쪽이 맞는지 따로 계산할 모델이 설정되어 있지 않아 여기서 끝냅니다.', { gate: 'B', counterexample: cex, code: pair.solution && pair.solution.code, approach: pair.solution && pair.solution.approach, brute: pair.brute || null })
           }
           const expected = arb && arb.expectedOutput != null ? String(arb.expectedOutput) : null
           const judge = state.ir.judge
@@ -547,10 +669,14 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
 
   // ---------- 단계 3, 4: 추적 계획, 계측, 게이트 C ----------
 
-  // 캐시의 삽입 목록 중 고른 계획 버전으로 만든 최신 것. planVer 가 없는 옛 봉투는 계획이 최신 버전일 때만 쓴다
-  function cachedInsertions(planVer) {
-    const newestPlan = latest('plan')[0]
-    const pick = latest('insertions').find((c) => (Number.isInteger(c.planVer) ? c.planVer === planVer : !!newestPlan && newestPlan.ver === planVer))
+  // 봉투의 대상 풀이 단계. forStage 가 없는 옛 봉투는 제출용 풀이(solution)로 본다
+  const forStageOf = (env) => (env && env.forStage) || 'solution'
+
+  // 캐시의 삽입 목록 중 고른 계획 버전과 대상 풀이로 만든 최신 것. planVer 가 없는 옛 봉투는 제출용 풀이의 계획이 최신 버전일 때만 쓴다
+  function cachedInsertions(planVer, target = 'solution') {
+    const newestPlan = latest('plan').filter((c) => forStageOf(c) === 'solution')[0]
+    const pick = latest('insertions').find((c) => forStageOf(c) === target &&
+      (Number.isInteger(c.planVer) ? c.planVer === planVer : target === 'solution' && !!newestPlan && newestPlan.ver === planVer))
     if (!pick) return null
     state.versions.insertions = pick.ver
     return pick.data
@@ -572,32 +698,123 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
     return v ? v.type : null
   }
 
+  // 대상 풀이 코드를 예제로 재고 계획을 요청한다. target 이 viz-solution 이면 본문에 target 을 싣는다
+  async function requestPlan(my, code, target) {
+    const t = target === 'viz-solution' ? { target } : {}
+    setActivity('풀이를 예제로 실행해 변수의 크기를 재고 있습니다')
+    const observed = await observeSamples({ solutionCode: code, examples: state.problem.samples, run: runFor(my), seed: `${state.hash}:O` })
+    check(my)
+    setActivity('무엇을 그릴지 정하고 있습니다')
+    const pv = preVerdict(code)
+    return observed.length
+      ? stageCompat(my, 'plan', { mode: 'first', preVerdict: { ...pv, observed }, ...t }, { mode: 'first', preVerdict: pv, ...t })
+      : stage(my, 'plan', { mode: 'first', preVerdict: pv, ...t })
+  }
+
+  /*
+   * 단계 3, 4. 제출용 풀이의 계획이 대표 자료구조가 없다고 알리면(structureMissing) 시각화용 풀이를 받아
+   * 그 풀이로 계획·계측한다. 그 경로가 어디서든 실패하면 제출용 풀이와 원래 계획으로 돌아간다.
+   */
+  async function visualize(my) {
+    state.stage = 'visualize'
+    // 고른 제출용 풀이 버전으로 만든 계획만 쓴다. forVer 가 없는 옛 봉투는 그대로 쓴다
+    const cachedPlan = latest('plan').filter((c) => forStageOf(c) === 'solution' && (!Number.isInteger(c.forVer) || c.forVer === state.versions.solution))[0]
+    let plan = cachedPlan ? cachedPlan.data : null
+    if (cachedPlan) state.versions.plan = cachedPlan.ver
+    if (!plan) plan = await requestPlan(my, state.solution.code, 'solution')
+    const planVer = state.versions.plan
+    if (plan && plan.structureMissing) {
+      state.structureMissing = plan.structureMissing
+      if (await vizPath(my, plan.structureMissing)) return
+      // 원래 계획 버전으로 되돌려 계측 요청이 시각화용 계획을 가리키지 않게 한다
+      state.versions.plan = planVer
+      delete state.versions.insertions
+      delete state.versions.composition
+      Object.assign(state, { vizSolution: null, vizGate: null, downgraded: false, escalated: false, record: 'verbs', composition: null, notShownIgnored: [] })
+      state.repairs.instrument = 0
+      state.gates.C = null
+    }
+    applyPlan(plan)
+    if (plan.grade === 'NONE') {
+      // 어휘 밖이라 NONE 인 계획은 키트 경로로 한 번 더 그려 본다. 실패하면 NONE 그대로 끝난다
+      if (sceneMode !== 'off' && hasVocab(plan)) await kitTrace(my, { target: 'solution', code: state.solution.code, escalate: sceneMode === 'prefer' })
+      return
+    }
+    await trace(my, { target: 'solution', code: state.solution.code, cachedPlanVer: cachedPlan ? cachedPlan.ver : null, fallback: false })
+  }
+
+  // 시각화용 풀이 경로. 재생까지 만들면 true, 어디서든 실패하면 false(호출한 쪽이 원래 풀이로 돌아간다)
+  async function vizPath(my, missing) {
+    try {
+      const viz = await vizSolve(my, { category: missing.category, structure: missing.structure })
+      if (!viz) return false
+      const vizVer = state.versions['viz-solution']
+      const cachedVp = latest('plan').find((c) => forStageOf(c) === 'viz-solution' && c.forVer === vizVer)
+      let vplan = cachedVp ? cachedVp.data : null
+      if (cachedVp) state.versions.plan = cachedVp.ver
+      if (!vplan) vplan = await requestPlan(my, viz.solution.code, 'viz-solution')
+      if (!vplan || vplan.grade === 'NONE' || vplan.structureMissing) return false
+      state.vizSolution = viz.solution
+      state.vizGate = viz.gate
+      applyPlan(vplan)
+      return await trace(my, { target: 'viz-solution', code: viz.solution.code, cachedPlanVer: cachedVp ? cachedVp.ver : null, fallback: true })
+    } catch (e) {
+      if (e instanceof Cancelled || my !== gen) throw e
+      // 서버 거절(옛 서버의 MODE_UNSUPPORTED, 한도, 예산)과 작업 실패는 원래 풀이로 돌아간다
+      if (e instanceof AiApiError || e instanceof StageFailed) return false
+      throw e
+    }
+  }
+
+  // 시각화용 풀이를 받고 게이트 B(최대 입력 검사 제외)로 검사한다. 실패하면 1회 고친다. 통과하지 못하면 null
+  async function vizSolve(my, target) {
+    for (const c of latest('viz-solution')) {
+      // 지금 계획이 알린 것과 다른 자료구조로 쓴 풀이는 쓰지 않는다
+      const ct = c.data.target
+      if (ct && (ct.category !== target.category || ct.structure !== target.structure)) continue
+      setActivity('저장된 시각화용 풀이를 다시 검사하고 있습니다')
+      const g = await gateB(my, c.data, state.brute, STRESS_CACHED, undefined, true)
+      if (g.ok) { state.versions['viz-solution'] = c.ver; return { solution: c.data, gate: g } }
+    }
+    setActivity('대표 자료구조로 시각화용 풀이를 작성하고 있습니다')
+    let sol = await stage(my, 'solve', { mode: 'vizSolve', vizTarget: target })
+    if (!sol || !sol.code) return null
+    let g = await gateB(my, sol, state.brute, STRESS_FRESH, undefined, true)
+    if (!g.ok) {
+      const cex = g.counterexample || {}
+      // 시각화용 풀이를 고쳐서는 풀리지 않는 실패는 고치지 않는다
+      if ((g.failed === 'syntax' && g.who === 'brute') || (g.failed === 'stress' && !g.counterexample)) return null
+      setActivity('시각화용 풀이를 고치고 있습니다')
+      const kind = cex.status === 'recursion' ? 'recursion' : g.failed
+      const failure = failureOf(kind, {
+        input: cex.input,
+        expected: cex.expected != null ? cex.expected : cex.brute,
+        actual: cex.actual != null ? cex.actual : cex.solution,
+        detail: cex.error ? `${cex.error.name || ''}: ${cex.error.message || ''}` : shapeDetail(g, sol.code, DETAIL_MAX),
+      }, DETAIL_MAX)
+      sol = await stage(my, 'solve', { mode: 'vizRepair', failure })
+      if (!sol || !sol.code) return null
+      g = await gateB(my, sol, state.brute, STRESS_FRESH, undefined, true)
+    }
+    return g.ok ? { solution: sol, gate: g } : null
+  }
+
   /*
    * 계측 실패 처리 순서: 삽입 first -> 수정 2회 -> 상위 모델 escalate 1회 ->
    * 뷰 일치·커버리지 실패면 계획 revise 1회 뒤 삽입 first, 수정 2회 -> 그래도 실패면 코드만 표시.
    * 서버가 새 mode 를 모르면 옛 순서(FULL 일 때 downgrade 1회 뒤 삽입 first, 수정 2회)로 간다.
+   * fallback 이 true(시각화용 풀이)면 코드만 표시로 끝내지 않고 false 를 돌려준다. 재생을 만들면 true.
    */
-  async function visualize(my) {
-    state.stage = 'visualize'
-    const cachedPlan = latest('plan')[0]
-    let plan = cachedPlan ? cachedPlan.data : null
-    if (cachedPlan) state.versions.plan = cachedPlan.ver
-    if (!plan) {
-      setActivity('풀이를 예제로 실행해 변수의 크기를 재고 있습니다')
-      const observed = await observeSamples({ solutionCode: state.solution.code, examples: state.problem.samples, run: runFor(my), seed: `${state.hash}:O` })
-      check(my)
-      setActivity('무엇을 그릴지 정하고 있습니다')
-      const pv = preVerdict(state.solution.code)
-      plan = observed.length
-        ? await stageCompat(my, 'plan', { mode: 'first', preVerdict: { ...pv, observed } }, { mode: 'first', preVerdict: pv })
-        : await stage(my, 'plan', { mode: 'first', preVerdict: pv })
-    }
-    applyPlan(plan)
-    if (plan.grade === 'NONE') return
-    let ins = cachedPlan ? cachedInsertions(cachedPlan.ver) : null
+  async function trace(my, { target, code, cachedPlanVer, fallback }) {
+    const t = target === 'viz-solution' ? { target } : {}
+    // prefer: 키트 경로를 먼저 하고, 실패하면 같은 계획으로 기존 계측을 한다
+    if (sceneMode === 'prefer' && await kitTrace(my, { target, code, escalate: true })) return true
+    // fallback: 기존 계측이 코드만 표시(시각화용 풀이면 제출용 풀이로 되돌아감)로 가기 직전에 키트 경로를 한다
+    const kitInstead = () => (sceneMode === 'fallback' ? kitTrace(my, { target, code, escalate: false }) : false)
+    let ins = cachedPlanVer != null ? cachedInsertions(cachedPlanVer, target) : null
     if (!ins) {
       setActivity('추적 호출을 넣을 자리를 정하고 있습니다')
-      ins = await stage(my, 'instrument', { mode: 'first' })
+      ins = await stage(my, 'instrument', { mode: 'first', ...t })
     }
     // attempt: 지금 계획 버전에서 몇 번째 삽입 목록인지(0 부터, 신호에 싣는다)
     let attempt = 0
@@ -606,7 +823,7 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
     for (;;) {
       setActivity('계측한 코드로 실행 기록을 만들고 있습니다')
       const g = await runTraceGate({
-        solutionCode: state.solution.code, plan: state.plan, insertions: ins, examples: state.problem.samples, run: runFor(my),
+        solutionCode: code, plan: state.plan, insertions: ins, examples: state.problem.samples, run: runFor(my),
         seed: `${state.hash}:C`,
         onProgress: (p) => { if (my === gen) setActivity('계측한 코드로 실행 기록을 만들고 있습니다', { done: p.done, total: p.total }) },
       })
@@ -619,9 +836,9 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
         state.notes = Array.isArray(ins.notes) ? ins.notes : []
         state.unverifiedViews = g.unverifiedViews
         for (const w of g.warnings) state.warnings.push(w)
-        return
+        return true
       }
-      const withFailure = (mode) => [{ mode, failure: traceFailure(g, DETAIL_MAX) }, { mode, failure: traceFailure(g, LEGACY_DETAIL_MAX) }]
+      const withFailure = (mode) => [{ mode, failure: traceFailure(g, DETAIL_MAX), ...t }, { mode, failure: traceFailure(g, LEGACY_DETAIL_MAX), ...t }]
       let limited = false
       if (state.repairs.instrument < MAX_REPAIRS) {
         state.repairs.instrument++
@@ -655,8 +872,9 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
         if (next) {
           replanned = true
           state.downgraded = true
+          if (fallback && next.grade === 'NONE') return kitInstead()
           applyPlan(next)
-          if (state.grade === 'NONE') return
+          if (state.grade === 'NONE') { await kitInstead(); return true }
           state.repairs.instrument = 0
           attempt = 0
           setActivity('추적 호출을 넣을 자리를 정하고 있습니다')
@@ -665,9 +883,115 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
           if (first) { ins = first; continue }
         }
       }
+      if (await kitInstead()) return true
+      if (fallback) return false
       applyPlan({ grade: 'NONE', reasons: [{ code: 'FRAMES', detail: '검사를 통과하는 실행 기록을 만들지 못했습니다.' }], views: [], notShown: state.notShown })
-      return
+      return true
     }
+  }
+
+  // ---------- 키트 경로: 값 기록, 구성 줄, 키트 게이트 ----------
+
+  // 캐시의 구성 중 고른 계획 버전과 대상 풀이로 만든 최신 봉투
+  function cachedComposition(planVer, target) {
+    const pick = latest('composition').find((c) => forStageOf(c) === target && Number.isInteger(c.planVer) && c.planVer === planVer)
+    if (!pick) return null
+    state.versions.composition = pick.ver
+    return pick
+  }
+
+  // format 'kit' 계측 요청. 산출물 봉투(data, required)를 돌려준다. 서버 거절, 한도, 작업 실패면 null
+  async function kitStage(my, body) {
+    try {
+      const byTask = await stageJobs(my, 'instrument', { ...body, format: 'kit' })
+      const job = Object.values(byTask)[0]
+      return job && job.artifact && job.artifact.data ? job.artifact : null
+    } catch (e) {
+      if (e instanceof Cancelled || my !== gen) throw e
+      if (e instanceof AiApiError || e instanceof StageFailed) return null
+      throw e
+    }
+  }
+
+  function reportKit(g, composition, attempt) {
+    if (!state.hash) return
+    const fc = g.ok ? null : failureCodeOf(g)
+    const gates = gateSignals('C', g.checks, {
+      attempt, code: fc && fc.code, viewType: g.ok ? null : kitViewType(g, composition),
+      subjects: [{ stage: 'composition', ver: state.versions.composition }],
+    })
+    if (gates.length) api.sendSignals(state.hash, { gates }).catch(() => {})
+  }
+
+  // 키트 게이트를 통과한 결과를 상태에 싣는다. 등급은 풀이에 선언된 이름을 가리키는 notShown 항목이 없으면 FULL, 있으면 PARTIAL.
+  // code 는 그때 시각화에 쓴 풀이 코드다
+  function applyKit(g, comp, code) {
+    const notShown = Array.isArray(comp.notShown) ? comp.notShown.filter((x) => typeof x === 'string') : []
+    const notes = Array.isArray(comp.notes) ? comp.notes : []
+    state.record = 'kit'
+    const list = (x) => (Array.isArray(x) ? x : [])
+    // rationale, gaps 는 서버 디버그 기록(debug.explain)이다. 그대로 싣고 판정에는 쓰지 않는다
+    // custom 은 모델이 쓴 구성 요소. 직접 입력 재생의 노드를 만들 때와 결과 행(승격 스크립트)에서 읽는다
+    state.composition = { scene: g.scene, insertions: list(comp.insertions), notes, notShown, claims: list(comp.claims), rationale: list(comp.rationale), gaps: list(comp.gaps), custom: list(comp.custom) }
+    state.gates.C = g
+    state.envelopes = g.envelopes
+    state.notes = notes
+    state.unverifiedViews = []
+    for (const w of g.warnings) state.warnings.push(w)
+    const { counted, ignored } = splitNotShown(notShown, code, comp.gaps)
+    const g2 = kitGrade(counted)
+    state.grade = g2.grade
+    state.reasons = g2.reasons
+    state.notShown = counted
+    state.notShownIgnored = ignored
+  }
+
+  /*
+   * 키트 경로: first -> repair MAX_REPAIRS 회 -> (escalate 가 true 면) escalate 1회.
+   * 통과하면 상태를 싣고 true, 실패하면 게이트 C 결과와 구성 버전을 되돌리고 false.
+   * 계획은 다시 요청하지 않고 지금 계획 버전을 basedOn 으로 보낸다.
+   */
+  async function kitTrace(my, { target, code, escalate }) {
+    if (legacy) return false
+    const t = target === 'viz-solution' ? { target } : {}
+    const prevGate = state.gates.C
+    let env = cachedComposition(state.versions.plan, target)
+    if (!env) {
+      setActivity('기록할 값과 그릴 구성을 정하고 있습니다')
+      env = await kitStage(my, { mode: 'first', ...t })
+    }
+    let attempt = 0
+    let repairs = 0
+    let escalated = false
+    while (env) {
+      const comp = env.data
+      setActivity('값을 기록한 코드로 실행 기록을 만들고 있습니다')
+      const g = await runKitGate({
+        solutionCode: code, plan: state.plan, composition: comp, required: Array.isArray(env.required) ? env.required : [],
+        examples: state.problem.samples, run: runFor(my), ir: state.ir, seed: `${state.hash}:C`,
+        onProgress: (p) => { if (my === gen) setActivity('값을 기록한 코드로 실행 기록을 만들고 있습니다', { done: p.done, total: p.total }) },
+      })
+      check(my)
+      reportKit(g, comp, attempt)
+      if (g.ok) { applyKit(g, comp, code); return true }
+      const failure = traceFailure(g, DETAIL_MAX)
+      if (repairs < MAX_REPAIRS) {
+        repairs++
+        attempt++
+        setActivity('값 기록과 구성을 고치고 있습니다')
+        env = await kitStage(my, { mode: 'repair', failure, ...t })
+      } else if (escalate && !escalated) {
+        escalated = true
+        attempt++
+        setActivity('상위 모델에 값 기록과 구성을 다시 맡기고 있습니다')
+        env = await kitStage(my, { mode: 'escalate', failure, ...t })
+      } else {
+        break
+      }
+    }
+    delete state.versions.composition
+    state.gates.C = prevGate
+    return false
   }
 
   function applyPlan(plan) {
@@ -675,6 +999,7 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
     state.grade = plan.grade
     state.reasons = Array.isArray(plan.reasons) ? plan.reasons : []
     state.notShown = Array.isArray(plan.notShown) ? plan.notShown : []
+    state.notShownIgnored = []
   }
 
   // ---------- 실행 ----------
@@ -688,6 +1013,7 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
       state.finishedAt = Date.now()
       setActivity('')
       if (state.gates.B && state.gates.B.requiresGateD) requestPython()
+      if (mistakeMode === 'on') requestMistake(my)
     } catch (e) {
       if (e instanceof Cancelled || my !== gen) return
       state.phase = 'ended'
@@ -706,7 +1032,7 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
       return { kind: 'error', title: '단계를 끝내지 못했습니다', message: '같은 문제를 다시 시작해 주세요.' }
     }
     if (e instanceof AiApiError) {
-      const known = API_ERRORS[e.code]
+      const known = (e.reason && API_ERRORS[`${e.code}:${e.reason}`]) || API_ERRORS[e.code]
       if (known) return { kind: e.status === 429 ? 'limit' : 'error', title: known[0], message: `${known[1]}${later(e.retryAfterSec)}` }
       if (e.status === 0) return { kind: 'error', title: 'AI 서버에 연결하지 못했습니다', message: '잠시 뒤 다시 시도해 주세요.' }
       if (e.status === 429) return { kind: 'limit', title: '요청 한도에 도달했습니다', message: later(e.retryAfterSec).trim() || '한국 시간 자정에 초기화됩니다.' }
@@ -740,14 +1066,16 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
     }
   }
 
-  /* problem: { statement, samples: [{ input, output }], site?, number?, title? } */
-  async function start(problem) {
+  /* problem: { statement, samples: [{ input, output }], site?, number?, title? }
+     opts.turnstileToken: 접수를 보낼 때마다 부르는 함수(토큰 또는 null 을 돌려준다) */
+  async function start(problem, opts = {}) {
     const my = ++gen
     resetRun({ ...problem, samples: problem.samples.map((s) => ({ input: s.input, output: s.output })) })
     setActivity('문제를 접수하고 있습니다')
     let r
     try {
-      r = await whenServed(my, () => whenFree(my, () => api.intake({ statement: problem.statement, samples: state.problem.samples, cid: clientId() })))
+      const token = async () => (opts.turnstileToken ? opts.turnstileToken() : null)
+      r = await whenServed(my, () => whenFree(my, async () => api.intake({ statement: problem.statement, samples: state.problem.samples, cid: clientId(), turnstileToken: await token() })))
     } catch (e) {
       if (e instanceof AiApiError && e.code === 'NEW_PROBLEM_LIMIT') { quotaSeq++; quota.remaining = 0 }
       if (e instanceof Cancelled || my !== gen) return
@@ -786,6 +1114,7 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
       const snap = { ...toRaw(state) }
       // 진행 중이던 Python 대조는 나가면서 끊기므로 다시 요청할 수 있는 상태로 둔다
       if (snap.python && snap.python.state === 'loading') snap.python = { ...snap.python, state: 'idle' }
+      if (snap.mistake && snap.mistake.state === 'loading') snap.mistake = { ...snap.mistake, state: 'idle' }
       const p = snap.problem || {}
       const same = kept.findIndex((k) => k.hash === snap.hash)
       if (same >= 0) kept.splice(same, 1)
@@ -815,49 +1144,70 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
     return true
   }
 
+  /* 직접 실행할 풀이. 완료한 실행은 검증된 제출용 풀이, 검증 실패로 끝난 실행은 검사를 통과하지 못한 마지막 풀이. 없으면 null */
+  function customTarget() {
+    if (state.phase === 'done' && state.solution) return { code: state.solution.code, brute: state.brute }
+    const e = state.end
+    if (state.phase === 'ended' && e && e.kind === 'unverified' && e.code && state.ir) return { code: e.code, brute: e.brute || null }
+    return null
+  }
+
   /*
-   * 완료한 실행의 검증된 풀이를 사용자가 넣은 입력으로 sandbox 에서 실행한다. 서버로 보내는 것은 없다.
+   * customTarget() 의 풀이를 사용자가 넣은 입력으로 sandbox 에서 실행한다. 서버로 보내는 것은 없다.
    * 반환: { status, stdout, error, timeMs, brute, envelope, traceWhy }
    * brute: 완전탐색 대조 결과({ status, stdout, same }) 또는 null(완전탐색 없음)
-   * envelope: 같은 입력의 실행 기록. 만들지 못하면 null 이고 traceWhy 에 사유가 든다
+   * envelope: 같은 입력의 실행 기록(완료한 실행만). 만들지 못하면 null 이고 traceWhy 에 사유가 든다
    */
   async function runCustom(input) {
-    if (state.phase !== 'done' || !state.solution) return null
+    const target = customTarget()
+    if (!target) return null
     const my = gen
     const stdin = String(input == null ? '' : input).slice(0, CUSTOM_INPUT_MAX)
     const seed = `${state.hash}:custom`
-    const sol = await run('js', { code: state.solution.code, stdin, timeoutMs: maxRunTimeout(state.ir), seed })
+    const sol = await run('js', { code: target.code, stdin, timeoutMs: maxRunTimeout(state.ir), seed })
     if (my !== gen) return null
     const out = { status: sol.status, stdout: sol.stdout, error: sol.error, timeMs: sol.timeMs, brute: null, envelope: null, traceWhy: null }
     if (sol.status !== 'ok') return out
 
-    if (state.brute && state.brute.code) {
-      const b = await run('js', { code: state.brute.code, stdin, timeoutMs: EXAMPLE_TIMEOUT_MS, seed })
+    if (target.brute && target.brute.code) {
+      const brute = target.brute
+      const b = await run('js', { code: brute.code, stdin, timeoutMs: EXAMPLE_TIMEOUT_MS, seed })
       if (my !== gen) return null
       if (b.status !== 'ok') out.brute = { status: b.status, stdout: '', same: null }
       else {
-        const j = await judgeOutputs({ ir: state.ir, run, checker: state.brute.checker || null, input: stdin, reference: b.stdout, actual: sol.stdout })
+        const j = await judgeOutputs({ ir: state.ir, run, checker: brute.checker || null, input: stdin, reference: b.stdout, actual: sol.stdout })
         if (my !== gen) return null
         out.brute = { status: 'ok', stdout: b.stdout, same: j.ok }
       }
     }
 
     const C = state.gates.C
-    if (!C || !C.ok || !C.code) return out
+    if (state.phase !== 'done' || !C || !C.ok || !C.code) return out
+    // 재생이 시각화용 풀이로 만들어졌으면 계측 코드의 출력을 그 풀이의 출력과 대조한다
+    let reference = sol.stdout
+    if (state.vizSolution) {
+      const v = await run('js', { code: state.vizSolution.code, stdin, timeoutMs: EXAMPLE_TIMEOUT_MS, seed })
+      if (my !== gen) return null
+      if (v.status !== 'ok') { out.traceWhy = v.status === 'timeout' ? 'timeout' : 'run'; return out }
+      reference = v.stdout
+    }
     const traced = await run('js', {
       code: C.code, stdin, timeoutMs: EXAMPLE_TIMEOUT_MS, seed,
       prelude: tracerPrelude({ sample: state.problem.samples.length }),
     })
     if (my !== gen) return null
     const env = traced.extra && !traced.extra.collectError ? traced.extra : null
-    if (env && env.violation) out.traceWhy = ['FRAME_LIMIT', 'TRACE_TOO_LARGE', 'SYNC_BUDGET'].includes(env.violation.code) ? 'frames' : 'schema'
+    if (env && env.violation) out.traceWhy = FATAL_CODES.has(env.violation.code) || env.violation.code === 'REC_TOO_LARGE' ? 'frames' : 'schema'
     else if (traced.status === 'timeout') out.traceWhy = 'timeout'
-    else if (traced.status !== 'ok' || !env || traced.stdout !== sol.stdout) out.traceWhy = 'run'
+    else if (traced.status !== 'ok' || !env || traced.stdout !== reference) out.traceWhy = 'run'
     else if (!env.frames.length) out.traceWhy = 'empty'
     else if (validateTrace(env).length || (env.meta.verify || []).some((r) => !r.ok)) out.traceWhy = 'schema'
     else {
       const categories = categoriesOf(state.plan)
       if (categories) env.meta.categories = categories
+      // 모델이 쓴 구성 요소가 있으면 이 재생의 노드도 sandbox 에서 만든다. 실패한 줄은 빈 안내로 그린다
+      if (state.record === 'kit') await attachCustomScenes({ env, composition: state.composition, run, seed })
+      if (my !== gen) return null
       out.envelope = env
     }
     return out
@@ -874,7 +1224,9 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
     py.suspect = false
     py.warnings = []
     try {
-      let tr = latest('translation-python')[0] ? latest('translation-python')[0].data : null
+      const cachedTr = latest('translation-python')[0]
+      if (cachedTr) state.versions['translation-python'] = cachedTr.ver
+      let tr = cachedTr ? cachedTr.data : null
       if (!tr) tr = await stage(my, 'translate', { mode: 'first', language: 'python' })
       let g = await gateD(my, tr.code)
       if (!g.ok && g.failed !== 'runtime') {
@@ -917,6 +1269,36 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
     return g
   }
 
+  // ---------- 틀린 변형과 반례 ----------
+  // 시각화에 쓴 풀이(시각화용 풀이가 있으면 그것)로 변형을 1회 받아 반례를 찾는다. 실패해도 결과 상태는 바꾸지 않는다
+  async function requestMistake(my) {
+    const m = state.mistake
+    const viz = !!state.vizSolution
+    const code = viz ? state.vizSolution.code : state.solution && state.solution.code
+    if (!code || !state.hash) return
+    m.state = 'loading'
+    m.code = code
+    try {
+      const target = viz ? 'viz-solution' : 'solution'
+      // 접수 캐시에 같은 풀이 버전으로 만든 변형이 있으면 다시 요청하지 않는다
+      const hit = latest('mistake').find((x) => (x.forStage || 'solution') === target && x.forVer === state.versions[target])
+      if (hit) state.versions.mistake = hit.ver
+      const v = hit ? hit.data : await stage(my, 'mistake', { mode: 'first', target })
+      const g = await runMistakeGate({
+        code, variant: v && v.code, ir: state.ir, examples: state.problem.samples, run: runFor(my), seed: `${state.hash}:M`,
+        checker: state.brute && state.brute.checker ? state.brute.checker : null,
+      })
+      check(my)
+      m.variant = v
+      m.gate = markRaw(g)
+      m.state = g.ok ? 'ok' : 'none'
+    } catch (e) {
+      if (e instanceof Cancelled || my !== gen) return
+      m.state = 'fail'
+      m.error = errorEnd(e).title
+    }
+  }
+
   function reportReplay(kind) {
     if (!state.hash) return
     if (kind === 'completed') {
@@ -936,5 +1318,5 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
     sandbox = null
   }
 
-  return { state, quota, kept, refreshQuota, start, correct, cancel, leave, reopen, runCustom, requestPython, reportReplay, sendFeedback, dispose }
+  return { state, quota, kept, scene: sceneMode, refreshQuota, start, correct, cancel, leave, reopen, runCustom, canRunCustom: () => !!customTarget(), requestPython, reportReplay, sendFeedback, dispose }
 }

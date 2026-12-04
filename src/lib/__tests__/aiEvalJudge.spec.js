@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { judgeRow, passSummary, compareRuns, ledgerTotal, collectCodes, mergeCatalog, renderCatalog, trendRows, retryDelayOf, qualityOf, consistencyOf, replaySeeds, exemplarOf, loadSummary } from '../../../scripts/ai-eval.mjs'
+import { judgeRow, passSummary, compareRuns, ledgerTotal, collectCodes, mergeCatalog, renderCatalog, trendRows, retryDelayOf, qualityOf, consistencyOf, replaySeeds, exemplarOf, loadSummary, tierOf, tierSummary, usedVizSolution, claimsText, regradeKit } from '../../../scripts/ai-eval.mjs'
 
 const NO_COST = { pipeline: { usd: 0, calls: [] }, audit: { usd: 0, calls: [] } }
 
@@ -71,6 +71,35 @@ describe('ai-eval pass criteria', () => {
     expect(s.total).toBe(1)
     expect(s.pass).toBe(1)
     expect(s.negative).toEqual({ n: 1, pass: 1 })
+  })
+
+  it('assigns provision tiers without changing the pass verdict', () => {
+    const moved = [{ id: 'a', type: 'array1d', changes: 3 }]
+    const t1 = row(result(moved, { vizSolution: false }), { id: 't1' })
+    const t2 = row(result(moved, { vizSolution: true }), { id: 't2' })
+    const t3 = row(result([], { grade: 'NONE', viewStats: [], frames: [] }), { id: 't3' })
+    const t4 = row({ phase: 'ended', end: { kind: 'unverified' }, gates: { A: { ok: true }, B: { ok: false, failed: 'stress', checks: [] } } }, { id: 't4' })
+    const t5 = row({ phase: 'ended', end: { kind: 'error' }, gates: { A: { ok: true }, B: { ok: true, checks: [] } } }, { id: 't5' })
+    const neg = row({ phase: 'done', grade: 'NONE', gates: {}, frames: [] }, { id: 'n', category: 'negative', grade: 'NONE', views: [] })
+    expect([t1, t2, t3, t4, t5].map((r) => tierOf(r))).toEqual([1, 2, 3, 4, 5])
+    expect(judgeRow(t2)).toEqual({ pass: true, reason: null })
+    const s = passSummary([t1, t2, t3, t4, t5, neg])
+    expect(s.pass).toBe(2)
+    expect(s.tiers).toEqual({ n: 5, counts: { 1: 1, 2: 1, 3: 1, 4: 1, 5: 1 }, upTo2: 0.4, upTo3: 0.6 })
+    expect(tierSummary([]).upTo2).toBe(null)
+  })
+
+  it('reads the visualization solution path from the trail of results without the vizSolution field', () => {
+    const trail = [
+      { kind: 'request', stage: 'plan', basedOn: { ir: 1, solution: 1 }, jobs: [{ jobId: 'p1' }] },
+      { kind: 'job', jobId: 'p1', artifact: { stage: 'plan', ver: 1 } },
+      { kind: 'request', stage: 'plan', basedOn: { ir: 1, solution: 1, plan: 1, 'viz-solution': 1 }, jobs: [{ jobId: 'p2' }] },
+      { kind: 'job', jobId: 'p2', artifact: { stage: 'plan', ver: 2 } },
+    ]
+    expect(usedVizSolution({ versions: { plan: 2, 'viz-solution': 1 }, trail })).toBe(true)
+    // 시각화용 풀이 경로가 실패해 원래 계획으로 돌아간 경우
+    expect(usedVizSolution({ versions: { plan: 1, 'viz-solution': 1 }, trail })).toBe(false)
+    expect(usedVizSolution({ versions: { plan: 1 }, trail })).toBe(false)
   })
 
   it('marks problems that went from pass to fail', () => {
@@ -190,5 +219,38 @@ describe('ai-eval pass criteria', () => {
     const text = '| 시각 | 명령 | 문제 수 | 금액 | 누계 |\n|---|---|---|---|---|\n| t1 | `a` | 2 | $0.5000 | $0.5000 |\r\n| t2 | `b` | 3 | $1.2500 | $1.7500 |\n'
     expect(ledgerTotal(text)).toBeCloseTo(1.75)
     expect(collectCodes([{ code: 'BAD_VERB' }, '{"code":"SYNC_MISMATCH"}', { code: 'lower' }])).toEqual(['BAD_VERB', 'SYNC_MISMATCH'])
+  })
+})
+
+describe('claimsText', () => {
+  it('shows kept and dropped claim counts, or - without claims', () => {
+    expect(claimsText({ claims: { kept: [{}], dropped: [{}, {}], inputs: {} } })).toBe('1/2')
+    expect(claimsText({ claims: null })).toBe('-')
+    expect(claimsText(null)).toBe('-')
+  })
+})
+
+describe('regradeKit', () => {
+  const res = (notShown, over = {}) => ({
+    record: 'kit', phase: 'done', grade: 'PARTIAL', reasons: ['VOCAB'], notShown,
+    artifacts: { solution: { code: ['const dist = []', 'let head = 0'].join(String.fromCharCode(10)) }, composition: { notShown, gaps: [] } }, ...over,
+  })
+
+  it('recomputes the kit grade from the composition notShown and the solution code', () => {
+    const r = res(['입력 파싱 과정'])
+    regradeKit(r)
+    expect([r.grade, r.reasons, r.notShown, r.notShownIgnored, r.gradeBefore]).toEqual(['FULL', [], [], ['입력 파싱 과정'], 'PARTIAL'])
+    const k = res(['입력 파싱 과정', 'dist 배열'])
+    regradeKit(k)
+    expect([k.grade, k.reasons, k.notShown, k.gradeBefore]).toEqual(['PARTIAL', ['VOCAB'], ['dist 배열'], undefined])
+  })
+
+  it('leaves verbs rows and unfinished rows alone', () => {
+    const v = res(['입력 파싱 과정'], { record: 'verbs' })
+    regradeKit(v)
+    expect(v.grade).toBe('PARTIAL')
+    const e = res(['입력 파싱 과정'], { phase: 'ended', grade: null })
+    regradeKit(e)
+    expect(e.grade).toBeNull()
   })
 })

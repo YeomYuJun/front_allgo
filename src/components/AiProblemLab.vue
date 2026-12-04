@@ -1,5 +1,5 @@
 <script setup>
-import { ref, reactive, computed, watch, onMounted, onBeforeUnmount } from 'vue'
+import { ref, shallowRef, reactive, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import AlgoViewport from './ui/AlgoViewport.vue'
 import ControlPanel from './ui/ControlPanel.vue'
 import AppButton from './ui/AppButton.vue'
@@ -13,7 +13,9 @@ import { useAiPipeline, MAX_REPAIRS, KEEP_RESULTS, CUSTOM_INPUT_MAX } from '../c
 import { useLabHotkeys } from '../composables/useLabHotkeys.js'
 import { aiApi, createAiApi } from '../services/aiApi.js'
 import { createFrameLab } from '../lib/frameLab.js'
-import { createGenericRenderer } from '../lib/traceViews/genericRenderer.js'
+import { createAutoRenderer, rendererSetting } from '../lib/viz/kitRenderer.js'
+import AiExtras from './ai/AiExtras.vue'
+import { createTurnstileWidget } from '../lib/turnstile.js'
 
 // AI Problem Lab: 문제 입력 -> 단계 진행 -> 실행 기록 재생(docs/10, docs/12 4~6절).
 // 개발 서버에서 ?fake=ok|repair|fail|trace|none|escalate|revise 를 붙이면 allgomath-ai 대신 가짜 응답을 쓴다.
@@ -89,6 +91,12 @@ const quotaReset = computed(() => {
   return `한국 시간 자정(${h ? `${h}시간 ` : ''}${m}분 뒤)에 초기화됩니다.`
 })
 onMounted(() => pipe.refreshQuota())
+
+// 접수 보안 확인. 위젯은 입력 화면 밖에서도 지우지 않고 숨겨 두어 재시도 때 새 토큰을 받는다
+const turnstile = createTurnstileWidget()
+const turnstileEl = ref(null)
+onMounted(() => { if (turnstile.enabled) turnstile.mount(turnstileEl.value) })
+onBeforeUnmount(() => turnstile.remove())
 // 입력 화면으로 돌아올 때마다 다시 읽는다(접수와 첫 단계 요청에서 줄어든다)
 watch(() => S.phase, (p) => { if (p === 'input') pipe.refreshQuota() })
 
@@ -103,7 +111,7 @@ function start() {
     statement: form.statement,
     samples: form.samples.map((s) => ({ input: s.input, output: s.output })),
     site: form.site, number: form.number, title: form.title,
-  })
+  }, { turnstileToken: () => turnstile.take() })
 }
 
 // 입력 화면으로 나간다. 완료한 결과는 pipe.kept 에 남아 "최근 결과" 에서 다시 열 수 있다
@@ -185,6 +193,13 @@ const playing = ref(false)
 const expanded = ref(false)
 let lab = null
 let renderer = null
+// 부가 화면(AiExtras)에 넘기는 재생 엔진과 렌더러
+const labRef = shallowRef(null)
+const rendererRef = shallowRef(null)
+// 렌더러 설정. 개발 서버에서는 주소의 ?renderer= 가 우선한다
+const RENDERER_SETTING = rendererSetting(import.meta.env.VITE_AI_RENDERER, typeof location !== 'undefined' ? location.search : '', import.meta.env.DEV)
+// 캔버스에서 가리킨 노드의 출처 { name | view, at, line }
+const hover = ref(null)
 
 const canReplay = computed(() => S.phase === 'done' && S.envelopes.length > 0)
 
@@ -233,11 +248,18 @@ async function runCustomInput() {
   }
 }
 
+// 부가 화면이 넘긴 입력을 직접 입력 칸에 넣고 실행한다(재생 목록 끝에 붙는다)
+async function runInputFromExtras(input) {
+  custom.input = String(input == null ? '' : input)
+  await runCustomInput()
+}
+
 function mountLab(el) {
-  renderer = createGenericRenderer()
+  renderer = createAutoRenderer(RENDERER_SETTING)
   lab = createFrameLab(el, {
     renderer,
     speed: speed.value,
+    getInput: () => ({ record: S.record, composition: S.composition }),
     onStat: (s) => {
       stat.value = s
       playing.value = !!(lab && lab.isPlaying())
@@ -245,12 +267,17 @@ function mountLab(el) {
     },
   })
   lab.setTrace(replayList.value[sample.value] || S.envelopes[0])
+  labRef.value = lab
+  rendererRef.value = renderer
 }
 
 function unmountLab() {
   if (lab) lab.dispose()
   lab = null
   renderer = null
+  labRef.value = null
+  rendererRef.value = null
+  hover.value = null
   stat.value = {}
   playing.value = false
 }
@@ -292,6 +319,23 @@ function reset() { if (lab) lab.reset() }
 function seek(n) { if (lab) lab.seek(n) }
 function onSpeed(v) { speed.value = v; if (lab) lab.setSpeed(v) }
 
+function onCanvasMove(e) {
+  if (!renderer || !canvasRef.value) return
+  const r = canvasRef.value.getBoundingClientRect()
+  hover.value = renderer.hit(e.clientX - r.left, e.clientY - r.top)
+}
+
+// 가리킨 노드의 출처 문구: 이름(또는 뷰)과 색인, 그 값을 기록한 줄
+const hoverText = computed(() => {
+  const h = hover.value
+  if (!h) return ''
+  const idx = Array.isArray(h.at) ? h.at.join(', ') : h.at
+  const has = h.at !== null && h.at !== undefined
+  // 이름 출처는 name[색인], 뷰 출처는 뷰 이름 (색인). 뷰 이름에 이미 [] 가 들어 있을 수 있어 괄호로 구별한다
+  const who = h.name ? `${h.name}${has ? `[${idx}]` : ''}` : `${h.view ? viewName(h.view) : ''}${has ? ` (${idx})` : ''}`
+  return `${who}${Number.isInteger(h.line) ? ` - ${h.line}번 줄에서 기록` : ''}`
+})
+
 useLabHotkeys({
   onPlayPause: () => { if (!lab) return; lab.isPlaying() ? pause() : play() },
   onReset: () => reset(),
@@ -329,8 +373,31 @@ const tabOptions = computed(() => [
   { value: 'statement', label: '문제 원문' },
   { value: 'code', label: '풀이 코드', count: lang.value === 'py' ? 'PY' : 'JS' },
   { value: 'samples', label: '예제', count: S.problem ? S.problem.samples.length : 0 },
-  ...(S.phase === 'done' && S.solution ? [{ value: 'custom', label: '직접 실행' }] : []),
+  ...(pipe.canRunCustom() ? [{ value: 'custom', label: '직접 실행' }] : []),
 ])
+
+// 계획이 알린 대표 자료구조 이름(시각화용 풀이 안내에 쓴다)
+const vizStructure = computed(() => (S.structureMissing && S.structureMissing.structure) || '')
+
+// "실행 검증됨" 이 뜻하는 검사 범위. 정답 증명으로 읽히지 않게 한 검사만 적는다
+const verifiedMeaning = computed(() => {
+  const B = S.gates.B
+  if (!B) return ''
+  if (B.examplesOnly) return '예제 입출력과만 대조했습니다. 무작위 입력 대조는 하지 못했고, 모든 입력에서 맞는다는 보장은 아닙니다.'
+  const ran = B.stats && B.stats.maxRuns > 0
+  const slow = (B.warnings || []).some((w) => w.kind === 'slow')
+  const max = !ran ? ' 최대 크기 입력은 만들거나 실행하지 못해 시간 검사를 하지 않았습니다.'
+    : slow ? ' 최대 크기 입력은 시간 제한을 넘었지만 10배 안에 끝났습니다(이 기기 기준).'
+      : ' 최대 크기 입력도 시간 제한 안에 끝났습니다(이 기기 기준).'
+  return `실행 검증됨: 예제와, 확인용 완전탐색 코드와의 무작위 입력 대조를 통과했다는 뜻입니다.${max} 정답 증명이 아니며 채점 결과를 보장하지 않습니다.`
+})
+
+// 비시각화 화면의 이유: 계획의 reasons 와 대표 자료구조 부재 이유. 보여 줄 상태가 없으면(NO_STATE) 정한 문장을 쓴다
+const noneReasons = computed(() => {
+  const out = S.reasons.map((r) => (r.code === 'NO_STATE' ? '실행 중에 바뀌는 자료가 없어 시각화하지 않습니다.' : r.detail)).filter(Boolean)
+  if (S.structureMissing && S.structureMissing.reason) out.push(S.structureMissing.reason)
+  return [...new Set(out)]
+})
 const langOptions = [{ value: 'js', label: 'JavaScript' }, { value: 'py', label: 'Python' }]
 
 watch(lang, (v) => { if (v === 'py') pipe.requestPython() })
@@ -338,7 +405,8 @@ watch(lang, (v) => { if (v === 'py') pipe.requestPython() })
 const jsCode = computed(() => (S.solution ? S.solution.code : S.end && S.end.code ? S.end.code : ''))
 const pyHighlight = computed(() => {
   const l = highlightLine.value
-  if (l == null) return null
+  // 대응 줄은 제출용 풀이 기준이라 시각화용 풀이로 재생할 때는 강조하지 않는다
+  if (l == null || S.vizSolution) return null
   const hit = S.python.lineMap.find((p) => p[0] === l)
   return hit ? hit[1] : null
 })
@@ -361,6 +429,8 @@ const history = computed(() => {
   } else if (B) {
     rows.push({ cls: 'f', mark: 'x', name: '풀이', text: `${B.failed === 'stress' ? `무작위 입력 ${B.stats.stressExecuted}건 중 불일치` : '검사 실패'} · 수정 ${S.repairs.solve}/${MAX_REPAIRS}회 사용` })
   } else rows.push({ cls: 'x', mark: '-', name: '풀이', text: S.phase === 'running' ? '진행 중' : '만들지 않음' })
+  const V = S.vizGate
+  if (S.vizSolution && V) rows.push({ cls: '', mark: 'ok', name: '시각화용 풀이', text: V.examplesOnly ? '예제 대조만 · 시간 검사 안 함' : `완전탐색과 ${V.stats.stressExecuted}건 대조, 불일치 0 · 시간 검사 안 함` })
   if (S.phase === 'done' && S.grade === 'NONE') rows.push({ cls: 'x', mark: '-', name: '기록', text: '만들지 않음 · 코드만 표시' })
   else if (C && C.ok) rows.push({ cls: '', mark: 'ok', name: '기록', text: '출력 동일 · 같은 입력 두 번 실행해 기록 일치' })
   else rows.push({ cls: 'x', mark: '-', name: '기록', text: S.phase === 'running' ? '진행 중' : '만들지 않음' })
@@ -408,7 +478,7 @@ const WARN_TEXT = {
   'missing-content': '지문에 수식이나 그림이 빠진 흔적이 있습니다.',
   'max-input-not-generated': '최대 크기 입력 일부를 만들지 못했습니다.',
   'big-not-compared': 'Python 번역이 최대 크기 입력에서 시간 안에 끝나지 않아 그 입력은 대조하지 못했습니다.',
-  'frame-limit': '일부 예제는 실행 기록이 프레임 상한을 넘어 재생 목록에서 뺐습니다.',
+  'frame-limit': '일부 예제는 실행 기록이 한도(프레임 수, 기록 크기, 뷰 크기)를 넘어 재생 목록에서 뺐습니다.',
   'no-frames': '일부 예제는 기록할 단계가 없어 재생 목록에서 뺐습니다.',
   'constraint-check-few': '입력 조건 검사를 통과한 무작위 입력이 적어 예제 대조만 했습니다.',
   'max-input-filtered': '최대 크기 입력 일부가 입력 조건 검사를 통과하지 못해 실행하지 않았습니다.',
@@ -587,13 +657,21 @@ onBeforeUnmount(() => {
                 <div class="bad"><div class="k">풀이 출력</div><pre>{{ S.end.counterexample.solution ?? S.end.counterexample.actual ?? S.end.counterexample.status }}</pre></div>
                 <div><div class="k">{{ S.end.counterexample.brute != null ? '완전탐색 출력' : '기대 출력' }}</div><pre>{{ S.end.counterexample.brute ?? S.end.counterexample.expected ?? '' }}</pre></div>
               </div>
+              <template v-if="S.end.kind === 'unverified' && S.end.code">
+                <div v-if="S.end.approach" class="ap-why"><div class="k">접근</div><p>{{ S.end.approach }}</p></div>
+                <p>검사를 통과하지 못한 마지막 풀이를 아래 풀이 코드 탭에 "검증하지 못함" 으로 둡니다. 검증되지 않은 코드로는 실행 기록을 만들지 않습니다. 직접 실행 탭에서 다른 입력으로 돌려 볼 수 있습니다.</p>
+              </template>
             </div>
 
             <div v-else-if="S.phase === 'done' && S.grade === 'NONE'" class="ap-end">
-              <StatusPill tone="warn">코드만 표시</StatusPill>
+              <StatusPill tone="warn">시각화 없음</StatusPill>
               <h2>이 풀이는 실행 기록으로 그리지 않았습니다</h2>
-              <p v-for="(r, i) in S.reasons" :key="i">{{ r.detail }}</p>
-              <p>검증된 풀이 코드는 아래 풀이 코드 탭에서 볼 수 있습니다.</p>
+              <div v-if="S.solution && S.solution.approach" class="ap-why"><div class="k">접근</div><p>{{ S.solution.approach }}</p></div>
+              <div v-if="noneReasons.length" class="ap-why">
+                <div class="k">시각화하지 못한 이유</div>
+                <p v-for="(r, i) in noneReasons" :key="i">{{ r }}</p>
+              </div>
+              <p>검증된 풀이 코드는 아래 풀이 코드 탭에서, 다른 입력의 출력은 직접 실행 탭에서 볼 수 있습니다.</p>
             </div>
 
             <AlgoViewport v-else class="ap-vp" :class="{ big: expanded }" aria-label="실행 기록 시각화">
@@ -610,13 +688,18 @@ onBeforeUnmount(() => {
                   </svg>
                 </button>
               </template>
-              <template v-if="S.grade === 'PARTIAL' && canReplay" #notice>
-                <div class="ap-banner">
+              <template v-if="(S.grade === 'PARTIAL' || S.vizSolution) && canReplay" #notice>
+                <div v-if="S.vizSolution" class="ap-banner">
+                  <b>VIZ</b><p>시각화는 대표 자료구조{{ vizStructure ? `(${vizStructure})` : '' }}로 쓴 풀이로 보여 줍니다. 제출용 풀이와 시각화용 풀이는 풀이 코드 탭에 함께 있습니다.</p>
+                </div>
+                <div v-if="S.grade === 'PARTIAL'" class="ap-banner">
                   <b>PARTIAL</b><p>{{ S.reasons.map((r) => r.detail).join(' ') || '일부만 기록했습니다.' }}</p>
                   <span v-if="S.notShown.length">보이지 않는 것: {{ S.notShown.join(', ') }}</span>
+                  <span v-if="S.notShownIgnored.length">상태가 아니라 등급에서 뺀 것: {{ S.notShownIgnored.join(', ') }}</span>
                 </div>
+                <p v-else-if="S.notShownIgnored.length" class="ap-ignored">상태가 아니라 등급에서 뺀 것: {{ S.notShownIgnored.join(', ') }}</p>
               </template>
-              <canvas v-if="canReplay" ref="canvasRef"></canvas>
+              <canvas v-if="canReplay" ref="canvasRef" @mousemove="onCanvasMove" @mouseleave="hover = null"></canvas>
               <div v-else class="ap-skel">
                 <div class="board" aria-hidden="true"><span v-for="i in 25" :key="i"></span></div>
                 <div class="cap">풀이를 검사하고 있습니다. 끝나면 여기서 실행 기록을 재생합니다.</div>
@@ -628,6 +711,7 @@ onBeforeUnmount(() => {
                   <span v-for="v in (stat.values || [])" :key="v.name">{{ v.name }} <b>{{ v.value }}</b></span>
                 </div>
                 <div v-if="stat.log" class="st-log">{{ stat.log }}</div>
+                <div v-if="hoverText" class="st-src">출처 <b>{{ hoverText }}</b></div>
               </template>
               <template v-if="canReplay" #legend>
                 <span v-for="l in legend" :key="l.tag" class="lg"><i :class="`sw-${l.tag}`"></i>{{ l.label }}</span>
@@ -643,6 +727,7 @@ onBeforeUnmount(() => {
                 </div>
               </template>
             </Transport>
+            <AiExtras v-if="canReplay" :S="S" :lab="labRef" :renderer="rendererRef" :canvas="canvasRef" :stat="stat" :run-input="runInputFromExtras" :envelope="replayList[sample] || null" />
           </div>
 
           <section class="panel">
@@ -661,8 +746,9 @@ onBeforeUnmount(() => {
                       <Tabs v-model="lang" :options="langOptions" variant="seg" label="언어" />
                       <template v-if="lang === 'js'">
                         <StatusPill v-if="S.solution && intCheck === 'mismatch'" tone="warn">큰 정수 확인 필요</StatusPill>
+                        <StatusPill v-else-if="S.solution && S.gates.B && S.gates.B.examplesOnly" tone="warn">예제만 통과</StatusPill>
                         <StatusPill v-else-if="S.solution" tone="ok">실행 검증됨</StatusPill>
-                        <StatusPill v-else-if="jsCode" tone="bad">미검증</StatusPill>
+                        <StatusPill v-else-if="jsCode" tone="bad">검증하지 못함</StatusPill>
                       </template>
                       <template v-else>
                         <StatusPill v-if="S.python.state === 'ok'" tone="ok">출력 대조됨: {{ pyCount }}건</StatusPill>
@@ -672,9 +758,20 @@ onBeforeUnmount(() => {
                     </div>
                     <template v-if="lang === 'js'">
                       <template v-if="jsCode">
-                        <Hint v-if="S.solution">재생과 줄 강조가 이 코드 기준입니다.</Hint>
-                        <Hint v-else>검사를 통과하지 못한 마지막 코드입니다.</Hint>
-                        <CodeBlock class="code" :code="jsCode" :highlight="S.solution ? highlightLine : null" label="풀이 코드" />
+                        <Hint v-if="S.solution">{{ verifiedMeaning }}</Hint>
+                        <template v-if="S.vizSolution">
+                          <div class="ap-ctitle"><b>시각화용 풀이</b><StatusPill :tone="S.vizGate && S.vizGate.examplesOnly ? 'warn' : 'ok'">{{ S.vizGate && S.vizGate.examplesOnly ? '예제만 통과' : '예제와 무작위 대조 통과' }}</StatusPill></div>
+                          <Hint>재생과 줄 강조가 이 코드 기준입니다. {{ vizStructure ? `대표 자료구조(${vizStructure})를` : '대표 자료구조를' }} 쓰도록 따로 만든 풀이이며, 작은 입력에서만 실행하므로 최대 크기 입력 시간 검사는 하지 않았습니다.</Hint>
+                          <CodeBlock class="code" :code="S.vizSolution.code" :highlight="highlightLine" label="시각화용 풀이 코드" />
+                          <div class="ap-ctitle"><b>제출용 풀이</b></div>
+                          <Hint>제출할 때는 이 코드를 씁니다.</Hint>
+                          <CodeBlock class="code" :code="jsCode" :highlight="null" label="제출용 풀이 코드" />
+                        </template>
+                        <template v-else>
+                          <Hint v-if="S.solution && canReplay">재생과 줄 강조가 이 코드 기준입니다.</Hint>
+                          <Hint v-else-if="!S.solution">검사를 통과하지 못한 마지막 코드입니다. 검증하지 못한 풀이라 제출 결과를 알 수 없습니다.</Hint>
+                          <CodeBlock class="code" :code="jsCode" :highlight="S.solution ? highlightLine : null" label="풀이 코드" />
+                        </template>
                       </template>
                       <Hint v-else>검증된 풀이가 아직 없습니다.</Hint>
                     </template>
@@ -698,7 +795,7 @@ onBeforeUnmount(() => {
                   </template>
 
                   <template v-else-if="value === 'custom'">
-                    <Hint>검증된 풀이 코드를 아래 입력으로 이 브라우저의 격리된 영역에서 실행합니다. 입력은 서버로 보내지 않고, 새 문제 횟수도 줄지 않습니다.</Hint>
+                    <Hint>{{ S.solution ? '검증된 풀이 코드를' : '검증하지 못한 마지막 풀이 코드를' }} 아래 입력으로 이 브라우저의 격리된 영역에서 실행합니다. 입력은 서버로 보내지 않고, 새 문제 횟수도 줄지 않습니다.</Hint>
                     <div class="ap-ex">
                       <div>
                         <div class="k"><label for="ap-custom-in">입력</label></div>
@@ -742,6 +839,7 @@ onBeforeUnmount(() => {
       </div>
 
       <div class="controls">
+        <div v-if="turnstile.enabled" v-show="S.phase === 'input'" ref="turnstileEl" class="ap-turnstile"></div>
         <template v-if="S.phase === 'input'">
           <ControlPanel number="01" title="시작">
             <div class="col">
@@ -869,6 +967,7 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.ap-turnstile { margin-bottom: 12px; }
 .wrap{max-width:1280px;margin:0 auto;padding:96px 40px 40px;position:relative;z-index:3;}
 .crumb{display:flex;align-items:center;gap:12px;font-family:var(--mono);font-size:12px;color:var(--fg-mute);letter-spacing:.04em;margin-bottom:26px;}
 .crumb a:hover{color:var(--acc);}
@@ -906,6 +1005,7 @@ onBeforeUnmount(() => {
 .ap-banner b{font-family:var(--mono);font-size:11px;color:var(--warn);font-weight:400;letter-spacing:.06em;}
 .ap-banner p{margin:0;}
 .ap-banner span{color:var(--fg-mute);font-size:12px;}
+.ap-ignored{margin:0;padding:6px 18px;border-bottom:1px solid var(--line);font-size:12px;color:var(--fg-mute);}
 .ap-idle{position:absolute;left:0;right:0;bottom:14px;z-index:2;text-align:center;font-size:12px;color:var(--fg-mute);pointer-events:none;}
 .ap-kept{display:flex;align-items:center;justify-content:space-between;gap:10px;border:1px solid var(--line);border-radius:var(--r-ctrl);padding:10px 12px;}
 .ap-kept .t{display:flex;align-items:baseline;gap:8px;min-width:0;font-size:13px;color:var(--fg-dim);}
@@ -921,6 +1021,8 @@ onBeforeUnmount(() => {
 .st-line{display:flex;flex-wrap:wrap;gap:4px 16px;}
 .st-line b{color:var(--acc);font-weight:400;}
 .st-log{font-family:var(--sans);color:var(--fg-dim);}
+.st-src{color:var(--fg-dim);}
+.st-src b{color:var(--acc);font-weight:400;}
 .lg{display:inline-flex;align-items:center;font-size:12px;color:var(--fg-mute);}
 .lg i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;}
 .sw-done{background:var(--st-done);}
@@ -943,6 +1045,10 @@ onBeforeUnmount(() => {
 .ap-cex .bad pre{color:var(--danger);border-color:color-mix(in srgb,var(--danger) 35%,transparent);}
 
 .ap-tabbody{padding:20px 22px 24px;display:flex;flex-direction:column;gap:14px;min-width:0;}
+.ap-why{display:flex;flex-direction:column;gap:4px;max-width:58ch;}
+.ap-why .k{font-family:var(--mono);font-size:11px;color:var(--fg-mute);letter-spacing:.06em;}
+.ap-why p{margin:0;}
+.ap-ctitle{display:flex;align-items:center;gap:10px;font-size:14px;}
 .ap-cmeta{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;}
 .code{min-width:0;max-height:360px;}
 .ap-text{font-size:15px;line-height:1.8;color:var(--fg);white-space:pre-wrap;word-break:break-word;}

@@ -2,7 +2,7 @@
 // 결과: { ok, checks: [{ check, ok, detail }], failed, repair }
 // repair 는 재분석 호출에 붙일 실패 예제와 파서 오류 위치다.
 
-import { validate, generate, evalExpr, parseExpr, STRESS_LADDER, IrError } from '../irGen.js'
+import { validate, generate, evalExpr, parseExpr, parseArrayLen, parseMultiTest, STRESS_LADDER, IrError } from '../irGen.js'
 
 // limits.timeMs, limits.memoryMb 가 null 일 때 쓰는 값
 export const DEFAULT_LIMITS = { timeMs: 2000, memoryMb: 512 }
@@ -96,9 +96,16 @@ function checkItems(items, names, path, errs) {
       it.line.forEach((tok, j) => {
         if (isStr(tok)) { if (!names.has(tok)) errs.push(`${p}.line[${j}]: unknown variable ${tok}`) }
         else if (isObj(tok) && isStr(tok.array)) {
-          if (!names.has(tok.array)) errs.push(`${p}.line[${j}].array: unknown variable ${tok.array}`)
-          if (tok.len == null) errs.push(`${p}.line[${j}].len: missing`)
-          else checkExpr(tok.len, names, `${p}.line[${j}].len`, errs)
+          const tp = `${p}.line[${j}]`
+          if (!names.has(tok.array)) errs.push(`${tp}.array: unknown variable ${tok.array}`)
+          // len 은 식, until(끝 표시, 최대 개수), bracket(개수), rest(최대 개수) 중 하나. rest 는 줄의 마지막 토큰에만
+          if (tok.len == null) errs.push(`${tp}.len: missing`)
+          else {
+            let spec = null
+            try { spec = parseArrayLen(tok.len) } catch (e) { errs.push(`${tp}.len: ${e.message}`) }
+            if (spec) checkExpr(spec.expr, names, `${tp}.len`, errs)
+            if (spec && spec.kind === 'rest' && j !== it.line.length - 1) errs.push(`${tp}.len: rest(max) must be the last token of its line`)
+          }
         } else errs.push(`${p}.line[${j}]: must be a variable name or { array, len }`)
       })
     } else if (it.repeat != null) {
@@ -143,7 +150,12 @@ export function checkIrSchema(ir) {
   }
   checkItems(ir.input, names, 'input', errs)
   if (ir.multiTest != null) {
-    if (!isObj(ir.multiTest) || !names.has(ir.multiTest.countVar)) errs.push('multiTest.countVar: must name a variable')
+    // 테스트 수 변수 이름, 또는 끝 줄 방식 "until(0 0)"
+    let multi = null
+    try { multi = isObj(ir.multiTest) ? parseMultiTest(ir) : null } catch (e) { errs.push(e.message) }
+    if (!multi || (multi.kind === 'count' && !names.has(multi.countVar))) {
+      if (!errs.some((x) => x.startsWith('multiTest'))) errs.push('multiTest.countVar: must name a variable or be until(<end line tokens>)')
+    }
   }
   if (!isObj(ir.structure) || !STRUCT.includes(ir.structure.kind)) errs.push(`structure.kind: must be one of ${STRUCT.join(', ')}`)
   if (!Array.isArray(ir.unmodeledConstraints) || !ir.unmodeledConstraints.every(isStr)) errs.push('unmodeledConstraints: must be an array of strings')
@@ -173,6 +185,16 @@ export function expectedLines(ir, values) {
   try { return Number(evalExpr(l, values || {})) } catch { return null }
 }
 
+/* 처음으로 읽지 못한 예제 { example, error, input }. 모두 읽었거나 판독 중 예외가 나면 null */
+export function firstExampleFailure(ir, examples) {
+  for (let i = 0; i < (examples || []).length; i++) {
+    let r
+    try { r = validate(ir, examples[i].input) } catch { return null }
+    if (!r.ok) return { example: i, error: r.error, input: examples[i].input }
+  }
+  return null
+}
+
 // examples: [{ input, output }]. seed 는 생성 검사의 시드 접두어.
 export function runFormatGate(ir, examples, { seed = 'gateA', generateCount = 10 } = {}) {
   const checks = []
@@ -180,7 +202,11 @@ export function runFormatGate(ir, examples, { seed = 'gateA', generateCount = 10
 
   const schemaErrs = checkIrSchema(ir)
   checks.push({ check: 'schema', ok: schemaErrs.length === 0, detail: schemaErrs })
-  if (schemaErrs.length) return done('schema', { schema: schemaErrs })
+  if (schemaErrs.length) {
+    // 스키마 위반이 있어도 예외 없이 읽을 수 있으면 예제 읽기 실패도 함께 싣는다(재분석 1회에 두 실패를 알린다)
+    const ex = firstExampleFailure(ir, examples)
+    return done('schema', ex ? { schema: schemaErrs, examples: ex } : { schema: schemaErrs })
+  }
 
   const parsed = []
   for (let i = 0; i < (examples || []).length; i++) {

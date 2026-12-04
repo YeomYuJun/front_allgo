@@ -81,6 +81,46 @@ describe('trace gate', () => {
     expect(none.failed).toBe('frameCount')
   })
 
+  it('drops an example whose view declaration exceeds the size limit and keeps the others', async () => {
+    // 예제 3 은 n = 5000 이라 size: n 선언이 4096 칸 한도를 넘고, 그 뒤 dp 호출은 UNKNOWN_VIEW 가 된다
+    const big = { input: `5000\n${Array(5000).fill(1).join(' ')}\n`, output: '5000\n' }
+    const c = await runTraceGate({ solutionCode: DEMO.solution.code, plan: DEMO.plan, insertions: DEMO.insertions, examples: [...examples, big], run: fakeRun })
+    expect(c.failed).toBeNull()
+    expect(c.excluded).toEqual([3])
+    expect(c.envelopes.map((e) => e.meta.sample)).toEqual([0, 1, 2])
+    expect(c.warnings).toContainEqual({ kind: 'frame-limit', example: 3, code: 'SHAPE_TOO_LARGE' })
+    const none = await runTraceGate({ solutionCode: DEMO.solution.code, plan: DEMO.plan, insertions: DEMO.insertions, examples: [big], run: fakeRun })
+    expect(none.failed).toBe('frameCount')
+    expect(none.repair.detail.reasons).toEqual([{ example: 0, code: 'SHAPE_TOO_LARGE' }])
+    // 크기 초과 말고 다른 위반이 함께 있으면 지금처럼 기록 스키마 실패다
+    const mixed = { insertions: [...DEMO.insertions.insertions, { afterLine: 8, call: "__t.set('v', 'x', { x: i })" }], notes: [] }
+    const bad = await runTraceGate({ solutionCode: DEMO.solution.code, plan: DEMO.plan, insertions: mixed, examples: [big], run: fakeRun })
+    expect(bad.failed).toBe('recordSchema')
+  })
+
+  it('judges coverage on the focus sample, or on any kept example when the focus sample was dropped', async () => {
+    // up 은 best 가 갱신될 때만 기록된다. 예제 2(-2 -5 -3 -9)에서는 갱신이 없어 비어 있다
+    const views = [{ id: 'up', type: 'scalars', bind: null, bindScope: 'top' }, { id: 'v', type: 'scalars', bind: null, bindScope: 'top' }]
+    const insertions = {
+      insertions: [
+        { afterLine: 4, call: "__t.view('up', 'scalars')" },
+        { afterLine: 4, call: "__t.view('v', 'scalars')" },
+        { afterLine: 8, call: "__t.set('v', 'i', i)" },
+        { afterLine: 10, call: "__t.set('up', 'best', best)" },
+      ],
+      notes: [],
+    }
+    const gate = (focusSample, exs = examples) => runTraceGate({ solutionCode: DEMO.solution.code, plan: { grade: 'FULL', views, focusSample }, insertions, examples: exs, run: fakeRun })
+    expect((await gate(0)).failed).toBeNull()
+    const onFocus = await gate(2)
+    expect(onFocus.failed).toBe('coverage')
+    expect(onFocus.repair.detail).toEqual({ example: 2, missing: ['up'] })
+    expect((await gate(7)).failed).toBeNull()
+    const nowhere = await gate(7, [examples[2]])
+    expect(nowhere.failed).toBe('coverage')
+    expect(nowhere.repair.detail).toEqual({ examples: [0], missing: ['up'] })
+  })
+
   it('runs __t.sync through the sandbox prelude and passes the view match', async () => {
     const plan = { grade: 'FULL', categories: ['dp-1d'], views: [{ id: 'dp', type: 'array1d', bind: 'dp', bindScope: 'top' }] }
     const insertions = {
@@ -93,7 +133,7 @@ describe('trace gate', () => {
     }
     const c = await runTraceGate({ solutionCode: DEMO.solution.code, plan, insertions, examples, run: fakeRun })
     expect(c.failed).toBeNull()
-    expect(c.envelopes[0].meta.views[0].size).toBe(10)
+    expect(c.envelopes[0].meta.views[0].size).toBe(8)
     expect(c.envelopes[0].meta.categories).toEqual(['dp-1d'])
     expect(c.unverifiedViews).toEqual([])
   })
@@ -133,8 +173,8 @@ describe('trace gate', () => {
     const obs = await observeSamples({ solutionCode: DEMO.solution.code, examples, run: fakeRun })
     expect(obs).toHaveLength(3)
     expect(obs[2]).toEqual({ sample: 2, vars: {
-      input: { kind: 'array', length: 2 }, n: { kind: 'number' }, a: { kind: 'array', length: 3 },
-      dp: { kind: 'array', length: 3 }, best: { kind: 'number' },
+      input: { kind: 'array', length: 2 }, n: { kind: 'number' }, a: { kind: 'array', length: 4 },
+      dp: { kind: 'array', length: 4 }, best: { kind: 'number' },
     } })
     expect(shapeOfValue(new Int32Array(11).fill(-1))).toEqual({ kind: 'typed', length: 11, fill: -1 })
     expect(shapeOfValue([[0, 0], [0, 1]])).toEqual({ kind: 'array2d', rows: 2, cols: 2, fill: 0 })

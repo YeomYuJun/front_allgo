@@ -1,4 +1,4 @@
-// 추적 뷰 어휘(1차 11종)의 동사, 인자 이름, shape 키와 그 검사.
+// 추적 뷰 어휘(1차 11종)의 동사, 인자 이름, shape 키와 그 검사. __t.rec 값 기록의 한도와 프레임 검사도 둔다.
 // runtime.js(기록 시점)와 게이트 C(기록 전체 검사)가 같은 validateFrame 을 쓴다.
 // Worker 안에서도 돌도록 DOM, import.meta, 다른 앱 모듈을 참조하지 않는다.
 
@@ -23,7 +23,20 @@ export const LIMITS = {
   maxSyncOps: 4096,
   maxSyncCells: 5000000,
   maxViolationsPerCode: 20,
+  // __t.rec 값 기록 한도
+  maxRecNames: 24,
+  maxRecItems: 4096,
+  maxRecRows: 512,
+  maxRecCells: 65536,
+  maxRecFields: 8,
 }
+
+// __t.rec 의 이름 규칙과 값 종류
+export const REC_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,39}$/
+export const REC_KINDS = ['scalar', 'list', 'table', 'dict', 'records']
+
+// kit 모드의 삽입 목록이 부를 수 있는 메서드. view 는 tree 유형만 받는다
+export const KIT_CALLABLE = new Set(['rec', 'begin', 'end', 'view', 'child', 'enter', 'exit'])
 
 // 기록을 즉시 끝내는 위반(규모 한도). 나머지 위반은 그 호출만 건너뛰고 실행을 계속한다
 export const FATAL_CODES = new Set(['FRAME_LIMIT', 'TRACE_TOO_LARGE', 'SYNC_BUDGET'])
@@ -358,8 +371,42 @@ export function mergeViewDecl(declsById, decl) {
   return true
 }
 
+function isRecCell(v) {
+  const t = typeof v
+  return v === null || t === 'number' || t === 'boolean' || (t === 'string' && v.length <= LIMITS.maxString)
+}
+
+/* rec 프레임의 args.set 형식 검사. 값은 전체 값(스칼라나 배열) 또는 패치 { p, n? } 다.
+   names: 이름 -> kind(meta.names). 주어지면 이름이 거기 있어야 한다 */
+function validateRecFrame(frame, names) {
+  const set = frame.args.set
+  if (!set || typeof set !== 'object' || Array.isArray(set)) fail('BAD_FRAME', 'rec frame needs args.set object')
+  const keys = Object.keys(set)
+  if (!keys.length) fail('BAD_FRAME', 'rec frame needs at least one name')
+  for (const name of keys) {
+    if (!REC_NAME.test(name)) fail('BAD_FRAME', `rec name '${name}' is not an identifier of <=40 chars`)
+    const kind = names ? names.get(name) : undefined
+    if (names && !kind) fail('BAD_FRAME', `rec name '${name}' is not in meta.names`)
+    const e = set[name]
+    if (isRecCell(e) || Array.isArray(e)) {
+      if (kind && kind !== 'scalar' && !Array.isArray(e)) fail('BAD_FRAME', `rec '${name}' of kind ${kind} needs an array value`)
+      if (kind === 'scalar' && Array.isArray(e)) fail('BAD_FRAME', `rec '${name}' of kind scalar needs a single value`)
+      continue
+    }
+    if (!e || typeof e !== 'object' || !Array.isArray(e.p)) fail('BAD_FRAME', `rec '${name}' needs a value or a patch { p }`)
+    if (kind && kind !== 'list' && kind !== 'table') fail('BAD_FRAME', `rec '${name}' of kind ${kind} cannot be patched`)
+    const width = kind === 'table' ? 3 : 2
+    if ('n' in e && (width !== 2 || !Number.isInteger(e.n) || e.n < 0 || e.n > LIMITS.maxRecItems)) fail('BAD_FRAME', `rec '${name}' patch n must be a list length`)
+    for (const c of e.p) {
+      if (!Array.isArray(c) || (kind && c.length !== width) || !c.slice(0, -1).every((i) => Number.isInteger(i) && i >= 0) || !isRecCell(c[c.length - 1])) {
+        fail('BAD_FRAME', `rec '${name}' patch entries must be [index, value] or [row, col, value]`)
+      }
+    }
+  }
+}
+
 /* 기록된 프레임 1개 검사(게이트 C 의 기록 스키마). group 은 안의 op 을 하나씩 본다 */
-export function validateFrame(frame, declsById) {
+export function validateFrame(frame, declsById, names) {
   if (!frame || typeof frame.op !== 'string' || !frame.args || typeof frame.args !== 'object') {
     fail('BAD_FRAME', 'frame needs op and args')
   }
@@ -368,8 +415,12 @@ export function validateFrame(frame, declsById) {
     if (!Array.isArray(ops) || !ops.length) fail('BAD_FRAME', 'group frame needs a non-empty ops array')
     for (const sub of ops) {
       if (sub.op === 'group') fail('BAD_FRAME', 'group frames do not nest')
-      validateFrame(sub, declsById)
+      validateFrame(sub, declsById, names)
     }
+    return
+  }
+  if (frame.op === 'rec') {
+    validateRecFrame(frame, names)
     return
   }
   const dot = frame.op.indexOf('.')
@@ -400,9 +451,11 @@ export function validateTrace(envelope) {
     out.push(violationRecord(e, null))
     return out
   }
+  const list = envelope?.meta?.names
+  const names = Array.isArray(list) ? new Map(list.map((n) => [n && n.name, n && n.kind])) : null
   const frames = envelope?.frames || []
   for (let i = 0; i < frames.length && out.length < LIMITS.maxViolations; i++) {
-    try { validateFrame(frames[i], declsById) } catch (e) { out.push(violationRecord(e, i)) }
+    try { validateFrame(frames[i], declsById, names) } catch (e) { out.push(violationRecord(e, i)) }
   }
   return out
 }

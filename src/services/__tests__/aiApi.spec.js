@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { createAiApi, pollJob, gateSignals, AiApiError } from '../aiApi.js'
+import { createAiApi, pollJob, gateSignals, AiApiError, usableArtifacts } from '../aiApi.js'
+import { setCustomSetting } from '../../lib/viz/customSetting.js'
 
 function recorder(responses) {
   const calls = []
@@ -37,10 +38,37 @@ describe('aiApi', () => {
     const api = createAiApi({ http })
     const r = await api.intake({ statement: 's', samples: [{ input: '1', output: '2' }] })
     expect(calls[0].body).toEqual({ statement: 's', samples: [{ in: '1', out: '2' }], cid: null })
+    await api.intake({ statement: 's', samples: [{ input: '1', output: '2' }], turnstileToken: 'tok' })
+    expect(calls[1].body.turnstileToken).toBe('tok')
     expect(r).toEqual({ problemHash: H, cache: 'miss', artifacts: {}, jobId: 'j1', runId: 'r1' })
     expect(await api.requestStage(H, 'solve', { runId: 'r1', mode: 'first' })).toEqual({ runId: 'r1', jobs: [{ jobId: 'j2', task: 'solution', model: 'm' }] })
     const job = await pollJob(api, 'j2', { sleep: () => Promise.resolve() })
     expect(job).toEqual({ status: 'done', task: 'solution', data: null, artifact: { stage: 'solution', ver: 2, data: { code: 'x' } }, error: null })
+  })
+
+  it('sends custom only on kit instrument requests when the custom setting is on', async () => {
+    const { calls, http } = recorder({ [`post /problems/${H}/stages/instrument`]: { status: 202, data: { runId: 'r1', jobs: [] } } })
+    const api = createAiApi({ http })
+    await api.requestStage(H, 'instrument', { runId: 'r1', mode: 'first', format: 'kit' })
+    expect(calls[0].body.custom).toBeUndefined()
+    setCustomSetting('on')
+    try {
+      await api.requestStage(H, 'instrument', { runId: 'r1', mode: 'first', format: 'kit' })
+      await api.requestStage(H, 'instrument', { runId: 'r1', mode: 'first' })
+    } finally {
+      setCustomSetting(null)
+    }
+    expect(calls[1].body.custom).toBe(true)
+    expect(calls[2].body.custom).toBeUndefined()
+  })
+
+  it('drops cached compositions that use custom components unless the custom setting is on', () => {
+    const withCustom = { ver: 2, data: { scene: [], custom: [{ name: 'b', code: 'return []', why: '' }] } }
+    const plain = { ver: 1, data: { scene: [], custom: [] } }
+    const arts = { plan: [{ ver: 1 }], composition: [withCustom, plain] }
+    expect(usableArtifacts(arts, false)).toEqual({ plan: [{ ver: 1 }], composition: [plain] })
+    expect(usableArtifacts(arts, true)).toBe(arts)
+    expect(usableArtifacts({ plan: [] }, false)).toEqual({ plan: [] })
   })
 
   it('turns a fetch refusal into { ok: false } and an HTTP error into AiApiError', async () => {
@@ -62,5 +90,17 @@ describe('aiApi', () => {
     expect(calls[0].body).toEqual({ kinds: ['misread'], context: { sample: 1, frame: null, viewTypes: null, grade: null } })
     expect(gateSignals('B', [{ check: 'examples', ok: true }, { check: 'instrumentable', ok: false }, { check: 'other', ok: true }]))
       .toEqual([{ gate: 'B', check: 'sampleMatch', result: 'pass' }, { gate: 'B', check: 'form', result: 'fail' }])
+  })
+
+  it('adds the judged artifact stage and version to gate signals, stress for both solution and brute', () => {
+    const subjects = [{ stage: 'solution', ver: 3 }, { stage: 'brute', ver: 2, checks: ['stress'] }]
+    expect(gateSignals('B', [{ check: 'examples', ok: true }, { check: 'stress', ok: false }], { subjects })).toEqual([
+      { gate: 'B', check: 'sampleMatch', result: 'pass', stage: 'solution', ver: 3 },
+      { gate: 'B', check: 'stress', result: 'fail', stage: 'solution', ver: 3 },
+      { gate: 'B', check: 'stress', result: 'fail', stage: 'brute', ver: 2 },
+    ])
+    // 버전을 모르는 산출물은 stage·ver 없이 보낸다
+    expect(gateSignals('A', [{ check: 'schema', ok: true }], { subjects: [{ stage: 'ir', ver: undefined }] }))
+      .toEqual([{ gate: 'A', check: 'schema', result: 'pass' }])
   })
 })
