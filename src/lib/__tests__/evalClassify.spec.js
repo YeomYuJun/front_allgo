@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { classifyRow, classifySummary, classifyText, declaredNames, notShownClass, splitNotShown, kitGrade } from '../evalClassify.js'
+import { classifyRow, classifySummary, classifyText, declaredNames, notShownClass, splitNotShown, kitGrade, screenRejectCode } from '../evalClassify.js'
 
 const CODE = [
   "const data = require('fs').readFileSync(0, 'utf8')",
@@ -60,6 +60,17 @@ describe('classifyRow', () => {
     expect(r).toMatchObject({ kind: 'infra', end: 'error' })
   })
 
+  it('classifies an intake rejection by the screen as screen, not infra', () => {
+    const ended = (code, method = 'intake') => ({ phase: 'ended', gates: {}, end: { kind: 'error' }, trail: [{ kind: 'request', stage: 'intake' }, { kind: 'apiError', method, status: code === 'REJECTED_INPUT' ? 400 : 409, code }] })
+    const judge = { pass: false, reason: 'ended.error' }
+    expect(classifyRow({ result: ended('NOT_A_PROBLEM') }, { judge })).toEqual({ kind: 'screen', reason: 'ended.error', code: 'NOT_A_PROBLEM' })
+    expect(classifyRow({ result: ended('REJECTED_INPUT') }, { judge }).code).toBe('REJECTED_INPUT')
+    expect(classifyRow({ result: ended('RATE_LIMITED') }, { judge }).kind).toBe('infra')
+    expect(classifyRow({ result: ended('NOT_A_PROBLEM', 'requestStage') }, { judge }).kind).toBe('infra')
+    expect(screenRejectCode({ trail: [] })).toBeNull()
+    expect(classifyText({ kind: 'screen', code: 'NOT_A_PROBLEM' })).toBe('screen (NOT_A_PROBLEM)')
+  })
+
   it('classifies a failed gate with its last check and codes', () => {
     const res = { phase: 'ended', gates: { A: { ok: true }, B: { ok: false, failed: 'stress' } }, end: { kind: 'unverified', gate: 'B' } }
     expect(classifyRow({ result: res }, { judge: { pass: false, reason: 'B.stress' }, codes: ['WRONG'] })).toEqual({ kind: 'gate', reason: 'B.stress', gate: 'B', check: 'stress', codes: ['WRONG'] })
@@ -88,7 +99,7 @@ describe('classifyRow', () => {
       { id: 'c', classify: { kind: 'gate', gate: 'C', check: 'outputSame', codes: [] } },
     ]
     const s = classifySummary(rows)
-    expect(s.counts).toEqual({ infra: 0, gate: 1, partial: 1, views: 0, pass: 1 })
+    expect(s.counts).toEqual({ infra: 0, screen: 0, gate: 1, partial: 1, views: 0, pass: 1 })
     expect(s.items).toEqual({ drawable: 1, notState: 1, noComponent: 0 })
     expect(s.byKind.gate).toEqual(['c'])
     expect(classifyText(rows[1].classify)).toBe('partial: drawable "dist", notState "x"')

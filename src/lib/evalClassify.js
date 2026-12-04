@@ -1,13 +1,25 @@
 // 평가 결과 행의 실패 분류. 판정(judgeRow)과 결과 행만 읽는 순수 함수다.
-// infra: 모델 산출물과 무관한 종료, gate: 게이트 실패나 그 밖의 종료, partial: 통과했지만 등급이 기대보다 낮음,
+// infra: 모델 산출물과 무관한 종료, screen: 접수 선별이 거절한 종료, gate: 게이트 실패나 그 밖의 종료, partial: 통과했지만 등급이 기대보다 낮음,
 // views: 판정의 views.* 실패, pass: 통과. 키트 기록의 partial 은 notShown 항목마다 drawable, notState, noComponent 로 나눈다.
 
 import { parse } from 'acorn'
 
-export const CLASSES = ['infra', 'gate', 'partial', 'views', 'pass']
+export const CLASSES = ['infra', 'screen', 'gate', 'partial', 'views', 'pass']
 export const ITEM_CLASSES = ['drawable', 'notState', 'noComponent']
 // 모델 산출물과 무관하게 끝난 종료 종류(네트워크, 시간 초과, 한도, 서버 오류)
 const INFRA_ENDS = new Set(['error', 'limit'])
+// 접수(intake) 단계에서 접수 선별이 거절할 때 서버가 돌려주는 오류 코드
+export const SCREEN_CODES = new Set(['NOT_A_PROBLEM', 'REJECTED_INPUT'])
+
+/* 접수 선별 거절 코드. 하네스 trail 의 apiError 중 method 가 intake 이고 code 가 SCREEN_CODES 인 마지막 항목의 code, 없으면 null */
+export function screenRejectCode(r) {
+  const list = r && Array.isArray(r.trail) ? r.trail : []
+  for (let i = list.length - 1; i >= 0; i--) {
+    const e = list[i]
+    if (e && e.kind === 'apiError' && e.method === 'intake' && SCREEN_CODES.has(e.code)) return e.code
+  }
+  return null
+}
 const IDENT = /[A-Za-z_$][\w$]*/g
 const PARSE_OPTS = { ecmaVersion: 'latest', sourceType: 'script', allowHashBang: true, allowReturnOutsideFunction: true }
 
@@ -97,7 +109,7 @@ function failedGate(r) {
 
 /*
  * 행 하나의 분류. judge: judgeRow 결과, solutionCode: 그때 시각화에 쓴 풀이 코드, codes: 마지막 게이트의 위반 코드.
- * 반환: { kind, reason, gate?, check?, codes?, end?, items?, reasons? }
+ * 반환: { kind, reason, gate?, check?, codes?, end?, code?, items?, reasons? }(code 는 screen 의 거절 코드)
  */
 export function classifyRow(row, { judge, solutionCode = '', codes = [] } = {}) {
   const r = row && row.result
@@ -107,6 +119,8 @@ export function classifyRow(row, { judge, solutionCode = '', codes = [] } = {}) 
   const reason = j.reason || null
   const g = failedGate(r)
   if (r.phase !== 'done') {
+    const sc = g ? null : screenRejectCode(r)
+    if (sc) return { kind: 'screen', reason, code: sc }
     if (!g && (!r.end || INFRA_ENDS.has(r.end.kind))) return { kind: 'infra', reason, end: r.end ? r.end.kind : r.phase || null }
     return { kind: 'gate', reason, gate: g || (r.end && r.end.gate) || null, check: g ? r.gates[g].failed || null : (r.end ? r.end.kind : null), codes }
   }
@@ -146,6 +160,7 @@ export function classifySummary(rows) {
 export function classifyText(c) {
   if (!c) return '-'
   if (c.kind === 'pass') return 'pass'
+  if (c.kind === 'screen') return `screen (${c.code})`
   if (c.kind === 'infra') return `infra (${c.end || c.reason || '-'})`
   if (c.kind === 'gate') return `gate ${[c.gate, c.check].filter(Boolean).join('.') || c.reason || '-'}${c.codes && c.codes.length ? ` [${c.codes.join(', ')}]` : ''}`
   if (c.kind === 'views') return `views ${c.reason}`
