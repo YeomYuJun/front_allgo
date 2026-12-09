@@ -5,7 +5,8 @@
 // noarbiter 재질의에서 둘 다 유지하고 중재 모델이 없어(409 NO_ARBITER) 검증 불가,
 // escalate 삽입 수정 2회가 실패하고 상위 모델(escalate)이 통과, revise 계획 revise 뒤의 삽입이 통과,
 // brutefix 완전탐색이 무작위 입력에서 틀리고 재질의에서 둘 다 유지, 중재가 풀이 편이라 완전탐색을 고쳐(bruteRepair) 통과,
-// kitfail 키트 계측(format kit)이 매번 기록하지 않은 이름을 그려 키트 게이트에 실패, vocab 계획이 어휘 밖(VOCAB)으로 NONE.
+// kitfail 키트 계측(format kit)이 매번 기록하지 않은 이름을 그려 키트 게이트에 실패, vocab 계획이 어휘 밖(VOCAB)으로 NONE,
+// slowbrute 완전탐색이 예제 밖의 입력에서 끝나지 않아 무작위 대조를 못 하고 예제만 통과한 풀이로 끝까지 진행.
 // format kit 계측은 kitfail 이 아니면 DEMO.composition 을 돌려준다.
 // legacy: true 면 새 계약(mode escalate·revise, preVerdict.observed, 2,000자 넘는 detail, signals 선택 필드)을
 // 모르는 서버처럼 400 INVALID_REQUEST 로 거절한다.
@@ -48,6 +49,13 @@ const BRUTE = [
 
 // 13번째 원소부터 시작하는 구간을 보지 않아 긴 입력에서 틀리는 완전탐색(예제는 길이 10 이하라 통과)
 const BUGGY_BRUTE = { code: BRUTE.replace('for (let i = 0; i < n; i++) {', 'for (let i = 0; i < Math.min(n, 12); i++) {'), checker: null }
+
+/* 예제 입력이 아니면 끝나지 않는 완전탐색. 무작위 입력마다 시간 초과가 난다 */
+function slowBrute(samples) {
+  const known = JSON.stringify(samples.map((s) => s.input.trim()))
+  const guard = `if (!${known}.includes(input.join('\\n'))) {\n  while (true) {}\n}`
+  return { code: BRUTE.replace('const n = Number(input[0]);', `${guard}\nconst n = Number(input[0]);`), checker: null }
+}
 
 const PYTHON = [
   'import sys',
@@ -224,7 +232,7 @@ export function createFakeAiHttp({ scenario = 'ok', delayMs = 900, legacy = fals
     if (mode === 'first') {
       return [
         { stage: 'solve', task: 'solution', artifactStage: 'solution', data: buggyFirst ? DEMO.buggy : DEMO.solution },
-        { stage: 'solve', task: 'brute', artifactStage: 'brute', data: scenario === 'brutefix' ? BUGGY_BRUTE : DEMO.brute },
+        { stage: 'solve', task: 'brute', artifactStage: 'brute', data: scenario === 'brutefix' ? BUGGY_BRUTE : scenario === 'slowbrute' ? slowBrute(DEMO.samples) : DEMO.brute },
       ]
     }
     if (mode === 'requery') {

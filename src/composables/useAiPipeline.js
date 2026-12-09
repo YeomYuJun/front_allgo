@@ -572,7 +572,7 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
         const vers = { solution: s.ver, brute: brs[0].ver }
         let r = await gateB(my, cand.solution, cand.brute, STRESS_CACHED, vers)
         // 반례 없이 대조 수만 모자라면 전체 개수로 한 번 더 대조한다
-        if (!r.ok && r.failed === 'stress' && !r.counterexample) r = await gateB(my, cand.solution, cand.brute, STRESS_FRESH, vers)
+        if (r.stressBlocked || (!r.ok && r.failed === 'stress' && !r.counterexample)) r = await gateB(my, cand.solution, cand.brute, STRESS_FRESH, vers)
         if (r.ok) { pair = cand; g = r; state.versions.solution = s.ver; state.versions.brute = brs[0].ver; break }
         pair = cand; g = r
       }
@@ -593,10 +593,11 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
       if (state.repairs.solve >= MAX_REPAIRS) endUnverified(unverifiedText(g))
       // 풀이를 고쳐서는 풀리지 않는 실패는 수정 호출을 쓰지 않고 끝낸다
       if (g.failed === 'syntax' && g.who === 'brute') endUnverified('확인용 완전탐색 코드나 검사기에 구문 오류가 있어 풀이와 대조하지 못했습니다. 같은 문제를 다시 시작해 주세요.')
+      // 반례 없이 무작위 대조를 못 했고 통과한 예제도 없는 경우. 예제를 통과했으면 게이트가 예제만 대조한 통과(examplesOnly)로 돌려준다
       if (g.failed === 'stress' && !g.counterexample) {
         endUnverified(g.who === 'generator'
-          ? '문제 분석 결과로 무작위 입력을 만들지 못해 완전탐색과 대조하지 못했습니다. 풀이는 예제만 통과한 상태입니다.'
-          : '확인용 완전탐색 코드가 줄인 입력에서도 시간 안에 끝나지 않아 대조한 입력 수가 모자랍니다. 풀이는 예제만 통과한 상태입니다.')
+          ? '문제 분석 결과로 무작위 입력을 만들지 못해 완전탐색과 대조하지 못했고, 대조할 예제도 없습니다.'
+          : '확인용 완전탐색 코드가 줄인 입력에서도 시간 안에 끝나지 않아 대조한 입력 수가 모자라고, 대조할 예제도 없습니다.')
       }
       state.repairs.solve++
       if (g.failed === 'bruteExamples') {
@@ -774,12 +775,14 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
       if (ct && (ct.category !== target.category || ct.structure !== target.structure)) continue
       setActivity('저장된 시각화용 풀이를 다시 검사하고 있습니다')
       const g = await gateB(my, c.data, state.brute, STRESS_CACHED, undefined, true)
-      if (g.ok) { state.versions['viz-solution'] = c.ver; return { solution: c.data, gate: g } }
+      if (g.ok && !g.stressBlocked) { state.versions['viz-solution'] = c.ver; return { solution: c.data, gate: g } }
     }
     setActivity('대표 자료구조로 시각화용 풀이를 작성하고 있습니다')
     let sol = await stage(my, 'solve', { mode: 'vizSolve', vizTarget: target })
     if (!sol || !sol.code) return null
     let g = await gateB(my, sol, state.brute, STRESS_FRESH, undefined, true)
+    // 무작위 대조를 하지 못한 시각화용 풀이는 쓰지 않는다
+    if (g.stressBlocked) return null
     if (!g.ok) {
       const cex = g.counterexample || {}
       // 시각화용 풀이를 고쳐서는 풀리지 않는 실패는 고치지 않는다
@@ -796,7 +799,7 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
       if (!sol || !sol.code) return null
       g = await gateB(my, sol, state.brute, STRESS_FRESH, undefined, true)
     }
-    return g.ok ? { solution: sol, gate: g } : null
+    return g.ok && !g.stressBlocked ? { solution: sol, gate: g } : null
   }
 
   /*

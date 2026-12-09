@@ -46,6 +46,28 @@ describe('useAiPipeline with the fake server', () => {
     expect(p.state.end.message).toContain('따로 계산할 모델')
   }, 30000)
 
+  it('continues to the visualization as examples only when the brute force never finishes on random inputs', async () => {
+    const http = createFakeAiHttp({ scenario: 'slowbrute', delayMs: 0 })
+    const signals = []
+    const wrapped = { get: http.get, async post(url, body) { if (/\/signals$/.test(url)) signals.push(...(body.gates || [])); return http.post(url, body) } }
+    // 끝나지 않는 반복문이 있는 코드는 예제 입력에서만 실행하고, 그 밖의 입력은 시간 초과로 돌려준다
+    const known = DEMO.samples.map((s) => s.input)
+    const run = (lang, req) => (req.code.includes('while (true)') && !known.includes(req.stdin)
+      ? Promise.resolve({ status: 'timeout', stdout: '', stderr: '', error: null, timeMs: 1000, extra: null })
+      : fakeRun(lang, req))
+    const p = useAiPipeline({ api: createAiApi({ http: wrapped }), runner: { run, dispose() {} }, pollMs: 0 })
+    await p.start(problem)
+    expect([p.state.phase, p.state.end, p.state.repairs.solve]).toEqual(['done', null, 0])
+    expect(p.state.envelopes).toHaveLength(3)
+    expect([p.state.gates.B.ok, p.state.gates.B.examplesOnly, p.state.gates.B.stressBlocked]).toEqual([true, true, 'brute'])
+    expect(p.state.warnings).toContainEqual({ kind: 'brute-too-slow' })
+    expect(p.state.warnings.some((w) => w.kind === 'examples-only')).toBe(false)
+    const b = signals.filter((s) => s.gate === 'B')
+    expect(b.filter((s) => s.check === 'stress').map((s) => s.result)).toEqual(['fail'])
+    expect(b.some((s) => s.check === 'maxInput')).toBe(false)
+    expect(b.filter((s) => s.check === 'sampleMatch').every((s) => s.result === 'pass')).toBe(true)
+  }, 30000)
+
   it('repairs failing insertions, then downgrades and shows code only when they keep failing', async () => {
     const a = pipelineFor('trace')
     await a.start(problem)

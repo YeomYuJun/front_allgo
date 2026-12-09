@@ -165,6 +165,32 @@ describe('solutionGate', () => {
     expect(r.stats.stressExecuted).toBeGreaterThanOrEqual(50)
   })
 
+  it('passes as examples only when the brute force times out on every random input', async () => {
+    const base = fakeRun()
+    const known = examples.map((e) => e.input)
+    const slowOffExamples = async (lang, req) => {
+      if (req.code === BRUTE && !known.includes(req.stdin)) return { status: 'timeout', stdout: '', stderr: '', error: null, timeMs: 1000 }
+      return base(lang, req)
+    }
+    const r = await runSolutionGate({ ir, solution: { code: SOLUTION }, brute: { code: BRUTE }, examples, run: slowOffExamples })
+    expect([r.ok, r.failed, r.examplesOnly, r.stressBlocked, r.counterexample]).toEqual([true, null, true, 'brute', null])
+    expect(r.checks.find((c) => c.check === 'stress')).toMatchObject({ ok: false, detail: { reason: 'too-few-executed', executed: 0 } })
+    expect(r.checks.map((c) => c.check)).toEqual(['syntax', 'instrumentable', 'examples', 'stress', 'determinism', 'integerRange'])
+    expect(r.warnings.map((w) => w.kind)).toEqual(['stress-rung-skipped', 'brute-too-slow'])
+    expect(r.stats.maxRuns).toBe(0)
+  })
+
+  it('passes as examples only when random inputs cannot be generated, and still fails on a wrong example', async () => {
+    // A 의 범위가 뒤집혀 있어 무작위 입력을 만들 수 없다
+    const broken = { ...ir, vars: [ir.vars[0], { ...ir.vars[1], min: 10, max: 1 }] }
+    const r = await runSolutionGate({ ir: broken, solution: { code: SOLUTION }, brute: { code: BRUTE }, examples, run: fakeRun() })
+    expect([r.ok, r.examplesOnly, r.stressBlocked]).toEqual([true, true, 'generator'])
+    expect(r.checks.find((c) => c.check === 'stress').ok).toBe(false)
+    expect(r.warnings.map((w) => w.kind)).toEqual(['generator-failed'])
+    const bad = await runSolutionGate({ ir: broken, solution: { code: SOLUTION }, brute: { code: BRUTE }, examples: [{ input: '2\n1 2\n', output: '4\n' }], run: fakeRun() })
+    expect([bad.ok, bad.failed, bad.stressBlocked]).toEqual([false, 'examples', null])
+  })
+
   it('skips random inputs whose expected output exceeds the sandbox output limit', async () => {
     const base = fakeRun()
     // 첫 수가 짝수인 입력은 출력이 상한을 넘는 것으로 친다

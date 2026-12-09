@@ -10,7 +10,7 @@ import { fmt, TITLE_H } from '../traceViews/style.js'
 import { prefersReducedMotion } from '../motion.js'
 import { getComponent, byLegacyType, makeReader, makeEnv } from './registry.js'
 import { parseLine } from './compose.js'
-import { buildScene, TWO_COL_MIN_W } from './layout.js'
+import { buildScene, layoutBoxes, TWO_COL_MIN_W } from './layout.js'
 import { titleNodes, emptyNode } from './common.js'
 import { createTransition, findMoves } from './core/transition.js'
 import { boundsOf } from './core/metrics.js'
@@ -73,6 +73,14 @@ function withAutoPointer(name, opts, read) {
   const isInt = (p) => { const g = read(p); return !!g && g.kind === 'scalar' && Number.isInteger(g.value) }
   const pair = ROW_COL_NAMES.find(([a, b]) => isInt(a) && isInt(b))
   return pair ? { ...opts, pointers: [{ name: `${pair[0]},${pair[1]}`, at: pair }] } : opts
+}
+
+/* 맞춤과 정렬에 쓰는 노드 범위. 글자 노드는 폭이 넓은 글자(한글 등)를 글자 크기만큼으로 세어 boundsOf 보다 넓게 잡는다 */
+function extentOf(n) {
+  const b = boundsOf(n)
+  if (!b || n.kind !== 'text') return b
+  const extra = [...n.text].filter((ch) => ch.codePointAt(0) >= 0x1100).length * (n.size || 12) * 0.4
+  return { ...b, x: n.align === 'center' ? b.x - extra / 2 : n.align === 'right' ? b.x - extra : b.x, w: b.w + extra }
 }
 
 /* 노드를 가로로 dx 만큼 옮긴 사본 */
@@ -222,19 +230,24 @@ export function createKitRenderer() {
     c.fit = null
     c.deco = null
     c.pack = null
+    c.align = null
     return c
   }
+
+  /* 맞춤, 정렬, 열 당기기의 범위를 볼 프레임 번호(FIT_SAMPLES 개 이하) */
+  const fitKs = () => (c.sampleKs.length > FIT_SAMPLES ? pick(c.sampleKs, FIT_SAMPLES) : c.sampleKs)
 
   /*
    * 장면을 캔버스에 맞추는 변환 { s, tx, ty }. 고른 프레임들의 장면이 차지하는 범위를 캔버스 가운데에 두고,
    * 범위가 캔버스보다 작으면 FIT_MAX 배까지 키운다. 프레임마다 바뀌지 않게 (W, H) 마다 한 번 계산한다.
+   * 줄마다 내용이 상자 가운데에 있으므로(alignFor) 한 열 장면의 범위는 캔버스 가운데에 대해 좌우가 같다.
    */
   function fitFor(W, H) {
     if (c.fit && c.fit.W === W && c.fit.H === H) return c.fit
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
-    for (const k of c.sampleKs.length > FIT_SAMPLES ? pick(c.sampleKs, FIT_SAMPLES) : c.sampleKs) {
+    for (const k of fitKs()) {
       for (const n of build(k, W, H)) {
-        const b = boundsOf(n)
+        const b = extentOf(n)
         if (!b) continue
         x0 = Math.min(x0, b.x); y0 = Math.min(y0, b.y); x1 = Math.max(x1, b.x + b.w); y1 = Math.max(y1, b.y + b.h)
       }
@@ -267,20 +280,61 @@ export function createKitRenderer() {
     return nodes
   }
 
-  /* 프레임 k 의 장면(열 당기기 전). 값이 없거나 바인딩이 실패한 줄은 제목과 빈 안내로 그린다 */
+  const lineOfKey = (key) => parseInt(key, 10)
+  const isSide = (i) => { const l = c.lines[i]; return !!l && (l.area || l.comp.area) === 'side' }
+
+  /*
+   * 프레임 k 의 장면(정렬 전) { nodes, blank }. 값이 없거나 바인딩이 실패한 줄은 제목과 빈 안내로 그린다.
+   * blank 는 그렇게 그린 줄과 구성 요소가 빈 안내를 낸 줄의 번호다.
+   */
   function rawBuild(k, W, H) {
     const st = c.replay.at(k)
     const recent = { k, ops: opsOf(c.frames[k - 1]) }
+    const blank = new Set()
     const entries = c.lines.map((l, i) => {
       const p = l.props(st, recent)
       if (isProps(p)) return { comp: l.comp, props: p, area: l.area, cap: c.caps[i] }
+      blank.add(i)
       return { comp: placeholder(l.comp, l.title), props: {}, area: l.area, cap: c.caps[i] }
     })
-    return buildScene(entries, W, H, (i) => makeEnv(i, c.layouts[i] ? { layout: c.layouts[i] } : {}))
+    const nodes = buildScene(entries, W, H, (i) => makeEnv(i, c.layouts[i] ? { layout: c.layouts[i] } : {}))
+    for (const n of nodes) if (n.key.endsWith(':empty:0')) blank.add(lineOfKey(n.key))
+    return { nodes, blank }
   }
 
-  const lineOfKey = (key) => parseInt(key, 10)
-  const isSide = (i) => { const l = c.lines[i]; return !!l && (l.area || l.comp.area) === 'side' }
+  /*
+   * 줄별 가로 정렬 { boxes, dx }. 규칙: 모든 줄의 내용을 그 줄 상자의 가로 가운데에 둔다.
+   * dx[i] 는 고른 프레임들에서 줄 i 의 내용이 차지한 범위를 상자 가운데로 옮기는 거리다(범위가 상자보다 넓으면 0).
+   * 값이 없는 프레임은 범위에서 뺀다. 프레임마다 바뀌지 않게 (W, H) 마다 한 번 계산한다.
+   */
+  function alignFor(W, H) {
+    if (c.align && c.align.W === W && c.align.H === H) return c.align
+    const boxes = layoutBoxes(c.lines.map((l, i) => ({ area: l.area || l.comp.area, weight: l.comp.weight, cap: c.caps[i] })), W, H)
+    const lo = c.lines.map(() => Infinity), hi = c.lines.map(() => -Infinity)
+    for (const k of fitKs()) {
+      const { nodes, blank } = rawBuild(k, W, H)
+      for (const n of nodes) {
+        const i = lineOfKey(n.key)
+        const b = blank.has(i) ? null : extentOf(n)
+        if (!b) continue
+        lo[i] = Math.min(lo[i], b.x); hi[i] = Math.max(hi[i], b.x + b.w)
+      }
+    }
+    const dx = c.lines.map((_, i) => (boxes[i] && hi[i] > lo[i] && hi[i] - lo[i] <= boxes[i].w ? boxes[i].x + boxes[i].w / 2 - (lo[i] + hi[i]) / 2 : 0))
+    c.align = { W, H, boxes, dx }
+    return c.align
+  }
+
+  /* 프레임 k 의 장면에 줄별 정렬을 적용한 것(열 당기기 전). 값이 없는 줄의 제목과 안내는 상자 가운데에 가운데 맞춤으로 둔다 */
+  function aligned(k, W, H) {
+    const { boxes, dx } = alignFor(W, H)
+    const { nodes, blank } = rawBuild(k, W, H)
+    return nodes.map((n) => {
+      const i = lineOfKey(n.key)
+      if (blank.has(i)) return n.kind === 'text' ? { ...n, x: boxes[i].x + boxes[i].w / 2, align: 'center' } : n
+      return dx[i] ? shiftX(n, dx[i]) : n
+    })
+  }
 
   /*
    * 2열 배치에서 오른쪽 열을 왼쪽으로 당길 거리(0 이하). 고른 프레임들에서 왼쪽 열 내용의 오른쪽 끝과
@@ -292,9 +346,9 @@ export function createKitRenderer() {
     const two = W >= TWO_COL_MIN_W && c.lines.some((_, i) => isSide(i)) && c.lines.some((_, i) => !isSide(i))
     if (two) {
       let mainX1 = -Infinity, sideX0 = Infinity
-      for (const k of pick(c.sampleKs, Math.min(FIT_SAMPLES, c.sampleKs.length))) {
-        for (const n of rawBuild(k, W, H)) {
-          const b = boundsOf(n)
+      for (const k of fitKs()) {
+        for (const n of aligned(k, W, H)) {
+          const b = extentOf(n)
           if (!b) continue
           if (isSide(lineOfKey(n.key))) sideX0 = Math.min(sideX0, b.x)
           else mainX1 = Math.max(mainX1, b.x + b.w)
@@ -309,7 +363,7 @@ export function createKitRenderer() {
   /* 프레임 k 의 장면. 오른쪽 열의 노드는 packFor 만큼 왼쪽으로 옮긴다 */
   function build(k, W, H) {
     const dx = packFor(W, H)
-    const nodes = rawBuild(k, W, H)
+    const nodes = aligned(k, W, H)
     return dx ? nodes.map((n) => (isSide(lineOfKey(n.key)) ? shiftX(n, dx) : n)) : nodes
   }
 

@@ -201,8 +201,9 @@ export function maxRunTimeout(ir) {
   return Math.min(MAX_RUN_CAP_MS, Math.max(1, (ir.limits && ir.limits.timeMs) || DEFAULT_LIMITS.timeMs) * 10)
 }
 
-// 결과: { ok, failed, who, checks, warnings, requiresGateD, examplesOnly, stats, counterexample }
+// 결과: { ok, failed, who, checks, warnings, requiresGateD, examplesOnly, stressBlocked, stats, counterexample }
 // who: 실패의 원인 쪽. solution | brute | generator | either | null
+// stressBlocked: 반례 없이 무작위 대조를 하지 못한 원인 쪽. generator | brute | null. 값이 있으면 예제만 대조한 통과(examplesOnly)다
 // maxInput 이 false 면 최대 입력 실행을 하지 않는다(작은 입력에서만 도는 시각화용 풀이)
 export async function runSolutionGate({
   ir, solution, brute, examples, run,
@@ -221,9 +222,20 @@ export async function runSolutionGate({
   const checker = brute && brute.checker ? brute.checker : null
   let counterexample = null
   let who = null
-  const result = (failed) => ({ ok: !failed, failed: failed || null, who: failed ? who : null, checks, warnings, requiresGateD, examplesOnly, stats, counterexample })
+  let stressBlocked = null
+  const result = (failed) => ({ ok: !failed, failed: failed || null, who: failed ? who : null, checks, warnings, requiresGateD, examplesOnly, stressBlocked, stats, counterexample })
   const fail = (check, detail, by = 'solution') => { who = by; checks.push({ check, ok: false, detail }); return result(check) }
   const pass = (check, detail = null) => checks.push({ check, ok: true, detail })
+  // 반례 없이 무작위 대조를 하지 못한 경우(by: generator 는 입력 생성 실패, brute 는 완전탐색 시간 초과로 대조 수 부족).
+  // 예제를 하나라도 통과했으면 stress 를 통과하지 못한 검사로 남기고 예제만 대조한 결과로 이어 간다(null 반환). 아니면 실패 결과
+  const blockStress = (by, detail) => {
+    if (!stats.examples) return fail('stress', detail, by)
+    checks.push({ check: 'stress', ok: false, detail })
+    stressBlocked = by
+    examplesOnly = true
+    warnings.push({ kind: by === 'generator' ? 'generator-failed' : 'brute-too-slow' })
+    return null
+  }
 
   // 구문
   const synErr = { solution: checkSyntax(solution.code), brute: brute ? checkSyntax(brute.code, true) : null, checker: checker ? checkSyntax(checker, true) : null }
@@ -281,28 +293,32 @@ export async function runSolutionGate({
   }
   let pool = null
   if (checkSrc && brute) {
-    let built
+    let built = null
     try { built = await buildPool('c', 'full', STRESS_LADDER) } catch (e) {
-      return fail('stress', { message: e instanceof IrError ? e.message : String(e && e.message) }, 'generator')
+      const blocked = blockStress('generator', { message: e instanceof IrError ? e.message : String(e && e.message) })
+      if (blocked) return blocked
     }
-    stats.constraint = { generated: built.generated, passed: built.passed, error: built.error }
-    if (built.passed < CONSTRAINT_MIN_PASSED) {
-      examplesOnly = true
-      warnings.push({ kind: 'constraint-check-few', generated: built.generated, passed: built.passed })
-    } else {
-      pool = built.pool
+    if (built) {
+      stats.constraint = { generated: built.generated, passed: built.passed, error: built.error }
+      if (built.passed < CONSTRAINT_MIN_PASSED) {
+        examplesOnly = true
+        warnings.push({ kind: 'constraint-check-few', generated: built.generated, passed: built.passed })
+      } else {
+        pool = built.pool
+      }
     }
   }
 
   if (examplesOnly) {
-    warnings.push({ kind: 'examples-only', constraints: ir.unmodeledConstraints })
+    if (!stressBlocked) warnings.push({ kind: 'examples-only', constraints: ir.unmodeledConstraints })
   } else {
     // 스트레스 비교
     if (brute) {
       // 거른 입력으로 대조할 때는 통과분 수가 기준이다(30 이상이면 대조한다)
       const required = pool ? Math.min(minExecuted, CONSTRAINT_MIN_PASSED) : minExecuted
       const mismatches = []
-      // 한 번의 대조 패스. inputs 가 있으면 그 입력(구간별)을, 없으면 ladder 의 크기로 만든 입력을 쓴다
+      // 한 번의 대조 패스. inputs 가 있으면 그 입력(구간별)을, 없으면 ladder 의 크기로 만든 입력을 쓴다.
+      // 입력 생성이 실패하면 거기서 멈추고 그 내용({ rung, message })을, 끝까지 돌면 null 을 돌려준다
       const stressPass = async (tag, values, ladder, inputs) => {
         const quota = splitCount(stressCount, ladder.length)
         for (let rung = 0; rung < ladder.length && mismatches.length < mismatchCap; rung++) {
@@ -314,7 +330,7 @@ export async function runSolutionGate({
             if (inputs) input = inputs[rung][k]
             else {
               try { input = genRetry(ir, `${seed}:${tag}${rung}:${k}`, scale, { values }) } catch (e) {
-                return fail('stress', { rung, message: e instanceof IrError ? e.message : String(e && e.message) }, 'generator')
+                return { rung, message: e instanceof IrError ? e.message : String(e && e.message) }
               }
             }
             const b = await run('js', { code: brute.code, stdin: input, timeoutMs: STRESS_TIMEOUT_MS, seed })
@@ -332,16 +348,14 @@ export async function runSolutionGate({
         }
         return null
       }
-      const firstFail = await stressPass('s', 'full', STRESS_LADDER, pool)
-      if (firstFail) return firstFail
+      let genFail = await stressPass('s', 'full', STRESS_LADDER, pool)
       // 완전탐색이 시간 초과로 멈춰 대조 수가 모자라면, 개수와 값 범위를 모두 줄인 입력으로 한 번 더 대조한다
-      if (!mismatches.length && stats.stressExecuted < required && stats.stressSkippedRungs.length) {
+      if (!genFail && !mismatches.length && stats.stressExecuted < required && stats.stressSkippedRungs.length) {
         let inputs = null
         if (pool) {
           try { inputs = (await buildPool('w', 'scaled', SMALL_LADDER)).pool } catch { inputs = SMALL_LADDER.map(() => []) }
         }
-        const againFail = await stressPass('v', 'scaled', SMALL_LADDER, inputs)
-        if (againFail) return againFail
+        genFail = await stressPass('v', 'scaled', SMALL_LADDER, inputs)
       }
       if (stats.stressSkippedRungs.length) warnings.push({ kind: 'stress-rung-skipped', rungs: stats.stressSkippedRungs })
       if (mismatches.length) {
@@ -349,14 +363,19 @@ export async function runSolutionGate({
         counterexample = { input: clip(m.input), brute: clip(m.brute), solution: clip(m.solution), who: m.who, status: m.status || 'wrong' }
         return fail('stress', { mismatches: mismatches.length, executed: stats.stressExecuted }, m.who)
       }
-      if (stats.stressExecuted < required) return fail('stress', { reason: 'too-few-executed', executed: stats.stressExecuted, required }, 'brute')
-      pass('stress', { executed: stats.stressExecuted })
+      // 반례가 없는데 대조를 끝내지 못했으면 예제만 대조한 결과로 바꾼다
+      let blocked = null
+      if (genFail) blocked = blockStress('generator', genFail)
+      else if (stats.stressExecuted < required) blocked = blockStress('brute', { reason: 'too-few-executed', executed: stats.stressExecuted, required })
+      else pass('stress', { executed: stats.stressExecuted })
+      if (blocked) return blocked
     }
 
-    // 최대 입력 실행
+    // 최대 입력 실행. 무작위 대조를 하지 못해 예제만 대조한 결과가 되었으면 하지 않는다
     const limit = maxRunTimeout(ir)
     const budget = (ir.limits && ir.limits.timeMs) || DEFAULT_LIMITS.timeMs
-    for (const shape of maxInput ? ['random', 'sorted', 'same'] : []) {
+    const runMax = maxInput && !stressBlocked
+    for (const shape of runMax ? ['random', 'sorted', 'same'] : []) {
       onProgress({ phase: 'max', shape })
       let input
       try { input = generate(ir, `${seed}:max:${shape}`, 1, { shape, counts: 'max' }) } catch (e) {
@@ -388,7 +407,7 @@ export async function runSolutionGate({
       }
       if (r.timeMs > budget) warnings.push({ kind: 'slow', shape, timeMs: Math.round(r.timeMs), budgetMs: budget })
     }
-    if (maxInput) pass('maxInput', { runs: stats.maxRuns, limitMs: limit })
+    if (runMax) pass('maxInput', { runs: stats.maxRuns, limitMs: limit })
   }
 
   // 결정성

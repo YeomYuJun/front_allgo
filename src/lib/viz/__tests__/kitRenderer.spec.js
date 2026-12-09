@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { createKitRenderer, createAutoRenderer, rendererSetting, pickRenderer, linesOf } from '../kitRenderer.js'
-import { countOutside, countTextOverlaps, countTextShapeOverlaps, segmentHitsBox, sceneMetrics, glyphBox } from '../core/metrics.js'
+import { boundsOf, countOutside, countTextOverlaps, countTextShapeOverlaps, segmentHitsBox, sceneMetrics, glyphBox } from '../core/metrics.js'
 import { checkScene } from '../core/node.js'
 
 // 그리기 호출을 받아 두기만 하는 2D 컨텍스트
@@ -105,6 +105,76 @@ describe('kit renderer on a kit envelope', () => {
     auto.draw(fakeCtx(), view(KIT, 2, input))
     expect(auto.current()).toBe('kit')
     expect(auto.sceneAt(2).length).toBeGreaterThan(0)
+  })
+})
+
+describe('kit renderer fit', () => {
+  // 처음 두 프레임에는 dp 가 아직 기록되지 않아 제목과 빈 안내만 그려진다
+  const ONE = {
+    meta: { views: [], names: [{ name: 'dp', kind: 'list' }, { name: 'i', kind: 'scalar' }] },
+    frames: [
+      { op: 'rec', args: { set: { i: 0 } }, line: 2 },
+      { op: 'rec', args: { set: { dp: [4, 0, 0, 0, 0, 0] } }, line: 3 },
+      { op: 'rec', args: { set: { dp: { p: [[1, 5]] }, i: 1 } }, line: 6 },
+      { op: 'rec', args: { set: { dp: { p: [[2, 9]] }, i: 2 } }, line: 6 },
+    ],
+  }
+  const oneInput = { record: 'kit', composition: { scene: ["kit.array('dp', { title: 'dp[i]', pointers: [{ name: 'i', at: 'i' }] })"], notShown: [] } }
+  const PAIR = {
+    meta: { views: [{ id: 'dp', type: 'array1d', size: 6, title: 'dp[i]' }, { id: 'v', type: 'scalars', title: 'variables' }] },
+    frames: [
+      { op: 'array1d.set', args: { v: 'dp', at: 0, value: 4 }, line: 3 },
+      { op: 'scalars.set', args: { v: 'v', name: 'best', value: 4 }, line: 5 },
+      { op: 'array1d.set', args: { v: 'dp', at: 1, value: 7 }, line: 6 },
+    ],
+  }
+  const sized = (env, head, W, H, input = null) => ({ ...view(env, head, input), W, H })
+
+  // 프레임 k 를 그린 뒤 노드들이 캔버스에서 차지한 가로 범위 [왼쪽, 오른쪽]
+  function spanOn(r, nodes) {
+    let lo = Infinity, hi = -Infinity
+    for (const n of nodes) {
+      const b = boundsOf(n)
+      if (!b) continue
+      lo = Math.min(lo, r.toCanvas(b.x, 0)[0]); hi = Math.max(hi, r.toCanvas(b.x + b.w, 0)[0])
+    }
+    return [lo, hi]
+  }
+
+  it('centers a single array on the canvas with the same transform on every frame', () => {
+    for (const [W, H] of [[633, 480], [1067, 680]]) {
+      const r = createKitRenderer()
+      const origins = []
+      for (let k = 0; k <= ONE.frames.length; k++) {
+        r.draw(fakeCtx(), sized(ONE, k, W, H, oneInput))
+        origins.push(r.toCanvas(0, 0).join(','))
+        const [lo, hi] = spanOn(r, r.sceneAt(k))
+        expect(lo).toBeGreaterThanOrEqual(0)
+        expect(hi).toBeLessThanOrEqual(W)
+        expect(Math.abs(lo - (W - hi))).toBeLessThanOrEqual(1)
+      }
+      expect(new Set(origins).size).toBe(1)
+      const [lo, hi] = spanOn(r, r.sceneAt(ONE.frames.length).filter((n) => n.key.startsWith('0:cell:')))
+      expect(Math.abs(lo - (W - hi))).toBeLessThanOrEqual(1)
+      // 칸 6개(각 60)가 FIT_MAX 배로 커진다
+      expect(hi - lo).toBeGreaterThan(530)
+    }
+  })
+
+  it('centers an array and a variables list on the same axis in one column', () => {
+    const W = 633
+    const r = createKitRenderer()
+    r.draw(fakeCtx(), sized(PAIR, PAIR.frames.length, W, 480))
+    const nodes = r.sceneAt(PAIR.frames.length)
+    const cells = spanOn(r, nodes.filter((n) => n.key.startsWith('0:cell:')))
+    const vars = spanOn(r, nodes.filter((n) => n.key.startsWith('1:')))
+    expect(Math.abs(cells[0] - (W - cells[1]))).toBeLessThanOrEqual(1)
+    expect(Math.abs(vars[0] - (W - vars[1]))).toBeLessThanOrEqual(1)
+    expect(vars[0]).toBeGreaterThan(cells[0])
+    // 값이 아직 없는 프레임의 제목과 빈 안내도 같은 축에 놓인다
+    r.draw(fakeCtx(), sized(PAIR, 0, W, 480))
+    const blank = spanOn(r, r.sceneAt(0).filter((n) => n.key.startsWith('1:')))
+    expect(Math.abs(blank[0] - (W - blank[1]))).toBeLessThanOrEqual(1)
   })
 })
 
