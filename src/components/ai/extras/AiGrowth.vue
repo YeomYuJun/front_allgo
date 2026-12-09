@@ -124,7 +124,7 @@ const varName = computed(() => (result.value && result.value.name) || 'n')
 </template>
 
 <style scoped>
-.growth { display: flex; flex-direction: column; gap: 8px; }
+.growth { border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
 .hd { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .hd h3 { margin: 0; font-family: var(--sans); font-size: 14px; color: var(--fg); }
 .desc, .note { margin: 0; font-size: 12px; color: var(--fg-dim); }

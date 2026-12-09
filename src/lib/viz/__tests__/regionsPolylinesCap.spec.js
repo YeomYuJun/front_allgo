@@ -55,9 +55,10 @@ describe('layout caps', () => {
     expect(boxes[1].h).toBe(H - 2 * PAD - GAP - 60)
   })
 
-  it('stacks from the top when every line is capped', () => {
+  it('centers the stack in the column when every line is capped', () => {
     const boxes = layoutBoxes([{ area: 'main', weight: 1, cap: 50 }, { area: 'main', weight: 1, cap: 60 }], 400, 400)
-    expect(boxes.map((b) => [b.y, b.h])).toEqual([[PAD, 50], [PAD + 50 + GAP, 60]])
+    const top = PAD + (400 - 2 * PAD - (50 + GAP + 60)) / 2
+    expect(boxes.map((b) => [b.y, b.h])).toEqual([[top, 50], [top + 50 + GAP, 60]])
   })
 
   it('array, vars and text give a cap', () => {

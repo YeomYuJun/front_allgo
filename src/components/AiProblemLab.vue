@@ -967,7 +967,8 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.ap-turnstile { margin-bottom: 12px; }
+/* 상자가 안 보일 때 빈 자리가 남지 않게 controls 의 줄 간격(16px)을 상쇄한다 */
+.ap-turnstile { margin-bottom: -16px; }
 .wrap{max-width:1280px;margin:0 auto;padding:96px 40px 40px;position:relative;z-index:3;}
 .crumb{display:flex;align-items:center;gap:12px;font-family:var(--mono);font-size:12px;color:var(--fg-mute);letter-spacing:.04em;margin-bottom:26px;}
 .crumb a:hover{color:var(--acc);}

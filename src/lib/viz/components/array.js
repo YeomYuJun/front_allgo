@@ -14,8 +14,8 @@ export default {
   weight: 1,
   options: { ...COMMON_OPTIONS, chars: 'boolean' },
 
-  // 제목, 색인 줄, 칸(최대 40), 포인터 두 줄까지의 높이
-  cap() { return TITLE_H + 16 + 40 + 2 * PTR_H + 8 },
+  // 제목, 색인 줄, 칸(최대 52), 포인터 두 줄까지의 높이
+  cap() { return TITLE_H + 16 + 52 + 2 * PTR_H + 8 },
 
   fromValues(ref, opts, read) {
     return asBindResult(() => {
@@ -63,9 +63,9 @@ export default {
       byAt.get(p.at).push(p)
     }
     const ptrRows = Math.max(0, ...[...byAt.values()].map((l) => l.length))
-    const cw = Math.min(48, area.w / n)
+    const cw = Math.min(60, area.w / n)
     const idxH = cw >= 18 ? 16 : 0
-    const ch = Math.max(4, Math.min(40, Math.max(cw, 12), area.h - idxH - ptrRows * PTR_H))
+    const ch = Math.max(4, Math.min(52, Math.max(cw, 12), area.h - idxH - ptrRows * PTR_H))
     const x0 = area.x + (area.w - cw * n) / 2
     const y0 = area.y + idxH
     const gap = cw >= 6 ? 1 : 0

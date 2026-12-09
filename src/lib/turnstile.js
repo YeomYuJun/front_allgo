@@ -50,6 +50,8 @@ export function createTurnstileWidget({ siteKey = TURNSTILE_SITE_KEY, load = loa
         id = api.render(el, {
           sitekey: siteKey,
           theme: 'auto',
+          // 확인이 사용자 조작 없이 끝나면 상자를 그리지 않고, 조작이 필요할 때만 보인다
+          appearance: 'interaction-only',
           callback: (t) => settle(t),
           'expired-callback': () => { token = null },
           'error-callback': () => { token = null },

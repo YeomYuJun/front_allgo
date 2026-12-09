@@ -8,7 +8,7 @@ export const TWO_COL_MIN_W = 560
 export const MAIN_RATIO = 0.66
 
 // 열 높이를 weight 비례로 나누되 cap(쓸 수 있는 최대 높이)이 몫보다 작은 줄은 cap 만 주고 남는 높이를 나머지 줄에 다시 나눈다.
-// 모든 줄이 cap 에 걸리면 위에서부터 쌓고 아래를 비운다.
+// 모든 줄이 cap 에 걸려 높이가 남으면 줄 묶음을 열의 세로 가운데에 둔다.
 function stackColumn(list, x, y, w, h, out) {
   const free = h - GAP * (list.length - 1)
   const heights = new Map()
@@ -23,7 +23,8 @@ function stackColumn(list, x, y, w, h, out) {
     for (const it of capped) { heights.set(it.i, it.cap); left -= it.cap }
     rest = rest.filter((it) => !capped.includes(it))
   }
-  let cy = y
+  const used = list.reduce((s, it) => s + Math.max(0, heights.get(it.i)), 0) + GAP * (list.length - 1)
+  let cy = y + Math.max(0, (h - used) / 2)
   for (const it of list) {
     const bh = Math.max(0, heights.get(it.i))
     out[it.i] = { x, y: cy, w, h: bh }

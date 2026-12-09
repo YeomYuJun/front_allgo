@@ -24,6 +24,7 @@ describe('createTurnstileWidget', () => {
     const w = createTurnstileWidget({ siteKey: '1x00000000000000000000AA', load: async () => api })
     await w.mount({})
     expect(api.opts.sitekey).toBe('1x00000000000000000000AA')
+    expect(api.opts.appearance).toBe('interaction-only')
     api.opts.callback('XXXX.DUMMY.TOKEN.XXXX')
     expect(await w.take()).toBe('XXXX.DUMMY.TOKEN.XXXX')
     expect(api.resets).toBe(1)
