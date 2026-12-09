@@ -1,6 +1,6 @@
 // 장면 노드를 Canvas 2D 로 그린다. 색 이름은 theme.js 토큰과 style.js 의 tag 모양으로 바꾼다.
 // rect/circle 의 fill 'st:<tag>' 는 style.js 의 tagStyle 채움(반투명이면 idle 칸 위에 덮음)을 따른다.
-// line/arrow/path 의 size 는 선 굵기다. fill 'cell' 이고 stroke 와 text 가 없는 rect 는 --line-2 외곽선을 긋는다.
+// line/arrow/path 의 size 는 선 굵기다. fill 'cell' 이고 stroke 가 없는 rect 는 글자가 있든 없든 --line-2 외곽선을 긋는다.
 
 import { accent, bg, cell, fg, fgDim, fgMute, line2, stColor, wall } from '../../theme.js'
 import { tagStyle, fitText, mono, sans } from '../../traceViews/style.js'
@@ -103,7 +103,7 @@ function drawShape(ctx, n) {
     if (n.kind === 'rect') roundRectPath(ctx, n.x + lw / 2, n.y + lw / 2, n.w - lw, n.h - lw, n.radius)
     else shapePath(ctx, n)
     strokeWith(ctx, stroke, lw, n.dash)
-  } else if (n.kind === 'rect' && n.fill === 'cell' && !n.stroke && !n.text && w >= 4) {
+  } else if (n.kind === 'rect' && n.fill === 'cell' && !n.stroke && w >= 4) {
     ctx.strokeStyle = line2(); ctx.lineWidth = 1; ctx.setLineDash([])
     ctx.strokeRect(n.x + 0.5, n.y + 0.5, n.w - 1, n.h - 1)
   }
@@ -111,7 +111,7 @@ function drawShape(ctx, n) {
   if (n.recent && w >= 4) {
     const base = ctx.globalAlpha
     shapePath(ctx, n)
-    ctx.globalAlpha = base * (0.14 + 0.3 * (n.flash || 0))
+    ctx.globalAlpha = base * (0.14 + 0.16 * (n.flash || 0))
     ctx.fillStyle = accent()
     ctx.fill()
     ctx.globalAlpha = base
@@ -124,19 +124,9 @@ function drawShape(ctx, n) {
     const minSide = n.kind === 'rect' ? Math.min(n.w, n.h) : n.r * 2
     if (minSide >= 14) {
       const color = n.recent && !n.tag && !tagOfColor(n.fill) ? fg() : shapeTextColor(n)
-      popAround(ctx, cx, cy, n.flash)
       fitText(ctx, n.text, cx, cy, maxW, color, family(n), n.size ? [n.size] : [13, 12, 11])
     }
   }
-}
-
-/* 값이 바뀐 직후 글자를 키웠다가 원래 크기로 줄인다. flash 는 1 에서 0 으로 준다 */
-function popAround(ctx, cx, cy, flash) {
-  if (!(flash > 0)) return
-  const k = 1 + 0.35 * flash
-  ctx.translate(cx, cy)
-  ctx.scale(k, k)
-  ctx.translate(-cx, -cy)
 }
 
 function drawLine(ctx, n) {
@@ -172,7 +162,6 @@ function drawText(ctx, n) {
   ctx.font = family(n)(px)
   // 이번 프레임에 값이 바뀐 글자와 바뀐 칸의 머리 글자는 accent 색
   ctx.fillStyle = n.recent ? accent() : resolveColor(n.fill) || fg()
-  popAround(ctx, n.x, n.y, n.flash)
   ctx.textAlign = n.align || 'left'
   ctx.textBaseline = 'middle'
   ctx.fillText(n.text, n.x, n.y)

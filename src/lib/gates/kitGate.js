@@ -24,6 +24,9 @@ const KIT_INSERT_ORDER = ['callForm', 'argPurity', 'position', 'recordSchema']
 export const STATIC_COMPONENTS = new Set(['vars', 'text'])
 // 움직였다고 보는 최소 변경 프레임 수
 export const MIN_CHANGES = 2
+// 프레임이 이 수 이상인 실행에서 요구하는 최소 변경 프레임 수
+export const LONG_RUN = 8
+export const MIN_CHANGES_LONG = 3
 
 /* 예제의 위반이 REC_TOO_LARGE 뿐인가 */
 function onlyRecTooLarge(list) {
@@ -195,17 +198,20 @@ export async function runKitGate({
   }
 
   viewStats = envelopes.map((e) => lineStatsOf(e, form.lines))
-  const moved = (lineNos) => viewStats.some((s) => s.views.some((v, j) => lineNos.includes(form.lines[j].line) && v.changes >= MIN_CHANGES))
+  // 프레임이 LONG_RUN 개 이상인 실행에서는 처음과 끝에만 기록한 구조(변경 2회)를 움직인 것으로 보지 않는다
+  const needOf = (s) => (s.frames >= LONG_RUN ? MIN_CHANGES_LONG : MIN_CHANGES)
+  const moved = (lineNos) => viewStats.some((s) => s.views.some((v, j) => lineNos.includes(form.lines[j].line) && v.changes >= needOf(s)))
+  const HOW = 'record the structure in the same rec call as the loop indexes at every step that writes it, not only before and after the loop'
   if (roles.length) {
     const still = roles.filter((r) => !moved(r.lines))
     if (still.length) {
-      return fail('sceneRole', { violations: still.map((r) => ({ code: 'ROLE_STATIC', role: r.role, types: r.types, lines: r.lines, message: `the values drawn for role '${r.role}' change in fewer than ${MIN_CHANGES} frames in every example` })) })
+      return fail('sceneRole', { violations: still.map((r) => ({ code: 'ROLE_STATIC', role: r.role, types: r.types, lines: r.lines, message: `the values drawn for role '${r.role}' change in fewer than ${MIN_CHANGES} frames in every example (fewer than ${MIN_CHANGES_LONG} in a run of ${LONG_RUN} or more frames); ${HOW}` })) })
     }
     pass('sceneRole')
   } else {
     const structural = form.lines.filter((l) => !STATIC_COMPONENTS.has(l.name)).map((l) => l.line)
     if (!moved(structural)) {
-      return fail('sceneMoves', { violations: [{ code: 'SCENE_STATIC', lines: structural, message: `no structure line (other than vars and text) has values that change in ${MIN_CHANGES} or more frames` }] })
+      return fail('sceneMoves', { violations: [{ code: 'SCENE_STATIC', lines: structural, message: `no structure line (other than vars and text) has values that change in ${MIN_CHANGES} or more frames (${MIN_CHANGES_LONG} or more in a run of ${LONG_RUN} or more frames); ${HOW}` }] })
     }
     pass('sceneMoves')
   }
