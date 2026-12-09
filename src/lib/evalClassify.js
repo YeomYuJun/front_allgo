@@ -59,6 +59,42 @@ export function declaredNames(code) {
   return out
 }
 
+// 대상을 바꾸는 메서드. 이 호출의 대상 이름은 선언 뒤에 바뀌는 것으로 본다
+const MUTATORS = new Set(['push', 'pop', 'shift', 'unshift', 'splice', 'sort', 'reverse', 'fill', 'copyWithin', 'set', 'add', 'delete', 'clear'])
+
+/* 멤버 접근 사슬의 맨 앞 식별자 이름. 식별자로 시작하지 않으면 null */
+function rootName(node) {
+  let n = node
+  while (n && n.type === 'MemberExpression') n = n.object
+  return n && n.type === 'Identifier' ? n.name : null
+}
+
+/*
+ * 풀이 코드에서 선언 뒤에 바뀌는 이름: 대입과 증감의 대상, 대상을 바꾸는 메서드 호출의 대상(원소나 필드를 바꾸는 것 포함).
+ * 파싱하지 못하면 null(판정하지 않음).
+ */
+export function changedNames(code) {
+  let ast
+  try { ast = parse(typeof code === 'string' ? code : '', PARSE_OPTS) } catch { return null }
+  const out = new Set()
+  const add = (node) => { const n = new Set(); patternNames(node, n); for (const x of n) out.add(x); const r = rootName(node); if (r) out.add(r) }
+  const visit = (node) => {
+    if (!node || typeof node.type !== 'string') return
+    if (node.type === 'AssignmentExpression') add(node.left)
+    if (node.type === 'UpdateExpression') add(node.argument)
+    if ((node.type === 'ForInStatement' || node.type === 'ForOfStatement') && node.left.type !== 'VariableDeclaration') add(node.left)
+    if (node.type === 'CallExpression' && node.callee.type === 'MemberExpression' && !node.callee.computed && MUTATORS.has(node.callee.property.name)) add(node.callee.object)
+    for (const k of Object.keys(node)) {
+      if (k === 'loc') continue
+      const v = node[k]
+      if (Array.isArray(v)) v.forEach(visit)
+      else if (v && typeof v.type === 'string') visit(v)
+    }
+  }
+  visit(ast)
+  return out
+}
+
 function identsOf(text) {
   return new Set(String(text || '').match(IDENT) || [])
 }
@@ -66,10 +102,11 @@ function identsOf(text) {
 /*
  * notShown 항목 하나의 분류. declared: 풀이에 선언된 이름 집합, gaps: 구성의 gaps([{ state }]).
  * noComponent: 항목의 식별자가 gaps 의 state 에도 있거나 항목이 gaps 의 state 와 같다.
- * drawable: 선언된 식별자를 가리키고 gaps 에는 없다. notState: 선언된 식별자를 가리키지 않는다.
+ * drawable: 선언된 식별자를 가리키고 gaps 에는 없다. notState: 선언된 식별자를 가리키지 않거나,
+ * 가리킨 이름이 모두 선언 뒤에 바뀌지 않는다(읽기만 하는 입력 배열). changed 가 없으면 뒤의 조건은 보지 않는다.
  * 반환: { text, cls, names }(names 는 항목이 가리킨 선언된 이름)
  */
-export function notShownClass(text, declared, gaps) {
+export function notShownClass(text, declared, gaps, changed = null) {
   const states = (Array.isArray(gaps) ? gaps : []).map((g) => String((g && g.state) || ''))
   const own = identsOf(text)
   const names = [...own].filter((n) => declared.has(n))
@@ -77,21 +114,23 @@ export function notShownClass(text, declared, gaps) {
   const t = String(text || '').trim()
   let cls
   if ([...own].some((n) => gapIdents.has(n)) || states.some((s) => s.trim() === t)) cls = 'noComponent'
-  else if (names.length) cls = 'drawable'
+  else if (names.length && (!changed || names.some((n) => changed.has(n)))) cls = 'drawable'
   else cls = 'notState'
   return { text: t, cls, names }
 }
 
 /*
- * 키트 등급에 셀 notShown 항목과 뺄 항목. notShownClass 가 notState 로 판정한 항목(풀이에 선언된 이름을 가리키지 않음)을 뺀다.
+ * 키트 등급에 셀 notShown 항목과 뺄 항목. notShownClass 가 notState 로 판정한 항목을 뺀다
+ * (풀이에 선언된 이름을 가리키지 않거나, 가리킨 이름이 선언 뒤에 바뀌지 않음).
  * solutionCode: 그때 시각화에 쓴 풀이 코드, gaps: 구성의 gaps. 반환: { counted: [문장], ignored: [문장] }
  */
 export function splitNotShown(notShown, solutionCode, gaps) {
   const declared = declaredNames(solutionCode)
+  const changed = changedNames(solutionCode)
   const counted = [], ignored = []
   for (const t of Array.isArray(notShown) ? notShown : []) {
     if (typeof t !== 'string') continue
-    if (notShownClass(t, declared, gaps).cls === 'notState') ignored.push(t)
+    if (notShownClass(t, declared, gaps, changed).cls === 'notState') ignored.push(t)
     else counted.push(t)
   }
   return { counted, ignored }
@@ -129,7 +168,8 @@ export function classifyRow(row, { judge, solutionCode = '', codes = [] } = {}) 
     if (r.record === 'kit') {
       const comp = (r.artifacts && r.artifacts.composition) || {}
       const declared = declaredNames(solutionCode)
-      const items = (Array.isArray(r.notShown) ? r.notShown : []).map((t) => notShownClass(t, declared, comp.gaps))
+      const changed = changedNames(solutionCode)
+      const items = (Array.isArray(r.notShown) ? r.notShown : []).map((t) => notShownClass(t, declared, comp.gaps, changed))
       return { kind: 'partial', reason, items }
     }
     return { kind: 'partial', reason, reasons: Array.isArray(r.reasons) ? r.reasons : [] }

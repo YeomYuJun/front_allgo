@@ -132,11 +132,11 @@ node scripts/ai-replay.mjs eval/out/<실행 폴더> --all
 - `partial`: 끝까지 돌았지만 등급이 기대보다 낮음. 키트 기록이면 `items` 에 notShown 항목마다 분류를 둔다. 기존 경로면 `reasons` 에 계획 사유 코드를 둔다.
   - `noComponent`: 항목의 식별자가 구성 `gaps` 의 `state` 에도 있거나, 항목 문장이 `state` 와 같다.
   - `drawable`: 항목이 그때 시각화에 쓴 풀이 코드에 선언된 이름(변수, 함수, 매개변수)을 가리키고 `gaps` 에는 없다. 그릴 수 있었는데 구성에서 뺀 것이다.
-  - `notState`: 선언된 이름을 가리키지 않는다(입력 파싱 과정처럼 상태가 아닌 것).
+  - `notState`: 선언된 이름을 가리키지 않거나(입력 파싱 과정처럼 상태가 아닌 것), 가리킨 이름이 모두 선언 뒤에 바뀌지 않는다(대입, 증감, `push`·`sort`·`set` 같은 대상을 바꾸는 호출이 없음. 읽기만 하는 입력 배열).
 - `views`: 판정 사유가 `views.*`.
 - `pass`: 통과.
 
-키트 등급: 키트 경로는 구성의 `notShown` 항목 중 `notState` 인 것을 등급 계산에서 뺀다(같은 함수 `splitNotShown`). 남은 항목이 없으면 FULL, 있으면 PARTIAL(사유 `VOCAB`, 첫 남은 항목)이다. 결과 행의 `result.notShown` 은 센 항목, `result.notShownIgnored` 는 뺀 항목이고, 구성 원문은 `artifacts.composition.notShown` 에 그대로 있다. `--rescore` 는 이 원문과 그때 시각화에 쓴 풀이 코드로 키트 행의 등급을 다시 계산하고, 등급이 바뀌면 원래 등급을 `result.gradeBefore` 에 남긴다. 입력을 그대로 담은 배열처럼 선언된 이름을 가리키는 항목은 빼지 않는다.
+키트 등급: 키트 경로는 구성의 `notShown` 항목 중 `notState` 인 것을 등급 계산에서 뺀다(같은 함수 `splitNotShown`). 남은 항목이 없으면 FULL, 있으면 PARTIAL(사유 `VOCAB`, 첫 남은 항목)이다. 결과 행의 `result.notShown` 은 센 항목, `result.notShownIgnored` 는 뺀 항목이고, 구성 원문은 `artifacts.composition.notShown` 에 그대로 있다. `--rescore` 는 이 원문과 그때 시각화에 쓴 풀이 코드로 키트 행의 등급을 다시 계산하고, 등급이 바뀌면 원래 등급을 `result.gradeBefore` 에 남긴다. 입력을 그대로 담고 선언 뒤에 바뀌지 않는 배열을 가리키는 항목은 `notState` 로 빠진다. 풀이 코드를 파싱하지 못하면 이 조건은 보지 않는다.
 
 ## custom 승격 초안
 

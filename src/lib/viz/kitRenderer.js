@@ -73,7 +73,7 @@ export function linesOf(meta, input) {
       if (!comp) return null
       const title = p.opts && typeof p.opts.title === 'string' ? p.opts.title : typeof p.arg === 'string' ? p.arg : null
       return {
-        comp, area: p.opts && p.opts.area, title,
+        comp, area: p.opts && p.opts.area, title, arg: p.arg,
         props: p.name === 'custom'
           ? (st, recent) => customProps(meta, line, recent ? recent.k : 0, title)
           : (st) => comp.fromValues(p.arg, p.opts || {}, makeReader(st.values), { views: st.views }),
@@ -112,15 +112,15 @@ export function createKitRenderer() {
     // 고정 배치: 마지막 프레임 props 로 한 번
     const last = replay.at(replay.total)
     const recentLast = { k: replay.total, ops: opsOf(frames[replay.total - 1]) }
-    c.layouts = lines.map((l) => {
-      if (typeof l.comp.layout !== 'function') return null
-      try {
-        const p = l.props(last, recentLast)
-        return isProps(p) ? l.comp.layout(p) : null
-      } catch {
-        return null
-      }
+    const lastProps = lines.map((l) => {
+      try { const p = l.props(last, recentLast); return isProps(p) ? p : null } catch { return null }
     })
+    c.layouts = lines.map((l, i) => {
+      if (typeof l.comp.layout !== 'function' || !lastProps[i]) return null
+      try { return l.comp.layout(lastProps[i]) } catch { return null }
+    })
+    // 줄별 최대 높이. 프레임마다 상자가 움직이지 않게 구성 줄 인자와 마지막 프레임 props 로 한 번 정한다
+    c.caps = lines.map((l, i) => (typeof l.comp.cap === 'function' ? l.comp.cap({ arg: l.arg, props: lastProps[i] }) : null))
     c.legend = legendOf()
     return c
   }
@@ -129,10 +129,10 @@ export function createKitRenderer() {
   function build(k, W, H) {
     const st = c.replay.at(k)
     const recent = { k, ops: opsOf(c.frames[k - 1]) }
-    const entries = c.lines.map((l) => {
+    const entries = c.lines.map((l, i) => {
       const p = l.props(st, recent)
-      if (isProps(p)) return { comp: l.comp, props: p, area: l.area }
-      return { comp: placeholder(l.comp, l.title), props: {}, area: l.area }
+      if (isProps(p)) return { comp: l.comp, props: p, area: l.area, cap: c.caps[i] }
+      return { comp: placeholder(l.comp, l.title), props: {}, area: l.area, cap: c.caps[i] }
     })
     return buildScene(entries, W, H, (i) => makeEnv(i, c.layouts[i] ? { layout: c.layouts[i] } : {}))
   }

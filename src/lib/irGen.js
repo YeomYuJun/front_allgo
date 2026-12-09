@@ -484,8 +484,11 @@ export function validate(ir, text) {
         try { n = evalExpr(it.repeat, env) } catch (e) { return fail(lines[li] ? lines[li].no : 0, 0, e.message) }
         if (n < 0n) return fail(lines[li] ? lines[li].no : 0, 0, `negative repeat count ${n}`)
         for (let k = 0n; k < n; k++) {
+          const before = li
           const r = readItems(it.body || [])
           if (!r.ok) return r
+          // 줄을 읽지 않은 반복은 남은 반복도 같은 결과이므로 그만둔다(반복 횟수가 커도 오래 돌지 않게)
+          if (li === before) break
         }
       } else {
         return fail(0, 0, 'unknown input item')
@@ -511,8 +514,10 @@ export function validate(ir, text) {
       const r = readLine({ line: [countVar] })
       if (!r.ok) return r
       for (let k = 0n; k < env[countVar]; k++) {
+        const before = li
         const r2 = readItems(body)
         if (!r2.ok) return r2
+        if (li === before) break
       }
     } else {
       const r = readItems(body)

@@ -36,7 +36,7 @@ export const REC_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,39}$/
 export const REC_KINDS = ['scalar', 'list', 'table', 'dict', 'records']
 
 // kit 모드의 삽입 목록이 부를 수 있는 메서드. view 는 tree 유형만 받는다
-export const KIT_CALLABLE = new Set(['rec', 'begin', 'end', 'view', 'child', 'enter', 'exit'])
+export const KIT_CALLABLE = new Set(['rec', 'begin', 'end', 'view', 'child', 'enter', 'exit', 'call', 'ret'])
 
 // 기록을 즉시 끝내는 위반(규모 한도). 나머지 위반은 그 호출만 건너뛰고 실행을 계속한다
 export const FATAL_CODES = new Set(['FRAME_LIMIT', 'TRACE_TOO_LARGE', 'SYNC_BUDGET'])
@@ -82,6 +82,9 @@ export const VIEW_TYPES = {
       child: ['parent:keyOrNull', 'id:key', 'label?:val'],
       enter: ['id:key'],
       exit: ['id:key', 'value?:val'],
+      // 호출 스택으로 부모와 id 를 정하는 쌍. 재귀 함수 본문 처음에 call, 반환 직전에 ret
+      call: ['label?:val'],
+      ret: ['value?:val'],
       mark: ['id:key', 'tag:tag'],
     },
   },

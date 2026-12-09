@@ -15,6 +15,12 @@ export default {
   arg: { list: 'path' },
   options: { title: 'string', area: { enum: ['main', 'side'] } },
 
+  // 제목과 행 수만큼의 높이. 행 수는 구성 줄의 경로 수, 없으면 props 의 행 수
+  cap({ arg, props } = {}) {
+    const n = Array.isArray(arg) ? arg.length : props && Array.isArray(props.rows) ? props.rows.length : 1
+    return TITLE_H + Math.max(1, n) * ROW + 14
+  },
+
   fromValues(ref, opts, read) {
     return asBindResult(() => {
       const paths = typeof ref === 'string' ? [ref] : ref

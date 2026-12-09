@@ -204,6 +204,21 @@ export default {
       if (tag) node.tag = tag
       const s = src.values || src.parents
       if (s) node.src = { ...s, at: i }
+      // 원 안에 들어가지 않는 글자(호출 인자 등)는 원 위에 작은 글자로 쓴다
+      const inside = node.text
+      if (inside.length * 6.6 > r * 1.7 && r >= 6) {
+        node.text = ''
+        // tag 가 없는 노드는 같은 높이의 이웃과 글자가 겹치면 쓰지 않는다
+        const shownLen = Math.min(inside.length, 16) * 6
+        const crowded = !tag && props.ids.some((_, j) => {
+          if (j === i) return false
+          const [ox, oy] = at(j)
+          return Math.abs(oy - cy) < 1 && Math.abs(ox - cx) < shownLen
+        })
+        const above = crowded ? null : { key: env.key('name', id), kind: 'text', x: cx, y: cy - r - 7, text: inside.length > 16 ? `${inside.slice(0, 14)}..` : inside, font: 'mono', size: 10, align: 'center', fill: tag ? `st:${tag}` : 'muted', z: 3 }
+        if (above && s) above.src = { ...s, at: i }
+        if (above) out.push(above)
+      }
       out.push(node)
       const lab = props.labels && !empty ? fmt(props.labels[i]) : ''
       if (lab && r >= 6) {

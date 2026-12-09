@@ -188,7 +188,7 @@ function parseCall(call, mode) {
   }
   const method = callee.property.name
   if (mode === 'kit') {
-    if (!KIT_CALLABLE.has(method)) fail('BAD_CALL', `__t.${method} is not allowed here. Allowed: rec, begin, end, and view, child, enter, exit for tree views`)
+    if (!KIT_CALLABLE.has(method)) fail('BAD_CALL', `__t.${method} is not allowed here. Allowed: rec, begin, end, and view, call, ret, child, enter, exit for tree views`)
   } else if (!CALLABLE.has(method)) fail('BAD_CALL', `__t.${method} is not an allowed method`)
   if (method === 'rec') checkRecForm(expr.arguments)
   expr.arguments.forEach((a, i) => {
@@ -221,6 +221,7 @@ export function analyzeSource(source) {
   const opensByLine = new Map()
   const topNames = new Set()
   const fnRanges = []
+  const fnBodyClose = new Map()
   const visit = (node) => {
     const list = node.type === 'Program' || node.type === 'BlockStatement' || node.type === 'StaticBlock'
       ? node.body
@@ -233,6 +234,12 @@ export function analyzeSource(source) {
     }
     if (node.type === 'BlockStatement') opensByLine.set(node.loc.start.line, node.start + 1)
     if (FUNCTIONS.has(node.type)) fnRanges.push([node.loc.start.line, node.loc.end.line])
+    // 본문이 블록인 함수: 본문을 여는 { 의 줄 -> 닫는 } 의 줄. 닫는 } 앞이 공백뿐일 때만 넣는다
+    if (FUNCTIONS.has(node.type) && node.body.type === 'BlockStatement' && node.body.loc.end.line > node.body.loc.start.line) {
+      const close = node.body.end - 1
+      const lineStart = source.lastIndexOf('\n', close - 1) + 1
+      if (!source.slice(lineStart, close).trim()) fnBodyClose.set(node.body.loc.start.line, node.body.loc.end.line)
+    }
     for (const c of children(node)) visit(c)
   }
   visit(prog)
@@ -248,7 +255,7 @@ export function analyzeSource(source) {
   const topStarts = prog.body.map((s) => s.loc.start.line)
   const topEnds = prog.body.map((s) => s.loc.end.line)
   const starts = lineStarts(source)
-  return { source, starts, lineCount: starts.length, endsByLine, opensByLine, comments, topNames, topVars, topStarts, topEnds, fnRanges, hashBang: source.startsWith('#!') }
+  return { source, starts, lineCount: starts.length, endsByLine, opensByLine, comments, topNames, topVars, topStarts, topEnds, fnRanges, fnBodyClose, hashBang: source.startsWith('#!') }
 }
 
 const FUNCTIONS = new Set(['FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression'])
@@ -437,12 +444,27 @@ function staticCheck(info, items, views, kit) {
 function buildCode(info, items, verifyLines) {
   const lines = info.source.split(LINE_BREAK)
   const after = new Map()
+  // 함수 본문을 닫는 } 줄 앞에 넣을 줄(줄 번호 -> 문자열)
+  const before = new Map()
+  const wrapped = new Set()
   for (const it of items) {
     if (!after.has(it.afterLine)) after.set(it.afterLine, [])
-    after.get(it.afterLine).push(insertedLine(it.afterLine, it.text))
+    const closeLine = it.method === 'call' ? info.fnBodyClose.get(it.afterLine) : undefined
+    const view = it.method === 'call' && it.args[0] ? strLit(it.args[0]) : null
+    if (closeLine === undefined || view === null || wrapped.has(it.afterLine)) {
+      after.get(it.afterLine).push(insertedLine(it.afterLine, it.text))
+      continue
+    }
+    // 함수 본문 처음의 call: 본문을 try 로 감싸 함수가 어떻게 끝나든 그 호출까지 닫는다
+    wrapped.add(it.afterLine)
+    const d = `__agmD${wrapped.size}`
+    const v = JSON.stringify(view)
+    after.get(it.afterLine).push(`__t.__l(${it.afterLine}); const ${d} = __t.__depth(${v}); ${it.text}; try {`)
+    before.set(closeLine, `} finally { __t.__leave(${v}, ${d}); }`)
   }
   const out = [...(after.get(0) || [])]
   lines.forEach((l, i) => {
+    if (before.has(i + 1)) out.push(before.get(i + 1))
     out.push(l)
     const extra = after.get(i + 1)
     if (extra) out.push(...extra)
@@ -457,7 +479,7 @@ function buildCode(info, items, verifyLines) {
  * 반환: { code, violations, verifyTargets, unbound }. violations 가 비어 있지 않으면 code 는 null
  * 호출 형식·위치 위반과 정적 검사(staticCheck) 위반을 함께 모은다. views 는 계획의 뷰 목록이다.
  * verify 는 bind 가 최상위 범위 변수인 뷰만 프로그램 끝에 __t.__verify(id, bind) 로 넣는다.
- * opts.mode 'kit': rec, begin, end 와 tree 뷰의 view, child, enter, exit 만 받고, rec 이 없으면 REC_NONE, VIEW_UNUSED 는 보지 않는다.
+ * opts.mode 'kit': rec, begin, end 와 tree 뷰의 view, call, ret, child, enter, exit 만 받고, rec 이 없으면 REC_NONE, VIEW_UNUSED 는 보지 않는다.
  */
 export function instrument(source, plan = {}, opts = {}) {
   const kit = opts && opts.mode === 'kit'

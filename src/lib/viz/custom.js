@@ -102,7 +102,7 @@ export function customSyntax(code) {
 
 /* 구성 줄들이 기준 캔버스에서 받는 그리기 영역(제목 아래, 원점 0). lines: [{ line, opts, comp }] (구성 줄 순서) */
 export function refBoxes(lines) {
-  const boxes = layoutBoxes(lines.map((l) => ({ area: (l.opts && l.opts.area) || l.comp.area, weight: l.comp.weight })), REF_W, REF_H)
+  const boxes = layoutBoxes(lines.map((l) => ({ area: (l.opts && l.opts.area) || l.comp.area, weight: l.comp.weight, cap: typeof l.comp.cap === 'function' ? l.comp.cap({ arg: l.arg }) : null })), REF_W, REF_H)
   return boxes.map((b) => (b ? { x: 0, y: 0, w: b.w, h: Math.max(0, b.h - TITLE_H) } : { x: 0, y: 0, w: 0, h: 0 }))
 }
 

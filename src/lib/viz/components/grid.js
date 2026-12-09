@@ -1,6 +1,6 @@
 // grid: 격자(DP 표, 지도). 칸이 충분히 크면 행·열 머리를 그린다. 기존 뷰 array2d 에 대응한다.
 // 값은 table(행 길이가 달라도 됨, 가장 긴 행이 열 수) 또는 문자열 list(한 글자가 한 칸).
-// props: { title, rows, cols, values(칸 순서 r*cols+c), walls, tags, pointers, labels, ramp, links, markers, src }
+// props: { title, rows, cols, values(칸 순서 r*cols+c), walls, regions: [{ tag, r, c, h, w }], tags, pointers, labels, ramp, links, markers, src }
 
 import { fmt, TITLE_H } from '../../traceViews/style.js'
 import { COMMON_OPTIONS, BindError, asBindResult, need, resolveCommon, srcOf, cellStyle, titleNodes, emptyNode } from '../common.js'
@@ -26,12 +26,29 @@ export function flattenRows(rowsArr, rows, cols) {
 /* walls 칸 판정: true, 1, '#' 이 벽이다 */
 export function isWall(v) { return v === true || v === 1 || v === '#' }
 
+/*
+ * regions 값 하나를 사각 영역 목록으로. 값은 [r, c, h, w] 또는 [r, c, 한 변] 하나이거나 그런 행의 table 이다.
+ * 격자와 겹치는 부분만 남기고, 겹치지 않거나 형식이 다른 행은 버린다.
+ */
+export function toRects(v, rows, cols) {
+  const list = Array.isArray(v) && v.length && v.every(Array.isArray) ? v : [v]
+  const out = []
+  for (const q of list) {
+    if (!Array.isArray(q) || (q.length !== 3 && q.length !== 4) || !q.every(Number.isInteger)) continue
+    const [r, c, h] = q
+    const w = q.length === 4 ? q[3] : h
+    const r0 = Math.max(0, r), c0 = Math.max(0, c), r1 = Math.min(rows, r + h), c1 = Math.min(cols, c + w)
+    if (r1 > r0 && c1 > c0) out.push({ r: r0, c: c0, h: r1 - r0, w: c1 - c0 })
+  }
+  return out
+}
+
 export default {
   name: 'grid',
   legacyType: 'array2d',
   area: 'main',
   weight: 3,
-  options: { ...COMMON_OPTIONS, walls: 'path' },
+  options: { ...COMMON_OPTIONS, walls: 'path', regions: 'regions' },
 
   fromValues(ref, opts, read) {
     return asBindResult(() => {
@@ -61,12 +78,22 @@ export default {
         if (!w) throw new BindError('BIND_KIND', opts.walls, 'walls must have the same shape as the main value')
         walls = w.map(isWall)
       }
+      // 사각 영역: 안쪽 칸 중 marks 가 칠하지 않은 칸을 영역 tag 로 칠하고 테두리를 긋는다
+      const regions = []
+      for (const g of opts && Array.isArray(opts.regions) ? opts.regions : []) {
+        if (!g || typeof g.tag !== 'string') continue
+        const v = need(read, g.rect, ['list', 'table'])
+        for (const q of toRects(v, rows, cols)) {
+          regions.push({ tag: g.tag, ...q, src: srcOf(g.rect) })
+          for (let r = q.r; r < q.r + q.h; r++) for (let c = q.c; c < q.c + q.w; c++) if (!common.tags[r * cols + c]) common.tags[r * cols + c] = g.tag
+        }
+      }
       return {
         ...common,
         title: common.title ?? ref,
         rows, cols,
         values: flattenRows(main, rows, cols),
-        walls,
+        walls, regions,
         src: { ...common.src, values: srcOf(ref), walls: srcOf(opts && opts.walls) },
       }
     })
@@ -134,6 +161,13 @@ export default {
       for (let c = 0; c < cols; c += step) out.push({ key: env.key('col', c), kind: 'text', x: x0 + (c + 0.5) * size, y: area.y + hdr / 2, text: String(c), size: 11, align: 'center', fill: 'muted' })
       for (let r = 0; r < rows; r += step) out.push({ key: env.key('row', r), kind: 'text', x: x0 - hdr / 2, y: y0 + (r + 0.5) * size, text: String(r), size: 11, align: 'center', fill: 'muted' })
     }
+
+    ;(props.regions || []).forEach((g, j) => {
+      const x = x0 + g.c * size, y = y0 + g.r * size, w = g.w * size - gap, h = g.h * size - gap
+      const node = { key: env.key('region', j), kind: 'path', points: [[x, y], [x + w, y], [x + w, y + h], [x, y + h]], closed: true, stroke: `st:${g.tag}`, size: 2.5, z: 2 }
+      if (g.src) node.src = { ...g.src, at: null }
+      out.push(node)
+    })
 
     // 포인터: 칸 테두리와 칸 아래쪽 이름. 같은 칸의 이름은 위로 쌓는다
     const perCell = new Map()

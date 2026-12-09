@@ -113,6 +113,20 @@ export function applyOp(decl, st, verb, a, k) {
           }
         }
         if ('label' in a) n.label = a.label
+      } else if (verb === 'call') {
+        // 지금 열린 호출(없으면 뿌리)의 자식 노드를 만들고 들어간다. id 는 뷰 안의 순번이다
+        const id = `#${st.order.length + 1}`
+        const key = keyOf(id)
+        const parent = st.callStack.length ? st.callStack[st.callStack.length - 1] : null
+        st.nodes.set(key, { id, parent, label: 'label' in a ? a.label : '', value: null, tag: null, exited: false, children: [] })
+        st.order.push(key)
+        const p = parent === null ? null : st.nodes.get(parent)
+        if (p) p.children.push(key)
+        st.callStack.push(key)
+      } else if (verb === 'ret') {
+        // 가장 안쪽에 열린 호출에서 나온다. 열린 호출이 없으면 아무 일도 하지 않는다
+        const n = st.callStack.length ? st.nodes.get(st.callStack.pop()) : null
+        if (n) { n.exited = true; if ('value' in a) n.value = a.value }
       } else if (verb === 'enter') {
         st.callStack.push(keyOf(a.id))
       } else if (verb === 'exit') {

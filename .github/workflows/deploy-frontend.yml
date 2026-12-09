@@ -48,6 +48,9 @@ jobs:
           # AI Lab 그림은 키트 렌더러로, 키트 기록은 기존 계측이 실패했을 때만
           VITE_AI_RENDERER: kit
           VITE_AI_SCENE: fallback
+          # 틀린 변형과 반례, 장 나누기와 초점(연출)을 켠다
+          VITE_AI_MISTAKE: on
+          VITE_AI_DIRECT: on
         run: |
           npm run build
           echo "✅ Vue build completed"

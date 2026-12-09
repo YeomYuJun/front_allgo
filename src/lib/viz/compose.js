@@ -76,7 +76,7 @@ const isPath = (v) => typeof v === 'string' && PATH_RE.test(v)
 
 /*
  * 값 v 가 형식 fmt 에 맞는지 검사하고 그 안의 경로를 paths 에 모은다. 틀리면 문장, 맞으면 null.
- * 형식: 'path', 'viewRef', 'string', 'number', 'boolean', { enum }, { list }, { oneOf }, 'marks', 'pointers', 'links', 'markers'
+ * 형식: 'path', 'viewRef', 'string', 'number', 'boolean', { enum }, { list }, { oneOf }, 'marks', 'regions', 'pointers', 'links', 'markers'
  */
 export function checkFormat(v, fmt, paths) {
   const path = (x, where) => { if (!isPath(x)) return `${where} must be a path like name, name.field or name[0]`; paths.push(x); return null }
@@ -116,6 +116,12 @@ export function checkFormat(v, fmt, paths) {
         if (which.length !== 1) return 'a mark needs exactly one of at, each, mask'
         if (onlyKeys(it, ['tag', 'at', 'each', 'mask'])) return `unknown mark key ${onlyKeys(it, ['tag', 'at', 'each', 'mask'])}`
         return path(it[which[0]], `mark ${which[0]}`)
+      })
+    case 'regions':
+      return objList((it) => {
+        if (!TAG_SET.has(it.tag)) return `region tag must be one of ${TAGS.join(', ')}`
+        if (onlyKeys(it, ['tag', 'rect'])) return `unknown region key ${onlyKeys(it, ['tag', 'rect'])}`
+        return path(it.rect, 'region rect')
       })
     case 'pointers':
       return objList((it) => {

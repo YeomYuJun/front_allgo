@@ -85,8 +85,8 @@ function legendOf(frames) {
       if (o.op === 'rec') continue
       if (o.args.tag) used.add(o.args.tag)
       if (o.op === 'graph.visit' || o.op === 'graph.relax') { used.add('done'); used.add('active') }
-      if (o.op === 'tree.enter') { used.add('active'); used.add('candidate') }
-      if (o.op === 'tree.exit') used.add('done')
+      if (o.op === 'tree.enter' || o.op === 'tree.call') { used.add('active'); used.add('candidate') }
+      if (o.op === 'tree.exit' || o.op === 'tree.ret') used.add('done')
     }
   }
   return TAGS.filter((t) => used.has(t))

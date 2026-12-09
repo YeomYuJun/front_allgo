@@ -1,6 +1,7 @@
 // plane: 좌표평면의 점, 선분, 다각형. 축과 눈금을 그리고 x, y 축척을 같게 둔다. 대응하는 기존 뷰는 없다.
-// 첫 인자: 점의 경로(table 의 [x, y] 행 또는 x, y 필드 records). segments 는 점 색인 쌍 table, polygon 은 점 색인 list.
-// props: { title, xs, ys, tags, labels, markers, segments, polygon, src }
+// 첫 인자: 점의 경로(table 의 [x, y] 행 또는 x, y 필드 records). segments 는 점 색인 쌍 table, polygon 은 점 색인 list,
+// polylines 는 점 색인 list 경로의 배열(각각 열린 꺾은선).
+// props: { title, xs, ys, tags, labels, markers, segments, polygon, polylines: [{ points, src }], src }
 
 import { fmt, TITLE_H } from '../../traceViews/style.js'
 import { COMMON_OPTIONS, BindError, asBindResult, need, resolveCommon, srcOf, titleNodes, emptyNode } from '../common.js'
@@ -57,7 +58,7 @@ export default {
   legacyType: null,
   area: 'main',
   weight: 3,
-  options: { title, area, marks, markers, labels, segments: 'path', polygon: 'path' },
+  options: { title, area, marks, markers, labels, segments: 'path', polygon: 'path', polylines: { list: 'path' } },
 
   fromValues(ref, opts, read) {
     return asBindResult(() => {
@@ -79,11 +80,15 @@ export default {
       const polygon = typeof o.polygon === 'string'
         ? need(read, o.polygon, ['list']).filter((i) => Number.isInteger(i) && i >= 0 && i < n)
         : null
+      const polylines = (Array.isArray(o.polylines) ? o.polylines : []).map((p) => ({
+        points: need(read, p, ['list']).filter((i) => Number.isInteger(i) && i >= 0 && i < n),
+        src: srcOf(p),
+      }))
       return {
         title: common.title ?? ref,
         xs, ys,
         tags: common.tags, labels: common.labels, markers: common.markers,
-        segments, polygon,
+        segments, polygon, polylines,
         src: { values: srcOf(ref), labels: common.src.labels, segments: srcOf(o.segments), polygon: srcOf(o.polygon) },
       }
     })
@@ -142,6 +147,13 @@ export default {
       if (src.polygon) poly.src = { ...src.polygon, at: null }
       out.push(poly)
     }
+    ;(props.polylines || []).forEach((pl, j) => {
+      const pts = pl.points.filter(ok)
+      if (pts.length < 2) return
+      const line = { key: env.key('polyline', j), kind: 'path', points: pts.map((i) => [X(props.xs[i]), Y(props.ys[i])]), closed: false, stroke: j ? { series: j + 2 } : 'accent', size: 2, z: 1 }
+      if (pl.src) line.src = { ...pl.src, at: null }
+      out.push(line)
+    })
     props.segments.forEach(([a, b]) => {
       if (!ok(a) || !ok(b)) return
       const seg = { key: env.key('seg', `${a}-${b}`), kind: 'line', x1: X(props.xs[a]), y1: Y(props.ys[a]), x2: X(props.xs[b]), y2: Y(props.ys[b]), stroke: 'fg', size: 1.5, z: 1 }

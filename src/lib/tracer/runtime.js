@@ -250,6 +250,16 @@ export function createTracer(opts = {}) {
       if (!Number.isInteger(n) || n < 0) throw new TraceViolation('BAD_ARGS', '__l takes a line number')
       line = n
     }),
+    // 기계가 call 을 넣은 함수 본문 앞뒤에 넣는 쌍. __depth 는 지금 열린 호출 수, __leave 는 그 수가 될 때까지 ret 을 기록한다
+    __depth: (id) => {
+      const st = states.get(id)
+      return st && Array.isArray(st.callStack) ? st.callStack.length : 0
+    },
+    __leave: guard((id, depth) => {
+      const st = states.get(id)
+      if (!st || !Array.isArray(st.callStack)) return
+      for (let n = st.callStack.length; n > depth && st.callStack.length === n; n--) record(id, 'ret', [])
+    }),
     // 기계가 프로그램 끝에 넣는 뷰 일치 검사. 기록한 프레임을 처음부터 다시 적용해 실제 값과 비교한다
     __verify: guard((id, actual) => {
       const decl = viewOf(id)

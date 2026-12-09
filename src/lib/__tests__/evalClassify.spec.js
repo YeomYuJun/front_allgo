@@ -5,6 +5,8 @@ const CODE = [
   "const data = require('fs').readFileSync(0, 'utf8')",
   'const [n, m] = data.split(" ").map(Number)',
   'const dist = new Int32Array(n)',
+  'const cost = data.split("\\n").map(Number)',
+  'dist[0] = cost[0]',
   'function find(x, { depth = 0 } = {}) { return x }',
   'let prev = []',
   'try { find(1) } catch (err) { prev = [] }',
@@ -40,6 +42,11 @@ describe('splitNotShown', () => {
     const s = splitNotShown(['입력 파싱 과정', '칸별 일수 dist', '전체 DP 표', 7], CODE, [{ state: '전체 DP 표' }])
     expect(s).toEqual({ counted: ['칸별 일수 dist', '전체 DP 표'], ignored: ['입력 파싱 과정'] })
     expect(kitGrade(s.counted)).toEqual({ grade: 'PARTIAL', reasons: [{ code: 'VOCAB', detail: '칸별 일수 dist' }] })
+  })
+
+  it('ignores entries whose names never change after their declaration', () => {
+    const s = splitNotShown(['입력 배열 cost 의 값', 'cost 와 dist'], CODE, [])
+    expect(s).toEqual({ counted: ['cost 와 dist'], ignored: ['입력 배열 cost 의 값'] })
   })
 
   it('grades FULL when every entry is ignored', () => {

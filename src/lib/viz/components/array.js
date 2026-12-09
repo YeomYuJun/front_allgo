@@ -14,6 +14,9 @@ export default {
   weight: 1,
   options: { ...COMMON_OPTIONS, chars: 'boolean' },
 
+  // 제목, 색인 줄, 칸(최대 40), 포인터 두 줄까지의 높이
+  cap() { return TITLE_H + 16 + 40 + 2 * PTR_H + 8 },
+
   fromValues(ref, opts, read) {
     return asBindResult(() => {
       const values = need(read, ref, ['list'])

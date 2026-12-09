@@ -233,7 +233,7 @@ describe('claimsText', () => {
 describe('regradeKit', () => {
   const res = (notShown, over = {}) => ({
     record: 'kit', phase: 'done', grade: 'PARTIAL', reasons: ['VOCAB'], notShown,
-    artifacts: { solution: { code: ['const dist = []', 'let head = 0'].join(String.fromCharCode(10)) }, composition: { notShown, gaps: [] } }, ...over,
+    artifacts: { solution: { code: ['const dist = []', 'let head = 0', 'dist.push(head)'].join(String.fromCharCode(10)) }, composition: { notShown, gaps: [] } }, ...over,
   })
 
   it('recomputes the kit grade from the composition notShown and the solution code', () => {

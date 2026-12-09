@@ -11,6 +11,9 @@ export default {
   weight: 0.5,
   options: { title: 'string', area: { enum: ['main', 'side'] } },
 
+  // 제목과 글 한 줄의 높이
+  cap() { return TITLE_H + 26 },
+
   fromValues(ref, opts, read) {
     return asBindResult(() => {
       const v = need(read, ref, ['scalar'])
