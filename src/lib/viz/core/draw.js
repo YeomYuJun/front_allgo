@@ -107,13 +107,36 @@ function drawShape(ctx, n) {
     ctx.strokeStyle = line2(); ctx.lineWidth = 1; ctx.setLineDash([])
     ctx.strokeRect(n.x + 0.5, n.y + 0.5, n.w - 1, n.h - 1)
   }
+  // 이번 프레임에 값이 바뀐 도형: accent 를 옅게 덮고 외곽선을 긋는다. 전환 중(flash)에는 더 진하게 덮는다
+  if (n.recent && w >= 4) {
+    const base = ctx.globalAlpha
+    shapePath(ctx, n)
+    ctx.globalAlpha = base * (0.14 + 0.3 * (n.flash || 0))
+    ctx.fillStyle = accent()
+    ctx.fill()
+    ctx.globalAlpha = base
+    strokeWith(ctx, accent(), 2, false)
+  }
   if (n.text) {
     const cx = n.kind === 'rect' ? n.x + n.w / 2 : n.cx
     const cy = n.kind === 'rect' ? n.y + n.h / 2 : n.cy
     const maxW = n.kind === 'rect' ? n.w - 4 : n.r * 1.7
     const minSide = n.kind === 'rect' ? Math.min(n.w, n.h) : n.r * 2
-    if (minSide >= 14) fitText(ctx, n.text, cx, cy, maxW, shapeTextColor(n), family(n), n.size ? [n.size] : [13, 12, 11])
+    if (minSide >= 14) {
+      const color = n.recent && !n.tag && !tagOfColor(n.fill) ? fg() : shapeTextColor(n)
+      popAround(ctx, cx, cy, n.flash)
+      fitText(ctx, n.text, cx, cy, maxW, color, family(n), n.size ? [n.size] : [13, 12, 11])
+    }
   }
+}
+
+/* 값이 바뀐 직후 글자를 키웠다가 원래 크기로 줄인다. flash 는 1 에서 0 으로 준다 */
+function popAround(ctx, cx, cy, flash) {
+  if (!(flash > 0)) return
+  const k = 1 + 0.35 * flash
+  ctx.translate(cx, cy)
+  ctx.scale(k, k)
+  ctx.translate(-cx, -cy)
 }
 
 function drawLine(ctx, n) {
@@ -147,7 +170,9 @@ function drawPath(ctx, n) {
 function drawText(ctx, n) {
   const px = n.size || 12
   ctx.font = family(n)(px)
-  ctx.fillStyle = resolveColor(n.fill) || fg()
+  // 이번 프레임에 값이 바뀐 글자와 바뀐 칸의 머리 글자는 accent 색
+  ctx.fillStyle = n.recent ? accent() : resolveColor(n.fill) || fg()
+  popAround(ctx, n.x, n.y, n.flash)
   ctx.textAlign = n.align || 'left'
   ctx.textBaseline = 'middle'
   ctx.fillText(n.text, n.x, n.y)

@@ -90,6 +90,12 @@ export function checkFormat(v, fmt, paths) {
     return null
   }
   const onlyKeys = (it, allowed) => Object.keys(it).find((k) => !allowed.includes(k))
+  // 칸 위치: 경로 하나, 또는 격자의 [행 경로, 열 경로]
+  const cellAt = (x, where) => {
+    if (!Array.isArray(x)) return path(x, where)
+    if (x.length !== 2) return `${where} must be a path or [row path, column path]`
+    return path(x[0], where) || path(x[1], where)
+  }
   if (fmt && typeof fmt === 'object') {
     if (Array.isArray(fmt.enum)) return fmt.enum.includes(v) ? null : `must be one of ${fmt.enum.join(', ')}`
     if (fmt.list) {
@@ -115,7 +121,7 @@ export function checkFormat(v, fmt, paths) {
         const which = ['at', 'each', 'mask'].filter((k) => k in it)
         if (which.length !== 1) return 'a mark needs exactly one of at, each, mask'
         if (onlyKeys(it, ['tag', 'at', 'each', 'mask'])) return `unknown mark key ${onlyKeys(it, ['tag', 'at', 'each', 'mask'])}`
-        return path(it[which[0]], `mark ${which[0]}`)
+        return which[0] === 'at' ? cellAt(it.at, 'mark at') : path(it[which[0]], `mark ${which[0]}`)
       })
     case 'regions':
       return objList((it) => {
@@ -127,7 +133,7 @@ export function checkFormat(v, fmt, paths) {
       return objList((it) => {
         if (typeof it.name !== 'string' || !it.name || it.name.length > MAX_STRING) return `pointer name must be a string of 1..${MAX_STRING} chars`
         if (onlyKeys(it, ['name', 'at'])) return `unknown pointer key ${onlyKeys(it, ['name', 'at'])}`
-        return path(it.at, 'pointer at')
+        return cellAt(it.at, 'pointer at')
       })
     case 'links':
       return objList((it) => {
@@ -138,7 +144,7 @@ export function checkFormat(v, fmt, paths) {
       return objList((it) => {
         if (typeof it.text !== 'string' || !it.text || it.text.length > MAX_MARKER_TEXT) return `marker text must be a string of 1..${MAX_MARKER_TEXT} chars`
         if (onlyKeys(it, ['at', 'text'])) return `unknown marker key ${onlyKeys(it, ['at', 'text'])}`
-        return path(it.at, 'marker at')
+        return cellAt(it.at, 'marker at')
       })
     default:
       return 'unknown option format'

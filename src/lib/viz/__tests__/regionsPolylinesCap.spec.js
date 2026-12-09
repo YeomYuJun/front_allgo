@@ -64,7 +64,8 @@ describe('layout caps', () => {
   it('array, vars and text give a cap', () => {
     expect(getComponent('array').cap()).toBeGreaterThan(0)
     expect(getComponent('vars').cap({ arg: ['a', 'b', 'c'] })).toBeGreaterThan(getComponent('vars').cap({ arg: ['a'] }))
-    expect(getComponent('grid').cap).toBeUndefined()
+    expect(getComponent('grid').cap({ props: { rows: 3 } })).toBeGreaterThan(getComponent('grid').cap({ props: { rows: 2 } }))
+    expect(getComponent('tree').cap).toBeUndefined()
   })
 })
 

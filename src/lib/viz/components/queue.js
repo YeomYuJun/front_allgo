@@ -16,6 +16,9 @@ export default {
   weight: 1,
   options: LIST_OPTIONS,
 
+  // 제목, 칸 한 줄, front/back 글자의 높이
+  cap() { return TITLE_H + 32 + 24 },
+
   fromValues(ref, opts, read) {
     return asBindResult(() => listProps(ref, opts, read, { rows: true }))
   },
@@ -37,7 +40,8 @@ export default {
     const src = props.src.values
     for (let i = 0; i < shown; i++) {
       const tag = props.tags[i]
-      const node = { key: env.key('cell', i), kind: 'rect', x: area.x + i * CW, y: area.y, w: CW - 2, h, ...cellStyle(tag), text: texts[i], font: 'mono' }
+      // flow 'shift': 맨 앞이 빠지면 전환이 나머지 칸을 한 칸씩 앞으로 움직여 그린다
+      const node = { key: env.key('cell', i), kind: 'rect', x: area.x + i * CW, y: area.y, w: CW - 2, h, ...cellStyle(tag), text: texts[i], font: 'mono', flow: 'shift' }
       if (tag) node.tag = tag
       if (src) node.src = { ...src, at: i }
       out.push(node)

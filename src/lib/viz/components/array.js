@@ -52,10 +52,11 @@ export default {
   },
 
   build(props, box, env) {
-    const out = titleNodes(props, box, env)
     const area = { x: box.x, y: box.y + TITLE_H, w: box.w, h: Math.max(0, box.h - TITLE_H) }
     const n = props.values.length
-    if (!n) { if (area.h >= 20) out.push(emptyNode(area, env)); return out }
+    if (!n) { const none = titleNodes(props, box, env); if (area.h >= 20) none.push(emptyNode(area, env)); return none }
+    // 제목은 칸 줄의 왼쪽 끝에서 시작한다
+    const out = titleNodes(props, box, env, undefined, area.x + (area.w - Math.min(60, area.w / n) * n) / 2)
 
     const byAt = new Map()
     for (const p of props.pointers) {

@@ -4,7 +4,7 @@
 // props: { title, rows: [{ key, value, tag, has }], src: { values } }
 
 import { fmt, TITLE_H } from '../../traceViews/style.js'
-import { asBindResult, need, srcOf, cellStyle, titleNodes, emptyNode } from '../common.js'
+import { asBindResult, need, srcOf, cellStyle, titleNodes, emptyNode, peakOf } from '../common.js'
 
 const ROW = 24
 const COL_MIN = 140, COL_GAP = 12
@@ -22,6 +22,11 @@ export default {
   area: 'side',
   weight: 1.6,
   options: { title: 'string', area: { enum: ['main', 'side'] }, marks: 'marks', empty: 'number' },
+
+  // 제목과 가장 많았던 행 수만큼의 높이
+  cap({ props, samples } = {}) {
+    return TITLE_H + Math.max(1, peakOf(samples, props, (p) => p.rows.length)) * ROW + 18
+  },
 
   fromValues(ref, opts, read) {
     return asBindResult(() => {

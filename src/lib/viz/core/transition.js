@@ -49,20 +49,80 @@ function between(a, b, t, flashOn) {
   return out
 }
 
+/* key '<줄>:<역할>:<색인>' 의 앞 두 토막(묶음)과 색인 */
+function groupOf(key) {
+  const i = typeof key === 'string' ? key.lastIndexOf(':') : -1
+  return i < 0 ? null : { group: key.slice(0, i), idx: key.slice(i + 1) }
+}
+
+/*
+ * 값이 자리를 옮긴 칸 찾기. 반환 { from: Map<새 노드 key, 직전 노드>, gone: 직전 노드 배열, moved: 직전 key 집합 }.
+ * from 의 노드는 직전 노드의 자리에서 제자리로 움직여 그린다. gone 은 제자리에서 사라지고, moved 의 직전 노드는 따로 그리지 않는다.
+ * 맞바꿈: 같은 묶음의 rect 두 칸만 글자가 바뀌었고 서로의 글자를 가졌을 때.
+ * 한 칸 밀림: flow 가 'shift' 인 묶음(큐)에서 새 글자열이 직전 글자열의 1번부터와 같을 때(맨 앞이 빠짐).
+ */
+export function findMoves(prev, next) {
+  const from = new Map(), gone = [], moved = new Set()
+  const before = new Map(prev.map((n) => [n.key, n]))
+  const groups = new Map()
+  for (const b of next) {
+    if (b.kind !== 'rect' && b.kind !== 'circle') continue
+    const g = groupOf(b.key)
+    if (!g) continue
+    if (!groups.has(g.group)) groups.set(g.group, [])
+    groups.get(g.group).push(b)
+  }
+  for (const [group, cells] of groups) {
+    if (cells.some((b) => b.flow === 'shift')) {
+      const old = prev.filter((a) => a.kind === 'rect' && a.flow === 'shift' && groupOf(a.key)?.group === group)
+      const byIdx = (n) => Number(groupOf(n.key).idx)
+      const A = old.slice().sort((x, y) => byIdx(x) - byIdx(y)), B = cells.slice().sort((x, y) => byIdx(x) - byIdx(y))
+      const same = A.length === B.length && A.every((a, i) => (a.text ?? '') === (B[i].text ?? ''))
+      const shifted = A.length >= 2 && B.length >= A.length - 1 && A.slice(1).every((a, i) => (a.text ?? '') === (B[i].text ?? ''))
+      if (!same && shifted) {
+        for (let i = 0; i < A.length - 1; i++) from.set(B[i].key, A[i + 1])
+        gone.push(A[0])
+        for (const a of A) moved.add(a.key)
+      }
+      continue
+    }
+    const changed = cells.filter((b) => { const a = before.get(b.key); return a && a.kind === b.kind && (a.text ?? '') !== (b.text ?? '') })
+    if (changed.length !== 2) continue
+    const [b1, b2] = changed
+    const a1 = before.get(b1.key), a2 = before.get(b2.key)
+    if ((a1.text ?? '') === (b2.text ?? '') && (a2.text ?? '') === (b1.text ?? '')) { from.set(b1.key, a2); from.set(b2.key, a1) }
+  }
+  return { from, gone, moved }
+}
+
+/* 노드가 놓인 자리의 필드(rect 는 x, y. circle 은 cx, cy) */
+function placeOf(n) { return n.kind === 'circle' ? { cx: n.cx, cy: n.cy } : { x: n.x, y: n.y } }
+
 /* p(0..1, 이미 감속 곡선을 적용한 값) 시점의 장면 */
 export function blendScenes(prev, next, p, flashOn = true) {
   const { matched, entered, left } = pairScenes(prev, next)
-  const mid = new Map(matched.map(([a, b]) => [b.key, between(a, b, p, flashOn)]))
+  const { from, gone, moved } = findMoves(prev, next)
+  const mid = new Map(matched.map(([a, b]) => {
+    const src = from.get(b.key)
+    // 자리를 옮긴 값: 직전 노드의 자리에서 출발하고, 글자가 같으므로 flash 는 붙지 않는다. 움직이는 동안 다른 칸 위에 그린다
+    if (src) return [b.key, { ...between({ ...a, ...placeOf(src), text: b.text }, b, p, flashOn), z: (b.z || 0) + 1 }]
+    return [b.key, between(a, b, p, flashOn)]
+  }))
   const fresh = new Set(entered)
   const out = []
   for (const b of next) {
     if (mid.has(b.key)) out.push(mid.get(b.key))
-    else if (fresh.has(b)) out.push({ ...b, opacity: (b.opacity ?? 1) * p, flash: 0 })
+    else if (fresh.has(b)) {
+      const src = from.get(b.key)
+      out.push(src ? { ...between({ ...b, ...placeOf(src) }, b, p, false), z: (b.z || 0) + 1 } : { ...b, opacity: (b.opacity ?? 1) * p, flash: 0 })
+    }
   }
-  for (const a of left) {
+  const fade = (a, key) => {
     const o = (a.opacity ?? 1) * (1 - p)
-    if (o > 0) out.push({ ...a, opacity: o, flash: 0 })
+    if (o > 0) out.push({ ...a, key, opacity: o, flash: 0 })
   }
+  for (const a of left) if (!moved.has(a.key)) fade(a, a.key)
+  for (const a of gone) fade(a, `${a.key}:gone`)
   return out
 }
 

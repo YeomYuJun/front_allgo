@@ -69,7 +69,7 @@ describe('kit renderer on a legacy envelope', () => {
     expect(s.log).toBe('pushed')
     expect(s.legend).toEqual(['active'])
     const cell = r.sceneAt(5).find((n) => n.src && n.src.view === 'data' && n.src.at === 1)
-    expect(r.hit(cell.x + cell.w / 2, cell.y + cell.h / 2)).toEqual({ view: 'data', at: 1, line: 7 })
+    expect(r.hit(...r.toCanvas(cell.x + cell.w / 2, cell.y + cell.h / 2))).toEqual({ view: 'data', at: 1, line: 7 })
   })
 
   it('shows a placeholder before a view has a value', () => {
@@ -91,7 +91,7 @@ describe('kit renderer on a kit envelope', () => {
     expect(checkScene(nodes)).toEqual([])
     const cell = nodes.find((n) => n.key === '0:cell:1')
     expect(cell).toMatchObject({ text: '3', tag: 'active', src: { name: 'a', at: 1 } })
-    expect(r.hit(cell.x + 2, cell.y + 2)).toEqual({ name: 'a', at: 1, line: 9 })
+    expect(r.hit(...r.toCanvas(cell.x + 2, cell.y + 2))).toEqual({ name: 'a', at: 1, line: 9 })
     const s = r.stat(view(KIT, 3, input))
     expect(s.values).toEqual([{ name: 'i', value: '1' }])
     expect(s.log).toBe('start')

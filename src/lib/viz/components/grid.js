@@ -3,7 +3,7 @@
 // props: { title, rows, cols, values(칸 순서 r*cols+c), walls, regions: [{ tag, r, c, h, w }], tags, pointers, labels, ramp, links, markers, src }
 
 import { fmt, TITLE_H } from '../../traceViews/style.js'
-import { COMMON_OPTIONS, BindError, asBindResult, need, resolveCommon, srcOf, cellStyle, titleNodes, emptyNode } from '../common.js'
+import { COMMON_OPTIONS, BindError, asBindResult, need, resolveCommon, srcOf, cellStyle, titleNodes, emptyNode, peakOf } from '../common.js'
 
 // 칸 한 변의 상한(px). 상자가 크면 이 크기까지 칸을 키워 상자를 채운다
 export const CELL_MAX = 64
@@ -156,11 +156,16 @@ export default {
     }
   },
 
+  // 제목, 열 머리, 칸 상한 크기로 그린 행들의 높이. 행 수는 고른 프레임 중 가장 많은 것
+  cap({ props, samples } = {}) {
+    const rows = peakOf(samples, props, (p) => p.rows)
+    return rows ? TITLE_H + 18 + rows * CELL_MAX + 4 : null
+  },
+
   build(props, box, env) {
-    const out = titleNodes(props, box, env)
     const area = { x: box.x, y: box.y + TITLE_H, w: box.w, h: Math.max(0, box.h - TITLE_H) }
     const { rows, cols } = props
-    if (!rows || !cols) { if (area.h >= 20) out.push(emptyNode(area, env)); return out }
+    if (!rows || !cols) { const out = titleNodes(props, box, env); if (area.h >= 20) out.push(emptyNode(area, env)); return out }
 
     let size = Math.min(CELL_MAX, area.w / cols, area.h / rows)
     const hdr = size >= 16 ? 18 : 0
@@ -168,6 +173,8 @@ export default {
     const gw = size * cols
     const x0 = area.x + hdr + Math.max(0, (area.w - hdr - gw) / 2)
     const y0 = area.y + hdr
+    // 제목은 격자의 왼쪽 끝(행 머리 포함)에서 시작한다
+    const out = titleNodes(props, box, env, undefined, x0 - hdr)
     const gap = size >= 6 ? 1 : 0
     const s = size - gap
     const src = props.src || {}
@@ -198,10 +205,27 @@ export default {
       }
     }
 
+    // 포인터가 놓인 행과 열: 머리 글자를 포인터 색으로 쓰고 그 행과 열에 옅은 띠를 깐다
+    const ptrRows = new Set(props.pointers.map((p) => Math.floor(p.at / cols)))
+    const ptrCols = new Set(props.pointers.map((p) => p.at % cols))
     if (hdr) {
       const step = Math.ceil(22 / size)
-      for (let c = 0; c < cols; c += step) out.push({ key: env.key('col', c), kind: 'text', x: x0 + (c + 0.5) * size, y: area.y + hdr / 2, text: String(c), size: 11, align: 'center', fill: 'muted' })
-      for (let r = 0; r < rows; r += step) out.push({ key: env.key('row', r), kind: 'text', x: x0 - hdr / 2, y: y0 + (r + 0.5) * size, text: String(r), size: 11, align: 'center', fill: 'muted' })
+      for (let c = 0; c < cols; c++) {
+        if (c % step && !ptrCols.has(c)) continue
+        out.push({ key: env.key('col', c), kind: 'text', x: x0 + (c + 0.5) * size, y: area.y + hdr / 2, text: String(c), size: 11, align: 'center', fill: ptrCols.has(c) ? 'st:compare' : 'muted' })
+      }
+      for (let r = 0; r < rows; r++) {
+        if (r % step && !ptrRows.has(r)) continue
+        out.push({ key: env.key('row', r), kind: 'text', x: x0 - hdr / 2, y: y0 + (r + 0.5) * size, text: String(r), size: 11, align: 'center', fill: ptrRows.has(r) ? 'st:compare' : 'muted' })
+      }
+    }
+    // 띠의 key 는 포인터 이름이라 포인터가 옮겨 가면 띠도 같이 미끄러진다
+    if (props.pointers.length <= 2 && size >= 6) {
+      for (const p of props.pointers) {
+        const r = Math.floor(p.at / cols), c = p.at % cols
+        out.push({ key: env.key('ptrband', `r:${p.name}`), kind: 'rect', x: x0, y: y0 + r * size, w: gw - gap, h: s, fill: 'st:compare', opacity: 0.16, z: 0.5 })
+        out.push({ key: env.key('ptrband', `c:${p.name}`), kind: 'rect', x: x0 + c * size, y: y0, w: s, h: rows * size - gap, fill: 'st:compare', opacity: 0.16, z: 0.5 })
+      }
     }
 
     ;(props.regions || []).forEach((g, j) => {
@@ -221,7 +245,9 @@ export default {
       const ring = { key: env.key('ptr', p.name), kind: 'rect', x: x - 1, y: y - 1, w: s + 2, h: s + 2, stroke: 'st:compare', z: 1 + k }
       const label = { key: env.key('ptrname', p.name), kind: 'text', x: x + s / 2, y: y + s - 6 - k * 11, text: p.name, size: 10, align: 'center', fill: 'st:compare', z: 2 }
       if (p.src) { ring.src = { ...p.src, at }; label.src = { ...p.src, at } }
-      out.push(ring, label)
+      // 칸이 작으면 이름이 칸 글자를 덮으므로 테두리만 그린다
+      out.push(ring)
+      if (s >= 34) out.push(label)
     }
 
     props.links.forEach((l, j) => {

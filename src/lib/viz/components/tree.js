@@ -11,6 +11,8 @@ import { COMMON_OPTIONS, BindError, asBindResult, need, resolveCommon, srcOf, ti
 import { circleStyle, edgeStyle } from './graph.js'
 
 const { title, area, marks, markers } = COMMON_OPTIONS
+// 이웃한 잎 사이와 깊이 사이 간격의 상한(px)
+const SPAN_X = 84, SPAN_Y = 92
 
 /* 정규화 배치. 반환 { pos: { [id]: { x, y } }(0..1), leaves, depth }. 순환은 처음 만난 곳에서 끊는다 */
 export function layoutTree(ids, parents) {
@@ -189,18 +191,24 @@ export default {
   layout(props) { return layoutTree(props.ids, props.parents) },
 
   build(props, box, env) {
-    const out = titleNodes(props, box, env)
     const area = { x: box.x, y: box.y + TITLE_H, w: box.w, h: Math.max(0, box.h - TITLE_H) }
     const n = props.ids.length
-    if (!n) { if (area.h >= 20) out.push(emptyNode(area, env)); return out }
+    if (!n) { const none = titleNodes(props, box, env); if (area.h >= 20) none.push(emptyNode(area, env)); return none }
     const fixed = env.layout && env.layout.pos && props.ids.every((id) => env.layout.pos[id]) ? env.layout : null
     const { pos, leaves, depth } = fixed || layoutTree(props.ids, props.parents)
-    const r = Math.max(3, Math.min(16, area.w / (leaves * 2.4), area.h / ((depth + 1) * 3.2)))
+    const r = Math.max(3, Math.min(18, area.w / (leaves * 2.4), area.h / ((depth + 1) * 3.2)))
     const padX = r + 4, padY = r + 4
+    // 잎 사이는 SPAN_X, 깊이 사이는 SPAN_Y 까지만 벌리고 남는 자리는 양쪽에 고르게 둔다
+    const fullW = Math.max(0, area.w - 2 * padX), fullH = Math.max(0, area.h - 2 * padY - 14)
+    const spanW = Math.min(fullW, Math.max(0, leaves - 1) * SPAN_X), spanH = Math.min(fullH, depth * SPAN_Y)
+    const offX = area.x + padX + (fullW - spanW) / 2, offY = area.y + padY + 6
+    // 제목은 트리의 왼쪽 끝에서 시작한다
+    const out = titleNodes(props, box, env, undefined, leaves === 1 ? area.x + area.w / 2 - r : offX - r)
     const at = (i) => {
       const p = pos[props.ids[i]] || { x: 0.5, y: 0 }
-      return [area.x + padX + p.x * Math.max(0, area.w - 2 * padX), area.y + padY + p.y * Math.max(0, area.h - 2 * padY - 14)]
+      return [leaves === 1 ? area.x + area.w / 2 : offX + p.x * spanW, offY + p.y * spanH]
     }
+    const hasKid = new Set(props.parents.filter((p, i) => Number.isInteger(p) && p >= 0 && p < n && p !== i))
     const src = props.src || {}
 
     props.parents.forEach((p, i) => {
@@ -242,7 +250,10 @@ export default {
       out.push(node)
       const lab = props.labels && !empty ? fmt(props.labels[i]) : ''
       if (lab && r >= 6) {
-        const t = { key: env.key('label', id), kind: 'text', x: cx, y: cy + r + 8, text: lab, font: 'mono', size: 11, align: 'center', fill: 'fg', z: 3 }
+        // 자식이 있는 노드의 값은 아래로 내려가는 간선과 겹치므로 원의 오른쪽 위에, 잎의 값은 원 아래에 쓴다
+        const t = hasKid.has(i)
+          ? { key: env.key('label', id), kind: 'text', x: cx + r + 4, y: cy - r * 0.6, text: lab, font: 'mono', size: 11, fill: 'fg', z: 3 }
+          : { key: env.key('label', id), kind: 'text', x: cx, y: cy + r + 8, text: lab, font: 'mono', size: 11, align: 'center', fill: 'fg', z: 3 }
         if (src.labels) t.src = { ...src.labels, at: i }
         out.push(t)
       }

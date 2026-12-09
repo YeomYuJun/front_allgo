@@ -72,8 +72,9 @@ export function resolveCommon(read, opts, shape) {
   const o = opts || {}
   const { n, toIndex, flatten, idxKinds, listKinds } = shape
   const idx = (path) => {
-    const v = need(read, path, idxKinds)
-    const i = v === null ? -1 : toIndex(v)
+    // 경로 두 개의 배열(['r', 'c'])은 scalar 두 값을 [행, 열] 로 읽는다
+    const v = Array.isArray(path) ? path.map((p) => need(read, p, ['scalar'])) : need(read, path, idxKinds)
+    const i = v === null || (Array.isArray(path) && v.some((x) => x === null)) ? -1 : toIndex(v)
     return Number.isInteger(i) && i >= 0 && i < n ? i : -1
   }
   const layer = (path, what) => {
@@ -99,7 +100,7 @@ export function resolveCommon(read, opts, shape) {
   for (const p of Array.isArray(o.pointers) ? o.pointers : []) {
     if (!p || typeof p.name !== 'string') continue
     const i = idx(p.at)
-    if (i >= 0) pointers.push({ name: p.name, at: i, src: srcOf(p.at) })
+    if (i >= 0) pointers.push({ name: p.name, at: i, src: srcOf(Array.isArray(p.at) ? p.at[0] : p.at) })
   }
 
   const links = []
@@ -147,11 +148,17 @@ export function cellStyle(tag, rampT) {
   return { fill: 'cell' }
 }
 
-/* 제목 줄 노드. 상자 맨 위 TITLE_H 높이에 놓는다 */
-export function titleNodes(props, box, env, fallback) {
+/* 제목 줄 노드. 상자 맨 위 TITLE_H 높이에 놓는다. x 를 주면 그 자리(내용의 왼쪽 끝)에서 시작한다 */
+export function titleNodes(props, box, env, fallback, x = box.x) {
   const title = props.title || fallback
   if (!title) return []
-  return [{ key: env.key('title', 0), kind: 'text', x: box.x, y: box.y + TITLE_H / 2, text: title, font: 'sans', size: 12, fill: 'muted' }]
+  return [{ key: env.key('title', 0), kind: 'text', x: Math.max(box.x, x), y: box.y + TITLE_H / 2, text: title, font: 'sans', size: 12, fill: 'muted' }]
+}
+
+/* 고른 프레임들의 props 에서 count(props) 의 최댓값. 표본이 없으면 fallback props 로 센다 */
+export function peakOf(samples, fallback, count) {
+  const list = Array.isArray(samples) && samples.length ? samples : fallback ? [fallback] : []
+  return list.reduce((m, p) => Math.max(m, count(p) || 0), 0)
 }
 
 /* 값이 없을 때의 안내 글 노드 */

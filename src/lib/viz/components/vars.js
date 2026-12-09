@@ -21,13 +21,17 @@ export default {
     return TITLE_H + Math.max(1, n) * ROW + 14
   },
 
-  fromValues(ref, opts, read) {
+  // ctx.lenient 이면 아직 기록되지 않은 경로의 행을 값 없이 남긴다(재생 화면). 아니면 BIND_MISSING(게이트 검사)
+  fromValues(ref, opts, read, ctx) {
     return asBindResult(() => {
       const paths = typeof ref === 'string' ? [ref] : ref
       if (!Array.isArray(paths) || !paths.length || !paths.every((p) => typeof p === 'string')) {
         throw new BindError('BIND_KIND', null, 'vars needs a list of paths')
       }
-      const rows = paths.map((p) => ({ name: p, value: need(read, p, ['scalar', 'list']), hot: false }))
+      const lenient = !!(ctx && ctx.lenient)
+      const rows = paths.map((p) => (lenient && !read(p)
+        ? { name: p, value: null, hot: false, unset: true }
+        : { name: p, value: need(read, p, ['scalar', 'list']), hot: false }))
       return {
         title: opts && typeof opts.title === 'string' ? opts.title : null,
         rows,
@@ -60,7 +64,7 @@ export default {
       const cy = area.y + i * ROW + ROW / 2
       const s = props.src.values[i]
       out.push({ key: env.key('name', r.name), kind: 'text', x: area.x, y: cy, text: r.name, size: 12, fill: 'muted' })
-      const val = { key: env.key('value', r.name), kind: 'text', x: area.x + nw, y: cy, text: fmt(r.value), size: 13, fill: r.hot ? 'st:compare' : 'fg' }
+      const val = { key: env.key('value', r.name), kind: 'text', x: area.x + nw, y: cy, text: r.unset ? '-' : fmt(r.value), size: 13, fill: r.unset ? 'muted' : r.hot ? 'st:compare' : 'fg' }
       if (s) val.src = { ...s, at: null }
       out.push(val)
     }

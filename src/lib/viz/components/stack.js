@@ -3,7 +3,7 @@
 // props: { title, values, tags, src: { values } }
 
 import { fmt, TITLE_H } from '../../traceViews/style.js'
-import { BindError, asBindResult, need, resolveCommon, srcOf, cellStyle, titleNodes, emptyNode } from '../common.js'
+import { BindError, asBindResult, need, resolveCommon, srcOf, cellStyle, titleNodes, peakOf } from '../common.js'
 
 const ROW = 26
 export const LIST_OPTIONS = { title: 'string', area: { enum: ['main', 'side'] }, marks: 'marks' }
@@ -38,6 +38,11 @@ export default {
   weight: 1.6,
   options: LIST_OPTIONS,
 
+  // 제목과 가장 높았던 스택(최소 3칸)의 높이
+  cap({ props, samples } = {}) {
+    return TITLE_H + Math.max(3, peakOf(samples, props, (p) => p.values.length)) * ROW + 22
+  },
+
   fromValues(ref, opts, read) {
     return asBindResult(() => listProps(ref, opts, read, { rows: true }))
   },
@@ -50,8 +55,10 @@ export default {
     const out = titleNodes(props, box, env)
     const area = { x: box.x, y: box.y + TITLE_H, w: box.w, h: Math.max(0, box.h - TITLE_H) }
     const items = props.values
-    if (!items.length) { if (area.h >= 20) out.push(emptyNode(area, env)); return out }
+    // 바닥 선. 스택이 비어도 자리와 쌓이는 방향이 보인다
     const w = Math.max(8, Math.min(area.w - 40, 180))
+    if (area.h >= 20) out.push({ key: env.key('floor', 0), kind: 'line', x1: area.x, y1: area.y + area.h - 1, x2: area.x + w, y2: area.y + area.h - 1, stroke: 'muted', size: 1.5 })
+    if (!items.length) return out
     const fit = Math.max(0, Math.floor((area.h - 18) / ROW))
     const shown = Math.min(items.length, fit)
     const hidden = items.length - shown
