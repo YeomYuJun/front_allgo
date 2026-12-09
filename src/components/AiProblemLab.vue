@@ -1,5 +1,5 @@
 <script setup>
-import { ref, shallowRef, reactive, computed, watch, onMounted, onBeforeUnmount } from 'vue'
+import { ref, shallowRef, reactive, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import AlgoViewport from './ui/AlgoViewport.vue'
 import ControlPanel from './ui/ControlPanel.vue'
 import AppButton from './ui/AppButton.vue'
@@ -112,6 +112,17 @@ function start() {
     samples: form.samples.map((s) => ({ input: s.input, output: s.output })),
     site: form.site, number: form.number, title: form.title,
   }, { turnstileToken: () => turnstile.take() })
+  showSteps()
+}
+
+// 진행 단계 줄을 고정 머리말 아래로 스크롤한다(여백은 .steps 의 scroll-margin-top)
+const stepsRef = ref(null)
+async function showSteps() {
+  await nextTick()
+  const el = stepsRef.value && stepsRef.value.$el
+  if (!el || typeof el.scrollIntoView !== 'function') return
+  const still = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
+  el.scrollIntoView({ behavior: still ? 'auto' : 'smooth', block: 'start' })
 }
 
 // 입력 화면으로 나간다. 완료한 결과는 pipe.kept 에 남아 "최근 결과" 에서 다시 열 수 있다
@@ -125,7 +136,7 @@ const kept = pipe.kept
 function reopenResult(id) {
   resetCustom()
   if (!pipe.reopen(id)) return
-  tab.value = 'statement'
+  tab.value = canReplay.value ? 'code' : 'statement'
   lang.value = S.python.state === 'ok' ? lang.value : 'js'
   feedback.open = false
   feedback.sent = false
@@ -173,7 +184,14 @@ function submitCorrection() {
   correction.open = false
   correction.text = ''
   pipe.correct(t)
+  showSteps()
 }
+
+// 진행 중 격자 아래 문구: 현재 활동과 진행 수. 활동 문구가 비면 고정 문장을 쓴다
+const skelCaption = computed(() => {
+  if (!S.activity) return '풀이를 검사하고 있습니다. 끝나면 여기서 실행 기록을 재생합니다.'
+  return `${S.activity}${S.progress ? ` · ${S.progress.done} / ${S.progress.total}` : ''}`
+})
 
 const varRows = computed(() => (S.ir && Array.isArray(S.ir.vars) ? S.ir.vars : []).map((v) => ({
   name: v.name,
@@ -202,6 +220,8 @@ const RENDERER_SETTING = rendererSetting(import.meta.env.VITE_AI_RENDERER, typeo
 const hover = ref(null)
 
 const canReplay = computed(() => S.phase === 'done' && S.envelopes.length > 0)
+// 재생할 기록이 생기면 탭을 풀이 코드로 바꾼다. 그 뒤 사용자가 고른 탭은 건드리지 않는다
+watch(canReplay, (v) => { if (v) tab.value = 'code' })
 
 // ---------- 직접 입력 실행 ----------
 // 검증된 풀이를 사용자가 넣은 입력으로 같은 sandbox 에서 돌린다. 실행 기록이 만들어지면 재생 목록 끝에 붙는다
@@ -317,6 +337,7 @@ function pause() { if (lab) { lab.pause(); playing.value = false } }
 function step() { if (lab) lab.step() }
 function reset() { if (lab) lab.reset() }
 function seek(n) { if (lab) lab.seek(n) }
+function stepBack() { seek((stat.value.frame || 0) - 1) }
 function onSpeed(v) { speed.value = v; if (lab) lab.setSpeed(v) }
 
 function onCanvasMove(e) {
@@ -339,7 +360,7 @@ const hoverText = computed(() => {
 useLabHotkeys({
   onPlayPause: () => { if (!lab) return; lab.isPlaying() ? pause() : play() },
   onReset: () => reset(),
-  onStepBack: () => { if (lab) seek((stat.value.frame || 0) - 1) },
+  onStepBack: () => stepBack(),
   onStepForward: () => step(),
 })
 
@@ -482,6 +503,8 @@ const WARN_TEXT = {
   'no-frames': '일부 예제는 기록할 단계가 없어 재생 목록에서 뺐습니다.',
   'constraint-check-few': '입력 조건 검사를 통과한 무작위 입력이 적어 예제 대조만 했습니다.',
   'max-input-filtered': '최대 크기 입력 일부가 입력 조건 검사를 통과하지 못해 실행하지 않았습니다.',
+  'brute-too-slow': '확인용 완전탐색 코드가 줄인 입력에서도 시간 안에 끝나지 않아 예제 대조만 했습니다.',
+  'generator-failed': '문제 분석 결과로 무작위 입력을 만들지 못해 예제 대조만 했습니다.',
 }
 const warnings = computed(() => {
   const seen = new Set()
@@ -565,6 +588,8 @@ function panelNo(key) {
   const order = ['problem', 'understood', 'history', 'next'].filter((k) => panels.value[k])
   return String(order.indexOf(key) + 1).padStart(2, '0')
 }
+// 오른쪽 열의 순서. 재생할 기록이 있으면 탭 패널이 맨 위라 풀이 코드가 캔버스 옆에 온다
+const sideOrder = computed(() => (canReplay.value ? ['tabs', 'panels'] : ['panels', 'tabs']))
 const GRADE_LABEL = { FULL: '전체 기록', PARTIAL: '일부 기록', NONE: '코드만' }
 
 onBeforeUnmount(() => {
@@ -594,7 +619,7 @@ onBeforeUnmount(() => {
     </header>
 
     <template v-if="S.phase !== 'input'">
-      <Stepper class="steps" :steps="steps" label="진행 단계" />
+      <Stepper ref="stepsRef" class="steps" :steps="steps" label="진행 단계" />
       <div class="ap-meta" aria-live="polite"><span>{{ metaLine }}</span></div>
     </template>
 
@@ -659,7 +684,7 @@ onBeforeUnmount(() => {
               </div>
               <template v-if="S.end.kind === 'unverified' && S.end.code">
                 <div v-if="S.end.approach" class="ap-why"><div class="k">접근</div><p>{{ S.end.approach }}</p></div>
-                <p>검사를 통과하지 못한 마지막 풀이를 아래 풀이 코드 탭에 "검증하지 못함" 으로 둡니다. 검증되지 않은 코드로는 실행 기록을 만들지 않습니다. 직접 실행 탭에서 다른 입력으로 돌려 볼 수 있습니다.</p>
+                <p>검사를 통과하지 못한 마지막 풀이를 풀이 코드 탭에 "검증하지 못함" 으로 둡니다. 검증되지 않은 코드로는 실행 기록을 만들지 않습니다. 직접 실행 탭에서 다른 입력으로 돌려 볼 수 있습니다.</p>
               </template>
             </div>
 
@@ -671,7 +696,7 @@ onBeforeUnmount(() => {
                 <div class="k">시각화하지 못한 이유</div>
                 <p v-for="(r, i) in noneReasons" :key="i">{{ r }}</p>
               </div>
-              <p>검증된 풀이 코드는 아래 풀이 코드 탭에서, 다른 입력의 출력은 직접 실행 탭에서 볼 수 있습니다.</p>
+              <p>검증된 풀이 코드는 풀이 코드 탭에서, 다른 입력의 출력은 직접 실행 탭에서 볼 수 있습니다.</p>
             </div>
 
             <AlgoViewport v-else class="ap-vp" :class="{ big: expanded }" aria-label="실행 기록 시각화">
@@ -690,10 +715,10 @@ onBeforeUnmount(() => {
               </template>
               <template v-if="(S.grade === 'PARTIAL' || S.vizSolution) && canReplay" #notice>
                 <div v-if="S.vizSolution" class="ap-banner">
-                  <b>VIZ</b><p>시각화는 대표 자료구조{{ vizStructure ? `(${vizStructure})` : '' }}로 쓴 풀이로 보여 줍니다. 제출용 풀이와 시각화용 풀이는 풀이 코드 탭에 함께 있습니다.</p>
+                  <b>시각화용 풀이</b><p>시각화는 대표 자료구조{{ vizStructure ? `(${vizStructure})` : '' }}로 쓴 풀이로 보여 줍니다. 제출용 풀이와 시각화용 풀이는 풀이 코드 탭에 함께 있습니다.</p>
                 </div>
                 <div v-if="S.grade === 'PARTIAL'" class="ap-banner">
-                  <b>PARTIAL</b><p>{{ S.reasons.map((r) => r.detail).join(' ') || '일부만 기록했습니다.' }}</p>
+                  <b>일부 기록</b><p>{{ S.reasons.map((r) => r.detail).join(' ') || '일부만 기록했습니다.' }}</p>
                   <span v-if="S.notShown.length">보이지 않는 것: {{ S.notShown.join(', ') }}</span>
                   <span v-if="S.notShownIgnored.length">상태가 아니라 등급에서 뺀 것: {{ S.notShownIgnored.join(', ') }}</span>
                 </div>
@@ -702,7 +727,7 @@ onBeforeUnmount(() => {
               <canvas v-if="canReplay" ref="canvasRef" @mousemove="onCanvasMove" @mouseleave="hover = null"></canvas>
               <div v-else class="ap-skel">
                 <div class="board" aria-hidden="true"><span v-for="i in 25" :key="i"></span></div>
-                <div class="cap">풀이를 검사하고 있습니다. 끝나면 여기서 실행 기록을 재생합니다.</div>
+                <div class="cap">{{ skelCaption }}</div>
               </div>
               <div v-if="canReplay && !stat.frame" class="ap-idle">재생 전 상태입니다. Play 나 Step 을 누르면 첫 단계부터 그립니다.</div>
               <template v-if="canReplay" #status>
@@ -717,8 +742,8 @@ onBeforeUnmount(() => {
                 <span v-for="l in legend" :key="l.tag" class="lg"><i :class="`sw-${l.tag}`"></i>{{ l.label }}</span>
               </template>
             </AlgoViewport>
-            <Transport v-if="canReplay" bar toggle :playing="playing" :speed="speed" :speed-min="1" :speed-max="30"
-              speed-label="속도 (프레임/초)" @play="play" @pause="pause" @step="step" @reset="reset" @update:speed="onSpeed">
+            <Transport v-if="canReplay" bar toggle with-back :playing="playing" :speed="speed" :speed-min="1" :speed-max="30"
+              speed-label="속도 (프레임/초)" @play="play" @pause="pause" @back="stepBack" @step="step" @reset="reset" @update:speed="onSpeed">
               <template #scrubber>
                 <div class="scrub">
                   <input type="range" min="0" :max="stat.total || 0" :value="stat.frame || 0" aria-label="프레임"
@@ -727,114 +752,9 @@ onBeforeUnmount(() => {
                 </div>
               </template>
             </Transport>
+            <p v-if="canReplay" class="ap-keys">Space 재생/정지 · ← → 한 프레임 · R 처음으로 · F 크게 보기</p>
             <AiExtras v-if="canReplay" :S="S" :lab="labRef" :renderer="rendererRef" :canvas="canvasRef" :stat="stat" :run-input="runInputFromExtras" :envelope="replayList[sample] || null" />
           </div>
-
-          <section class="panel">
-            <Tabs v-model="tab" :options="tabOptions" label="문제와 코드">
-              <template #default="{ value }">
-                <div class="ap-tabbody">
-                  <template v-if="value === 'statement'">
-                    <div v-if="S.problem && (S.problem.number || S.problem.title)" class="ap-prob">
-                      <div class="ttl"><span v-if="S.problem.number" class="no">{{ S.problem.number }}</span><h2 v-if="S.problem.title">{{ S.problem.title }}</h2></div>
-                    </div>
-                    <p class="ap-text">{{ S.problem ? S.problem.statement : '' }}</p>
-                  </template>
-
-                  <template v-else-if="value === 'code'">
-                    <div class="ap-cmeta">
-                      <Tabs v-model="lang" :options="langOptions" variant="seg" label="언어" />
-                      <template v-if="lang === 'js'">
-                        <StatusPill v-if="S.solution && intCheck === 'mismatch'" tone="warn">큰 정수 확인 필요</StatusPill>
-                        <StatusPill v-else-if="S.solution && S.gates.B && S.gates.B.examplesOnly" tone="warn">예제만 통과</StatusPill>
-                        <StatusPill v-else-if="S.solution" tone="ok">실행 검증됨</StatusPill>
-                        <StatusPill v-else-if="jsCode" tone="bad">검증하지 못함</StatusPill>
-                      </template>
-                      <template v-else>
-                        <StatusPill v-if="S.python.state === 'ok'" tone="ok">출력 대조됨: {{ pyCount }}건</StatusPill>
-                        <StatusPill v-else-if="S.python.state === 'fail'" tone="bad">번역 실패</StatusPill>
-                        <StatusPill v-else-if="S.python.state === 'unavailable'" tone="warn">실행 환경 없음</StatusPill>
-                      </template>
-                    </div>
-                    <template v-if="lang === 'js'">
-                      <template v-if="jsCode">
-                        <Hint v-if="S.solution">{{ verifiedMeaning }}</Hint>
-                        <template v-if="S.vizSolution">
-                          <div class="ap-ctitle"><b>시각화용 풀이</b><StatusPill :tone="S.vizGate && S.vizGate.examplesOnly ? 'warn' : 'ok'">{{ S.vizGate && S.vizGate.examplesOnly ? '예제만 통과' : '예제와 무작위 대조 통과' }}</StatusPill></div>
-                          <Hint>재생과 줄 강조가 이 코드 기준입니다. {{ vizStructure ? `대표 자료구조(${vizStructure})를` : '대표 자료구조를' }} 쓰도록 따로 만든 풀이이며, 작은 입력에서만 실행하므로 최대 크기 입력 시간 검사는 하지 않았습니다.</Hint>
-                          <CodeBlock class="code" :code="S.vizSolution.code" :highlight="highlightLine" label="시각화용 풀이 코드" />
-                          <div class="ap-ctitle"><b>제출용 풀이</b></div>
-                          <Hint>제출할 때는 이 코드를 씁니다.</Hint>
-                          <CodeBlock class="code" :code="jsCode" :highlight="null" label="제출용 풀이 코드" />
-                        </template>
-                        <template v-else>
-                          <Hint v-if="S.solution && canReplay">재생과 줄 강조가 이 코드 기준입니다.</Hint>
-                          <Hint v-else-if="!S.solution">검사를 통과하지 못한 마지막 코드입니다. 검증하지 못한 풀이라 제출 결과를 알 수 없습니다.</Hint>
-                          <CodeBlock class="code" :code="jsCode" :highlight="S.solution ? highlightLine : null" label="풀이 코드" />
-                        </template>
-                      </template>
-                      <Hint v-else>검증된 풀이가 아직 없습니다.</Hint>
-                    </template>
-                    <template v-else>
-                      <Hint v-if="!S.solution">검증된 JavaScript 풀이가 있어야 번역합니다.</Hint>
-                      <Hint v-else-if="S.python.state === 'loading'">Python 으로 옮기고 JavaScript 풀이와 출력을 대조하고 있습니다.</Hint>
-                      <Hint v-else-if="S.python.state === 'unavailable'">Python 실행 환경을 불러오지 못해 번역본을 대조하지 못했습니다. 대조하지 않은 번역본은 보여 주지 않습니다.</Hint>
-                      <template v-else-if="S.python.state === 'fail'">
-                        <Hint>번역본과 JavaScript 풀이의 출력이 달라 번역본을 숨겼습니다.{{ S.python.suspect ? ' 큰 값에서만 달라 풀이의 정수 범위 오류일 수도 있습니다.' : '' }}</Hint>
-                        <div v-if="S.python.mismatch" class="ap-cex">
-                          <div><div class="k">불일치 입력</div><pre>{{ S.python.mismatch.input }}</pre></div>
-                          <div><div class="k">JavaScript 출력</div><pre>{{ S.python.mismatch.js }}</pre></div>
-                          <div class="bad"><div class="k">Python 출력</div><pre>{{ S.python.mismatch.py || S.python.mismatch.status }}</pre></div>
-                        </div>
-                      </template>
-                      <template v-else-if="S.python.state === 'ok'">
-                        <Hint>대응 줄은 추정입니다. 재생과 줄 강조는 JavaScript 풀이 기준입니다.</Hint>
-                        <CodeBlock class="code" :code="S.python.code" :highlight="pyHighlight" label="Python 번역" />
-                      </template>
-                    </template>
-                  </template>
-
-                  <template v-else-if="value === 'custom'">
-                    <Hint>{{ S.solution ? '검증된 풀이 코드를' : '검증하지 못한 마지막 풀이 코드를' }} 아래 입력으로 이 브라우저의 격리된 영역에서 실행합니다. 입력은 서버로 보내지 않고, 새 문제 횟수도 줄지 않습니다.</Hint>
-                    <div class="ap-ex">
-                      <div>
-                        <div class="k"><label for="ap-custom-in">입력</label></div>
-                        <textarea id="ap-custom-in" v-model="custom.input" class="ap-ta mono" :maxlength="CUSTOM_INPUT_MAX"
-                          placeholder="예제와 같은 형식으로 입력을 적어 주세요."></textarea>
-                      </div>
-                      <div>
-                        <div class="k">풀이 출력</div>
-                        <pre v-if="custom.result && custom.result.status === 'ok'">{{ custom.result.stdout }}</pre>
-                        <pre v-else-if="custom.result" class="bad">{{ CUSTOM_STATUS[custom.result.status] || '실행하지 못했습니다' }}{{ custom.result.error && custom.result.error.message ? `\n${custom.result.error.name || ''}: ${custom.result.error.message}` : '' }}</pre>
-                        <pre v-else class="dim">{{ custom.busy ? '실행 중' : '아직 실행하지 않았습니다' }}</pre>
-                      </div>
-                    </div>
-                    <div class="row">
-                      <AppButton variant="ghost" :disabled="custom.busy || !custom.input.trim()" @click="runCustomInput">{{ custom.busy ? '실행 중' : '실행' }}</AppButton>
-                    </div>
-                    <template v-if="custom.result && custom.result.status === 'ok'">
-                      <Hint v-if="custom.result.brute && custom.result.brute.same === true" class="ok">확인용 완전탐색 코드도 같은 답을 냈습니다.</Hint>
-                      <template v-else-if="custom.result.brute && custom.result.brute.same === false">
-                        <Hint class="bad">확인용 완전탐색 코드는 다른 답을 냈습니다. 입력이 문제의 조건을 지키는지 확인해 주세요.</Hint>
-                        <div class="ap-ex"><div><div class="k">완전탐색 출력</div><pre>{{ custom.result.brute.stdout }}</pre></div></div>
-                      </template>
-                      <Hint v-else-if="custom.result.brute">확인용 완전탐색 코드는 이 입력에서 시간 안에 끝나지 않아 대조하지 못했습니다.</Hint>
-                      <Hint v-if="custom.result.envelope">위 재생 영역의 예제 선택에 "내 입력" 을 추가했습니다.</Hint>
-                      <Hint v-else-if="custom.result.traceWhy" class="warn">{{ CUSTOM_TRACE_WHY[custom.result.traceWhy] }}</Hint>
-                    </template>
-                    <Hint>입력 형식과 범위는 검사하지 않습니다. 문제의 조건을 벗어난 입력의 출력은 의미가 없습니다.</Hint>
-                  </template>
-
-                  <template v-else>
-                    <div v-for="(s, i) in (S.problem ? S.problem.samples : [])" :key="i" class="ap-ex">
-                      <div><div class="k">예제 입력 {{ i + 1 }}</div><pre>{{ s.input }}</pre></div>
-                      <div><div class="k">예제 출력 {{ i + 1 }}</div><pre>{{ s.output }}</pre></div>
-                    </div>
-                  </template>
-                </div>
-              </template>
-            </Tabs>
-          </section>
         </template>
       </div>
 
@@ -877,89 +797,198 @@ onBeforeUnmount(() => {
         </template>
 
         <template v-else>
-          <ControlPanel v-if="panels.problem" :number="panelNo('problem')" title="문제">
-            <div class="ap-prob">
-              <div class="ttl"><span v-if="S.problem.number" class="no">{{ S.problem.number }}</span><h2 v-if="S.problem.title">{{ S.problem.title }}</h2></div>
-            </div>
-            <p v-if="S.ir" class="ap-restate dim">{{ S.ir.restatement }}</p>
-          </ControlPanel>
+          <template v-for="part in sideOrder" :key="part">
+            <section v-if="part === 'tabs'" class="panel">
+              <Tabs v-model="tab" :options="tabOptions" label="문제와 코드">
+                <template #default="{ value }">
+                  <div class="ap-tabbody">
+                    <template v-if="value === 'statement'">
+                      <div v-if="S.problem && (S.problem.number || S.problem.title)" class="ap-prob">
+                        <div class="ttl"><span v-if="S.problem.number" class="no">{{ S.problem.number }}</span><h2 v-if="S.problem.title">{{ S.problem.title }}</h2></div>
+                      </div>
+                      <p class="ap-text">{{ S.problem ? S.problem.statement : '' }}</p>
+                    </template>
 
-          <ControlPanel v-if="panels.understood" :number="panelNo('understood')" title="이렇게 이해했습니다">
-            <div class="col">
-              <p class="ap-restate">{{ S.ir.restatement }}</p>
-              <table v-if="varRows.length" class="ap-vt">
-                <thead><tr><th>입력</th><th>범위</th></tr></thead>
-                <tbody><tr v-for="v in varRows" :key="v.name"><td>{{ v.name }}</td><td>{{ v.range }}</td></tr></tbody>
-              </table>
-              <Hint>판정: {{ JUDGE_LABEL[S.ir.judge && S.ir.judge.type] || '출력 문자열 일치' }} · {{ S.ir.ambiguities && S.ir.ambiguities.length ? `모호한 점: ${S.ir.ambiguities.join(' / ')}` : '모호한 점 없음' }}</Hint>
-              <template v-if="S.phase === 'running'">
-                <button v-if="!correction.open" type="button" class="ap-link" @click="correction.open = true">이해한 내용 바로잡기</button>
-                <template v-else>
-                  <textarea v-model="correction.text" class="ap-ta" maxlength="500" aria-label="바로잡을 내용" placeholder="어느 부분을 다르게 읽어야 하는지 한 줄로 적어 주세요."></textarea>
-                  <div class="row">
-                    <AppButton variant="ghost" :disabled="!correction.text.trim()" @click="submitCorrection">다시 분석하기</AppButton>
-                    <AppButton variant="ghost" @click="correction.open = false">취소</AppButton>
+                    <template v-else-if="value === 'code'">
+                      <div class="ap-cmeta">
+                        <Tabs v-model="lang" :options="langOptions" variant="seg" label="언어" />
+                        <template v-if="lang === 'js'">
+                          <StatusPill v-if="S.solution && intCheck === 'mismatch'" tone="warn">큰 정수 확인 필요</StatusPill>
+                          <StatusPill v-else-if="S.solution && S.gates.B && S.gates.B.examplesOnly" tone="warn">예제만 통과</StatusPill>
+                          <StatusPill v-else-if="S.solution" tone="ok">실행 검증됨</StatusPill>
+                          <StatusPill v-else-if="jsCode" tone="bad">검증하지 못함</StatusPill>
+                        </template>
+                        <template v-else>
+                          <StatusPill v-if="S.python.state === 'ok'" tone="ok">출력 대조됨: {{ pyCount }}건</StatusPill>
+                          <StatusPill v-else-if="S.python.state === 'fail'" tone="bad">번역 실패</StatusPill>
+                          <StatusPill v-else-if="S.python.state === 'unavailable'" tone="warn">실행 환경 없음</StatusPill>
+                        </template>
+                      </div>
+                      <template v-if="lang === 'js'">
+                        <template v-if="jsCode">
+                          <Hint v-if="S.solution">{{ verifiedMeaning }}</Hint>
+                          <template v-if="S.vizSolution">
+                            <div class="ap-ctitle"><b>시각화용 풀이</b><StatusPill :tone="S.vizGate && S.vizGate.examplesOnly ? 'warn' : 'ok'">{{ S.vizGate && S.vizGate.examplesOnly ? '예제만 통과' : '예제와 무작위 대조 통과' }}</StatusPill></div>
+                            <Hint>재생과 줄 강조가 이 코드 기준입니다. {{ vizStructure ? `대표 자료구조(${vizStructure})를` : '대표 자료구조를' }} 쓰도록 따로 만든 풀이이며, 작은 입력에서만 실행하므로 최대 크기 입력 시간 검사는 하지 않았습니다.</Hint>
+                            <CodeBlock class="code" :code="S.vizSolution.code" :highlight="highlightLine" label="시각화용 풀이 코드" />
+                            <div class="ap-ctitle"><b>제출용 풀이</b></div>
+                            <Hint>제출할 때는 이 코드를 씁니다.</Hint>
+                            <CodeBlock class="code" :code="jsCode" :highlight="null" label="제출용 풀이 코드" />
+                          </template>
+                          <template v-else>
+                            <Hint v-if="S.solution && canReplay">재생과 줄 강조가 이 코드 기준입니다.</Hint>
+                            <Hint v-else-if="!S.solution">검사를 통과하지 못한 마지막 코드입니다. 검증하지 못한 풀이라 제출 결과를 알 수 없습니다.</Hint>
+                            <CodeBlock class="code" :code="jsCode" :highlight="S.solution ? highlightLine : null" label="풀이 코드" />
+                          </template>
+                        </template>
+                        <Hint v-else>검증된 풀이가 아직 없습니다.</Hint>
+                      </template>
+                      <template v-else>
+                        <Hint v-if="!S.solution">검증된 JavaScript 풀이가 있어야 번역합니다.</Hint>
+                        <Hint v-else-if="S.python.state === 'loading'">Python 으로 옮기고 JavaScript 풀이와 출력을 대조하고 있습니다.</Hint>
+                        <Hint v-else-if="S.python.state === 'unavailable'">Python 실행 환경을 불러오지 못해 번역본을 대조하지 못했습니다. 대조하지 않은 번역본은 보여 주지 않습니다.</Hint>
+                        <template v-else-if="S.python.state === 'fail'">
+                          <Hint>번역본과 JavaScript 풀이의 출력이 달라 번역본을 숨겼습니다.{{ S.python.suspect ? ' 큰 값에서만 달라 풀이의 정수 범위 오류일 수도 있습니다.' : '' }}</Hint>
+                          <div v-if="S.python.mismatch" class="ap-cex">
+                            <div><div class="k">불일치 입력</div><pre>{{ S.python.mismatch.input }}</pre></div>
+                            <div><div class="k">JavaScript 출력</div><pre>{{ S.python.mismatch.js }}</pre></div>
+                            <div class="bad"><div class="k">Python 출력</div><pre>{{ S.python.mismatch.py || S.python.mismatch.status }}</pre></div>
+                          </div>
+                        </template>
+                        <template v-else-if="S.python.state === 'ok'">
+                          <Hint>대응 줄은 추정입니다. 재생과 줄 강조는 JavaScript 풀이 기준입니다.</Hint>
+                          <CodeBlock class="code" :code="S.python.code" :highlight="pyHighlight" label="Python 번역" />
+                        </template>
+                      </template>
+                    </template>
+
+                    <template v-else-if="value === 'custom'">
+                      <Hint>{{ S.solution ? '검증된 풀이 코드를' : '검증하지 못한 마지막 풀이 코드를' }} 아래 입력으로 이 브라우저의 격리된 영역에서 실행합니다. 입력은 서버로 보내지 않고, 새 문제 횟수도 줄지 않습니다.</Hint>
+                      <div class="ap-ex">
+                        <div>
+                          <div class="k"><label for="ap-custom-in">입력</label></div>
+                          <textarea id="ap-custom-in" v-model="custom.input" class="ap-ta mono" :maxlength="CUSTOM_INPUT_MAX"
+                            placeholder="예제와 같은 형식으로 입력을 적어 주세요."></textarea>
+                        </div>
+                        <div>
+                          <div class="k">풀이 출력</div>
+                          <pre v-if="custom.result && custom.result.status === 'ok'">{{ custom.result.stdout }}</pre>
+                          <pre v-else-if="custom.result" class="bad">{{ CUSTOM_STATUS[custom.result.status] || '실행하지 못했습니다' }}{{ custom.result.error && custom.result.error.message ? `\n${custom.result.error.name || ''}: ${custom.result.error.message}` : '' }}</pre>
+                          <pre v-else class="dim">{{ custom.busy ? '실행 중' : '아직 실행하지 않았습니다' }}</pre>
+                        </div>
+                      </div>
+                      <div class="row">
+                        <AppButton variant="ghost" :disabled="custom.busy || !custom.input.trim()" @click="runCustomInput">{{ custom.busy ? '실행 중' : '실행' }}</AppButton>
+                      </div>
+                      <template v-if="custom.result && custom.result.status === 'ok'">
+                        <Hint v-if="custom.result.brute && custom.result.brute.same === true" class="ok">확인용 완전탐색 코드도 같은 답을 냈습니다.</Hint>
+                        <template v-else-if="custom.result.brute && custom.result.brute.same === false">
+                          <Hint class="bad">확인용 완전탐색 코드는 다른 답을 냈습니다. 입력이 문제의 조건을 지키는지 확인해 주세요.</Hint>
+                          <div class="ap-ex"><div><div class="k">완전탐색 출력</div><pre>{{ custom.result.brute.stdout }}</pre></div></div>
+                        </template>
+                        <Hint v-else-if="custom.result.brute">확인용 완전탐색 코드는 이 입력에서 시간 안에 끝나지 않아 대조하지 못했습니다.</Hint>
+                        <Hint v-if="custom.result.envelope">재생 영역의 예제 선택에 "내 입력" 을 추가했습니다.</Hint>
+                        <Hint v-else-if="custom.result.traceWhy" class="warn">{{ CUSTOM_TRACE_WHY[custom.result.traceWhy] }}</Hint>
+                      </template>
+                      <Hint>입력 형식과 범위는 검사하지 않습니다. 문제의 조건을 벗어난 입력의 출력은 의미가 없습니다.</Hint>
+                    </template>
+
+                    <template v-else>
+                      <div v-for="(s, i) in (S.problem ? S.problem.samples : [])" :key="i" class="ap-ex">
+                        <div><div class="k">예제 입력 {{ i + 1 }}</div><pre>{{ s.input }}</pre></div>
+                        <div><div class="k">예제 출력 {{ i + 1 }}</div><pre>{{ s.output }}</pre></div>
+                      </div>
+                    </template>
                   </div>
                 </template>
-              </template>
-            </div>
-          </ControlPanel>
-
-          <ControlPanel v-if="panels.history" :number="panelNo('history')" title="검증 이력">
-            <div class="col">
-              <p class="ap-vhead" :class="vhead.tone">{{ vhead.text }}</p>
-              <div class="ap-checks">
-                <div v-for="r in history" :key="r.name" :class="r.cls">
-                  <i>{{ r.mark === 'ok' ? '✓' : r.mark === 'x' ? '✕' : '–' }}</i><b>{{ r.name }}</b><span>{{ r.text }}</span>
+              </Tabs>
+            </section>
+            <template v-else>
+              <ControlPanel v-if="panels.problem" :number="panelNo('problem')" title="문제">
+                <div class="ap-prob">
+                  <div class="ttl"><span v-if="S.problem.number" class="no">{{ S.problem.number }}</span><h2 v-if="S.problem.title">{{ S.problem.title }}</h2></div>
                 </div>
-              </div>
-              <ul v-if="warnings.length" class="ap-warn">
-                <li v-for="w in warnings" :key="w">{{ w }}</li>
-              </ul>
-              <template v-if="S.hash">
-                <Hint v-if="feedback.sent">의견을 보냈습니다. 고맙습니다.</Hint>
-                <button v-if="!feedback.open" type="button" class="ap-link" @click="feedback.open = true; feedback.sent = false">의견 보내기</button>
-                <div v-else class="ap-fb">
-                  <h4>의견 보내기</h4>
-                  <Hint>해당하는 항목을 모두 골라 주세요.</Hint>
-                  <button v-for="it in FEEDBACK_ITEMS" :key="it.key" type="button" role="checkbox"
-                    :aria-checked="feedback.kinds.includes(it.key)" class="fb-item" :class="{ on: feedback.kinds.includes(it.key) }"
-                    @click="toggleKind(it.key)">
-                    <span class="box" aria-hidden="true"></span><span>{{ it.label }}</span>
-                  </button>
-                  <label for="ap-fbtext" class="fb-label">자세한 내용 (선택)</label>
-                  <textarea id="ap-fbtext" v-model="feedback.text" class="ap-ta" maxlength="1000"
-                    placeholder="몇 번째 프레임에서 어떻게 보였는지 적어 주시면 확인이 빨라집니다."></textarea>
-                  <Hint>함께 보내는 정보: {{ feedbackInfo }}. 문제 원문과 예제는 보내지 않습니다.</Hint>
-                  <Hint v-if="feedback.error" class="bad">{{ feedback.error }}</Hint>
-                  <div class="row">
-                    <AppButton variant="ghost" :disabled="!feedback.kinds.length || feedback.busy" @click="sendFeedback">보내기</AppButton>
-                    <AppButton variant="ghost" @click="feedback.open = false">취소</AppButton>
+                <p v-if="S.ir" class="ap-restate dim">{{ S.ir.restatement }}</p>
+              </ControlPanel>
+
+              <ControlPanel v-if="panels.understood" :number="panelNo('understood')" title="이렇게 이해했습니다">
+                <div class="col">
+                  <p class="ap-restate">{{ S.ir.restatement }}</p>
+                  <table v-if="varRows.length" class="ap-vt">
+                    <thead><tr><th>입력</th><th>범위</th></tr></thead>
+                    <tbody><tr v-for="v in varRows" :key="v.name"><td>{{ v.name }}</td><td>{{ v.range }}</td></tr></tbody>
+                  </table>
+                  <Hint>판정: {{ JUDGE_LABEL[S.ir.judge && S.ir.judge.type] || '출력 문자열 일치' }} · {{ S.ir.ambiguities && S.ir.ambiguities.length ? `모호한 점: ${S.ir.ambiguities.join(' / ')}` : '모호한 점 없음' }}</Hint>
+                  <template v-if="S.phase === 'running' || S.phase === 'ended'">
+                    <button v-if="!correction.open" type="button" class="ap-link" @click="correction.open = true">이해한 내용 바로잡기</button>
+                    <template v-else>
+                      <textarea v-model="correction.text" class="ap-ta" maxlength="500" aria-label="바로잡을 내용" placeholder="어느 부분을 다르게 읽어야 하는지 한 줄로 적어 주세요."></textarea>
+                      <div class="row">
+                        <AppButton variant="ghost" :disabled="!correction.text.trim()" @click="submitCorrection">다시 분석하기</AppButton>
+                        <AppButton variant="ghost" @click="correction.open = false">취소</AppButton>
+                      </div>
+                    </template>
+                  </template>
+                </div>
+              </ControlPanel>
+
+              <ControlPanel v-if="panels.history" :number="panelNo('history')" title="검증 이력">
+                <div class="col">
+                  <p class="ap-vhead" :class="vhead.tone">{{ vhead.text }}</p>
+                  <div class="ap-checks">
+                    <div v-for="r in history" :key="r.name" :class="r.cls">
+                      <i>{{ r.mark === 'ok' ? '✓' : r.mark === 'x' ? '✕' : '–' }}</i><b>{{ r.name }}</b><span>{{ r.text }}</span>
+                    </div>
                   </div>
+                  <ul v-if="warnings.length" class="ap-warn">
+                    <li v-for="w in warnings" :key="w">{{ w }}</li>
+                  </ul>
+                  <template v-if="S.hash">
+                    <Hint v-if="feedback.sent">의견을 보냈습니다. 고맙습니다.</Hint>
+                    <button v-if="!feedback.open" type="button" class="ap-link" @click="feedback.open = true; feedback.sent = false">의견 보내기</button>
+                    <div v-else class="ap-fb">
+                      <h4>의견 보내기</h4>
+                      <Hint>해당하는 항목을 모두 골라 주세요.</Hint>
+                      <button v-for="it in FEEDBACK_ITEMS" :key="it.key" type="button" role="checkbox"
+                        :aria-checked="feedback.kinds.includes(it.key)" class="fb-item" :class="{ on: feedback.kinds.includes(it.key) }"
+                        @click="toggleKind(it.key)">
+                        <span class="box" aria-hidden="true"></span><span>{{ it.label }}</span>
+                      </button>
+                      <label for="ap-fbtext" class="fb-label">자세한 내용 (선택)</label>
+                      <textarea id="ap-fbtext" v-model="feedback.text" class="ap-ta" maxlength="1000"
+                        placeholder="몇 번째 프레임에서 어떻게 보였는지 적어 주시면 확인이 빨라집니다."></textarea>
+                      <Hint>함께 보내는 정보: {{ feedbackInfo }}. 문제 원문과 예제는 보내지 않습니다.</Hint>
+                      <Hint v-if="feedback.error" class="bad">{{ feedback.error }}</Hint>
+                      <div class="row">
+                        <AppButton variant="ghost" :disabled="!feedback.kinds.length || feedback.busy" @click="sendFeedback">보내기</AppButton>
+                        <AppButton variant="ghost" @click="feedback.open = false">취소</AppButton>
+                      </div>
+                    </div>
+                  </template>
                 </div>
-              </template>
-            </div>
-          </ControlPanel>
+              </ControlPanel>
 
-          <ControlPanel :number="panelNo('next')" :title="S.phase === 'running' ? '진행' : '다음 단계'">
-            <div class="col">
-              <template v-if="S.phase === 'running'">
-                <Hint>단계마다 서버가 코드를 만들고, 이 브라우저가 그 코드를 실행해 검사합니다. 몇 분이 걸릴 수 있습니다.</Hint>
-                <AppButton variant="ghost" class="start" @click="backToInput()">중단하고 입력으로</AppButton>
-              </template>
-              <template v-else-if="S.phase === 'ended'">
-                <Hint>예제를 하나 더 추가해 다시 시작할 수 있습니다. 같은 문제는 저장된 단계부터 이어집니다.</Hint>
-                <div class="row">
-                  <AppButton variant="ghost" :disabled="form.samples.length >= LIMIT.samples" @click="backToInput(true)">+ 예제 추가</AppButton>
-                  <AppButton variant="ghost" @click="backToInput()">입력으로</AppButton>
+              <ControlPanel :number="panelNo('next')" :title="S.phase === 'running' ? '진행' : '다음 단계'">
+                <div class="col">
+                  <template v-if="S.phase === 'running'">
+                    <Hint>단계마다 서버가 코드를 만들고, 이 브라우저가 그 코드를 실행해 검사합니다. 몇 분이 걸릴 수 있습니다.</Hint>
+                    <AppButton variant="ghost" class="start" @click="backToInput()">중단하고 입력으로</AppButton>
+                  </template>
+                  <template v-else-if="S.phase === 'ended'">
+                    <Hint>예제를 하나 더 추가해 다시 시작할 수 있습니다. 같은 문제는 저장된 단계부터 이어집니다.</Hint>
+                    <div class="row">
+                      <AppButton variant="ghost" :disabled="form.samples.length >= LIMIT.samples" @click="backToInput(true)">+ 예제 추가</AppButton>
+                      <AppButton variant="ghost" @click="backToInput()">입력으로</AppButton>
+                    </div>
+                  </template>
+                  <template v-else>
+                    <Hint>풀이 코드 탭에서 Python 번역을, 직접 실행 탭에서 다른 입력의 출력을 볼 수 있습니다. 새 문제로 가도 이 결과는 입력 화면의 최근 결과에서 다시 열 수 있습니다.</Hint>
+                    <AppButton variant="ghost" class="start" @click="backToInput()">새 문제</AppButton>
+                  </template>
                 </div>
-              </template>
-              <template v-else>
-                <Hint>풀이 코드 탭에서 Python 번역을, 직접 실행 탭에서 다른 입력의 출력을 볼 수 있습니다. 새 문제로 가도 이 결과는 입력 화면의 최근 결과에서 다시 열 수 있습니다.</Hint>
-                <AppButton variant="ghost" class="start" @click="backToInput()">새 문제</AppButton>
-              </template>
-            </div>
-          </ControlPanel>
+              </ControlPanel>
+            </template>
+          </template>
         </template>
       </div>
     </div>
@@ -981,7 +1010,7 @@ onBeforeUnmount(() => {
 .chip{font-family:var(--mono);font-size:11px;letter-spacing:.05em;color:var(--fg-mute);border:1px solid var(--line);padding:5px 11px;border-radius:20px;}
 .eqbig{font-family:var(--serif);font-style:italic;font-size:clamp(22px,3vw,34px);color:var(--acc);white-space:nowrap;}
 
-.steps{margin-top:22px;}
+.steps{margin-top:22px;scroll-margin-top:86px;}
 .ap-meta{display:flex;justify-content:space-between;gap:12px;margin-top:12px;font-size:12px;color:var(--fg-mute);}
 
 .workspace{display:grid;grid-template-columns:1.55fr 1fr;gap:24px;margin-top:30px;align-items:start;}
@@ -993,8 +1022,10 @@ onBeforeUnmount(() => {
 .row{display:flex;gap:10px;flex-wrap:wrap;}
 .start{align-self:flex-start;}
 
-.ap-vp :deep(.vp-canvas){height:480px;}
-.ap-vp.big :deep(.vp-canvas){height:680px;}
+/* 캔버스 높이는 창 높이를 따른다. 낮은 창에서도 캔버스와 재생 조작이 한 화면에 들어온다 */
+.ap-vp :deep(.vp-canvas){height:clamp(320px,calc(100vh - 300px),480px);}
+.ap-vp.big :deep(.vp-canvas){height:clamp(360px,calc(100vh - 240px),680px);}
+.ap-keys{margin:0;padding:0 18px 12px;font-size:12px;color:var(--fg-mute);background:var(--panel);}
 /* 제목은 항상 두 줄 높이를 차지하고 넘치면 말줄임한다. 프레임마다 문장 길이가 달라도 캔버스 위치가 바뀌지 않는다 */
 .vp-title{font-family:var(--sans);font-style:normal;font-size:15px;font-weight:600;color:var(--fg);line-height:1.4;height:2.8em;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;}
 .ap-vp :deep(.vp-bar .expr){flex:1;min-width:0;}
@@ -1019,8 +1050,9 @@ onBeforeUnmount(() => {
 .ap-ex pre.bad{color:var(--danger);border-color:color-mix(in srgb,var(--danger) 35%,transparent);}
 .ap-ex pre.dim{color:var(--fg-mute);}
 .ap-skel{position:absolute;inset:0;display:grid;place-items:center;}
-.ap-skel .board{display:grid;grid-template-columns:repeat(5,52px);gap:6px;}
-.ap-skel .board span{height:52px;border-radius:6px;background:var(--panel-2);}
+/* 격자 칸은 낮은 창에서 줄여 아래 문구와 겹치지 않게 한다 */
+.ap-skel .board{--cell:clamp(30px,calc((100vh - 420px) / 5),52px);display:grid;grid-template-columns:repeat(5,var(--cell));gap:6px;}
+.ap-skel .board span{height:var(--cell);border-radius:6px;background:var(--panel-2);}
 .ap-skel .cap{position:absolute;left:0;right:0;bottom:22px;text-align:center;font-size:13px;color:var(--fg-mute);}
 .st-line{display:flex;flex-wrap:wrap;gap:4px 16px;}
 .st-line b{color:var(--acc);font-weight:400;}
@@ -1115,7 +1147,8 @@ onBeforeUnmount(() => {
 }
 @media (max-width:760px){
   .wrap{padding:84px 18px 32px;}
-  .ap-vp :deep(.vp-canvas){height:420px;}
+  .ap-vp :deep(.vp-canvas){height:clamp(320px,calc(100vh - 300px),420px);}
+  .ap-keys{display:none;}
   .ap-ex{grid-template-columns:minmax(0,1fr);}
 }
 </style>

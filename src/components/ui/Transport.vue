@@ -6,6 +6,7 @@ import RangeField from './RangeField.vue'
 // 재생 컨트롤 묶음(Run / Play / Pause / Step / Reset + Speed). 동작은 emit 으로만 넘긴다.
 // toggle 이면 playing 값에 따라 Play 와 Pause 를 버튼 하나로 바꿔 보여 준다.
 // primary 는 한 번에 하나: runPrimary 가 true 면 Run, 아니면 Play.
+// withBack 이면 Step 앞에 한 프레임 뒤로 가는 Back 버튼을 둔다.
 const props = defineProps({
   withRun: { type: Boolean, default: false },
   runDisabled: { type: Boolean, default: false },
@@ -14,6 +15,7 @@ const props = defineProps({
   toggle: { type: Boolean, default: false },
   playing: { type: Boolean, default: false },
   stepDisabled: { type: Boolean, default: false },
+  withBack: { type: Boolean, default: false },
   speed: { type: Number, default: null },
   speedMin: { type: Number, default: 1 },
   speedMax: { type: Number, default: 30 },
@@ -21,7 +23,7 @@ const props = defineProps({
   speedLabel: { type: String, default: 'Speed (step/s)' },
   bar: { type: Boolean, default: false },
 })
-const emit = defineEmits(['run', 'play', 'pause', 'step', 'reset', 'update:speed'])
+const emit = defineEmits(['run', 'play', 'pause', 'back', 'step', 'reset', 'update:speed'])
 
 const runVariant = computed(() => (props.withRun && props.runPrimary ? 'primary' : 'ghost'))
 const playVariant = computed(() => (props.withRun && props.runPrimary ? 'ghost' : 'primary'))
@@ -41,6 +43,7 @@ const playVariant = computed(() => (props.withRun && props.runPrimary ? 'ghost' 
         <AppButton :variant="playVariant" class="tp-play" @click="emit('play')">Play</AppButton>
         <AppButton variant="ghost" @click="emit('pause')">Pause</AppButton>
       </template>
+      <AppButton v-if="withBack" variant="ghost" @click="emit('back')">Back</AppButton>
       <AppButton variant="ghost" :disabled="stepDisabled" @click="emit('step')">Step</AppButton>
       <AppButton v-if="withReset" variant="ghost" @click="emit('reset')">Reset</AppButton>
     </div>

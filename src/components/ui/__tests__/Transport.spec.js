@@ -22,6 +22,14 @@ describe('Transport', () => {
     expect(w.emitted('pause')).toHaveLength(1)
   })
 
+  it('renders Back between Play and Step only with withBack and emits back', async () => {
+    expect(mount(Transport).findAll('button').map((b) => b.text())).toEqual(['Play', 'Pause', 'Step', 'Reset'])
+    const w = mount(Transport, { props: { toggle: true, withBack: true } })
+    expect(w.findAll('button').map((b) => b.text())).toEqual(['Play', 'Back', 'Step', 'Reset'])
+    await w.findAll('button')[1].trigger('click')
+    expect(w.emitted('back')).toHaveLength(1)
+  })
+
   it('shows speed only when given and emits update:speed', async () => {
     expect(mount(Transport).find('input[type=range]').exists()).toBe(false)
     const w = mount(Transport, { props: { speed: 8, speedMax: 30 } })
