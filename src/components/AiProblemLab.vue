@@ -675,7 +675,7 @@ onBeforeUnmount(() => {
             </div>
 
             <AlgoViewport v-else class="ap-vp" :class="{ big: expanded }" aria-label="실행 기록 시각화">
-              <template #expr><span class="vp-title">{{ vpTitle }}</span></template>
+              <template #expr><span class="vp-title" :title="vpTitle">{{ vpTitle }}</span></template>
               <template #bar-right>
                 <div v-if="canReplay && replayList.length > 1" class="seg" role="group" aria-label="예제 선택">
                   <button v-for="(e, i) in replayList" :key="i" type="button" :class="{ on: sample === i }"
@@ -995,7 +995,10 @@ onBeforeUnmount(() => {
 
 .ap-vp :deep(.vp-canvas){height:480px;}
 .ap-vp.big :deep(.vp-canvas){height:680px;}
-.vp-title{font-family:var(--sans);font-style:normal;font-size:15px;font-weight:600;color:var(--fg);}
+/* 제목은 항상 두 줄 높이를 차지하고 넘치면 말줄임한다. 프레임마다 문장 길이가 달라도 캔버스 위치가 바뀌지 않는다 */
+.vp-title{font-family:var(--sans);font-style:normal;font-size:15px;font-weight:600;color:var(--fg);line-height:1.4;height:2.8em;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;}
+.ap-vp :deep(.vp-bar .expr){flex:1;min-width:0;}
+.ap-vp :deep(.vp-bar .right){flex:none;}
 .seg{display:flex;gap:6px;flex-wrap:wrap;}
 .seg button{font-family:var(--mono);font-size:12px;color:var(--fg-dim);background:transparent;border:1px solid var(--line);border-radius:var(--r-ctrl);padding:7px 10px;cursor:pointer;white-space:nowrap;}
 .seg button:hover{color:var(--fg);}
