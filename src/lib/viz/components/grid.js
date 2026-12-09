@@ -48,11 +48,20 @@ export default {
   legacyType: 'array2d',
   area: 'main',
   weight: 3,
-  options: { ...COMMON_OPTIONS, walls: 'path', regions: 'regions' },
+  options: { ...COMMON_OPTIONS, walls: 'path', regions: 'regions', layer: { oneOf: ['number', 'path'] } },
 
   fromValues(ref, opts, read) {
     return asBindResult(() => {
-      const main = toRows(need(read, ref, ['table', 'list']))
+      let value = need(read, ref, ['table', 'list', 'cube'])
+      let layer = null
+      // 3단 배열(cube)은 layer 번째 층을 격자로 그린다. layer 는 수나 scalar 경로이고 없으면 0
+      const got = read(ref)
+      if (got && got.kind === 'cube') {
+        const raw = opts && typeof opts.layer === 'string' ? need(read, opts.layer, ['scalar']) : opts && typeof opts.layer === 'number' ? opts.layer : 0
+        layer = Number.isInteger(raw) ? Math.max(0, Math.min(value.length - 1, raw)) : 0
+        value = value[layer] || []
+      }
+      const main = toRows(value)
       if (!main) throw new BindError('BIND_KIND', ref, `${ref} must be a table or a list of strings`)
       const rows = main.length
       const cols = Math.max(0, ...main.map((r) => r.length))
@@ -90,7 +99,7 @@ export default {
       }
       return {
         ...common,
-        title: common.title ?? ref,
+        title: layer === null ? common.title ?? ref : `${common.title ?? ref} [${layer}]`,
         rows, cols,
         values: flattenRows(main, rows, cols),
         walls, regions,

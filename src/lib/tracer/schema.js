@@ -29,11 +29,13 @@ export const LIMITS = {
   maxRecRows: 512,
   maxRecCells: 65536,
   maxRecFields: 8,
+  maxRefNodes: 512,
 }
 
 // __t.rec 의 이름 규칙과 값 종류
 export const REC_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,39}$/
-export const REC_KINDS = ['scalar', 'list', 'table', 'dict', 'records']
+// cube 는 3단 배열(층, 행, 칸), refs 는 객체 참조로 이어진 구조를 노드와 간선으로 펼친 값
+export const REC_KINDS = ['scalar', 'list', 'table', 'dict', 'records', 'cube', 'refs']
 
 // kit 모드의 삽입 목록이 부를 수 있는 메서드. view 는 tree 유형만 받는다
 export const KIT_CALLABLE = new Set(['rec', 'begin', 'end', 'view', 'child', 'enter', 'exit', 'call', 'ret'])
@@ -391,18 +393,23 @@ function validateRecFrame(frame, names) {
     const kind = names ? names.get(name) : undefined
     if (names && !kind) fail('BAD_FRAME', `rec name '${name}' is not in meta.names`)
     const e = set[name]
+    // refs 는 값 전체({ ids, nodes, parent, edges })만 기록한다. 그 전에 기록된 null 과 dict 쌍 목록도 받는다
+    if (kind === 'refs') {
+      if (e === null || Array.isArray(e) || (e && typeof e === 'object' && Array.isArray(e.nodes) && Array.isArray(e.edges))) continue
+      fail('BAD_FRAME', `rec '${name}' of kind refs needs { ids, nodes, parent, edges }, null or dict pairs`)
+    }
     if (isRecCell(e) || Array.isArray(e)) {
       if (kind && kind !== 'scalar' && !Array.isArray(e)) fail('BAD_FRAME', `rec '${name}' of kind ${kind} needs an array value`)
       if (kind === 'scalar' && Array.isArray(e)) fail('BAD_FRAME', `rec '${name}' of kind scalar needs a single value`)
       continue
     }
     if (!e || typeof e !== 'object' || !Array.isArray(e.p)) fail('BAD_FRAME', `rec '${name}' needs a value or a patch { p }`)
-    if (kind && kind !== 'list' && kind !== 'table') fail('BAD_FRAME', `rec '${name}' of kind ${kind} cannot be patched`)
-    const width = kind === 'table' ? 3 : 2
+    if (kind && kind !== 'list' && kind !== 'table' && kind !== 'cube') fail('BAD_FRAME', `rec '${name}' of kind ${kind} cannot be patched`)
+    const width = kind === 'cube' ? 4 : kind === 'table' ? 3 : 2
     if ('n' in e && (width !== 2 || !Number.isInteger(e.n) || e.n < 0 || e.n > LIMITS.maxRecItems)) fail('BAD_FRAME', `rec '${name}' patch n must be a list length`)
     for (const c of e.p) {
       if (!Array.isArray(c) || (kind && c.length !== width) || !c.slice(0, -1).every((i) => Number.isInteger(i) && i >= 0) || !isRecCell(c[c.length - 1])) {
-        fail('BAD_FRAME', `rec '${name}' patch entries must be [index, value] or [row, col, value]`)
+        fail('BAD_FRAME', `rec '${name}' patch entries must be [index, value], [row, col, value] or [layer, row, col, value]`)
       }
     }
   }

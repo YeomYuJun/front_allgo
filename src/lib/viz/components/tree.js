@@ -7,7 +7,7 @@
 // 배치는 traceViews/tree.js 와 같다: 잎 순서대로 x, 부모는 자식들 가운데, 깊이별 y.
 
 import { fmt, TITLE_H } from '../../traceViews/style.js'
-import { COMMON_OPTIONS, BindError, asBindResult, need, resolveCommon, srcOf, titleNodes, emptyNode } from '../common.js'
+import { COMMON_OPTIONS, BindError, asBindResult, need, resolveCommon, srcOf, titleNodes, emptyNode, refsAt, refsReader } from '../common.js'
 import { circleStyle, edgeStyle } from './graph.js'
 
 const { title, area, marks, markers } = COMMON_OPTIONS
@@ -131,6 +131,26 @@ export default {
         if (!st) throw new BindError('BIND_MISSING', ref, `no tree view ${id}`)
         if (!Array.isArray(st.order) || !(st.nodes instanceof Map)) throw new BindError('BIND_KIND', ref, `${ref} is not a tree view`)
         return fromTreeState(o.title ?? id, st, { view: id })
+      }
+      // 참조 구조(kind refs): 처음 닿은 쪽을 부모로 하는 트리. 노드 안에 노드 값을 쓴다
+      const refs = refsAt(read, ref)
+      if (refs) {
+        const common = resolveCommon(refsReader(read, refs), { title: o.title, marks: o.marks, markers: o.markers }, {
+          n: refs.ids.length,
+          idxKinds: ['scalar'],
+          listKinds: ['list'],
+          toIndex: (v) => (typeof v === 'number' ? v : -1),
+          flatten: (v) => (Array.isArray(v) && v.length === refs.ids.length && !v.some(Array.isArray) ? v : null),
+        })
+        return {
+          title: common.title ?? ref,
+          ids: refs.ids.map((id) => `o${id}`),
+          parents: refs.parent.slice(),
+          values: refs.nodes.slice(),
+          labels: null, empties: null,
+          tags: common.tags, markers: common.markers,
+          src: { values: srcOf(ref), labels: null, parents: srcOf(ref) },
+        }
       }
       const main = need(read, ref, ['list'])
       const n = main.length

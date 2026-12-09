@@ -584,7 +584,7 @@ export function syncDiff(decl, st, value, meter) {
 function recFail(code, message) { throw new TraceViolation(code, message) }
 
 // 빈 배열로 먼저 기록된 이름이 나중에 가질 수 있는 kind
-const REC_ARRAY_KINDS = new Set(['list', 'table', 'records'])
+const REC_ARRAY_KINDS = new Set(['list', 'table', 'records', 'cube', 'refs'])
 
 /* 스칼라 하나를 기록 값으로. 스칼라가 아니면 undefined */
 function recScalar(v) {
@@ -610,17 +610,116 @@ function recCount(where, n, max) {
   if (n > max) recFail('REC_TOO_LARGE', `${where}: ${n} items exceeds ${max}`)
 }
 
+/* 3단 배열(층, 행, 칸)을 복사한다. 층은 행의 배열이어야 한다 */
+function recCube(v, where) {
+  if (v.length > LIMITS.maxRecRows) recFail('REC_TOO_LARGE', `${where}: ${v.length} layers exceeds ${LIMITS.maxRecRows}`)
+  let cells = 0
+  return v.map((layer, i) => {
+    if (!Array.isArray(layer)) recFail('REC_VALUE', `${where}[${i}]: every layer must be an array of rows`)
+    if (layer.length > LIMITS.maxRecRows) recFail('REC_TOO_LARGE', `${where}[${i}]: ${layer.length} rows exceeds ${LIMITS.maxRecRows}`)
+    return layer.map((r, j) => {
+      const row = toList(r)
+      if (!row) recFail('REC_VALUE', `${where}[${i}][${j}]: every row of a layer must be an array`)
+      cells += row.length
+      if (cells > LIMITS.maxRecCells) recFail('REC_TOO_LARGE', `${where}: more than ${LIMITS.maxRecCells} cells`)
+      return recRow(row, `${where}[${i}][${j}]`)
+    })
+  })
+}
+
+/* 참조 구조의 노드가 될 수 있는 값: 배열, Map, Set, 형식 배열이 아닌 객체 */
+function nodeLike(x) {
+  return !!x && typeof x === 'object' && !Array.isArray(x) && !(x instanceof Map) && !(x instanceof Set) && !ArrayBuffer.isView(x)
+}
+
+/* 클래스 인스턴스이거나, 다른 객체를 필드나 배열 필드나 Map 필드로 가리키는 노드. 자식이 아직 없는 빈 배열, 빈 Map 필드도 센다 */
+function refNode(x) {
+  if (!nodeLike(x)) return false
+  if (!plainObject(x)) return true
+  return Object.keys(x).some((k) => {
+    const y = x[k]
+    if (Array.isArray(y)) return !y.length || y.some(nodeLike)
+    if (y instanceof Map) return !y.size || [...y.values()].some(nodeLike)
+    return nodeLike(y)
+  })
+}
+
+/* 노드에 쓸 값: 스칼라 필드가 하나면 그 값, 여럿이면 REF_VALUE_KEYS 순, 그것도 없으면 첫 스칼라 필드. scalars 는 [필드, 값] 목록 */
+function refDisplay(scalars) {
+  const named = scalars.length > 1 ? REF_VALUE_KEYS.map((k) => scalars.find((p) => p[0] === k)).find(Boolean) : null
+  return named ? named[1] : scalars.length ? scalars[0][1] : null
+}
+
+/* dict 로 기록된 값([키, 값] 쌍)을 노드 하나짜리 참조 구조로. 다른 객체를 가리키기 전의 노드가 dict 로 기록된 프레임을 재생할 때 쓴다 */
+export function refsFromPairs(pairs) {
+  const scalars = (Array.isArray(pairs) ? pairs : []).filter((p) => Array.isArray(p) && p[1] !== null)
+  return { ids: [-1], nodes: [refDisplay(scalars)], parent: [-1], edges: [] }
+}
+
+// 노드 안에 쓸 값을 고를 때 먼저 보는 필드 이름
+const REF_VALUE_KEYS = ['val', 'value', 'key', 'data', 'ch', 'char', 'c', 'name', 'id', 'label', 'x']
+export const EMPTY_REFS = Object.freeze({ ids: [], nodes: [], parent: [], edges: [] })
+
+/*
+ * 객체 참조로 이어진 구조를 roots 에서 너비 우선으로 따라가 노드와 간선으로 펼친다.
+ * 반환: { ids, nodes, parent, edges }. 배열의 색인이 노드 번호이고 ids 는 실행 동안 같은 객체에 같은 번호(reg 가 준다)다.
+ * nodes 는 노드에 쓸 값(refDisplay),
+ * parent 는 처음 닿은 쪽의 노드 번호(뿌리는 -1), edges 는 [from, to, 필드 이름이나 색인이나 키] 다.
+ * 객체 필드, 객체 배열 필드, Map 필드, 값이 모두 객체인 일반 객체 필드를 따라간다.
+ */
+function recRefs(roots, where, reg) {
+  const order = [], pos = new Map(), parent = [], edges = []
+  const visit = (o, from) => {
+    if (pos.has(o)) return pos.get(o)
+    if (order.length >= LIMITS.maxRefNodes) recFail('REC_TOO_LARGE', `${where}: more than ${LIMITS.maxRefNodes} linked objects`)
+    pos.set(o, order.length); order.push(o); parent.push(from)
+    return order.length - 1
+  }
+  for (const r of roots) if (nodeLike(r)) visit(r, -1)
+  const nodes = []
+  for (let u = 0; u < order.length; u++) {
+    const o = order[u]
+    const scalars = []
+    const link = (x, label) => { if (nodeLike(x)) edges.push([u, visit(x, u), label]) }
+    for (const k of Object.keys(o)) {
+      const x = o[k]
+      if (x === null || x === undefined) continue
+      const s = recScalar(x)
+      if (s !== undefined) { scalars.push([k, s]); continue }
+      if (Array.isArray(x)) x.forEach((y, i) => link(y, i))
+      else if (x instanceof Map) { for (const [mk, y] of x) link(y, recScalar(mk) ?? null) }
+      else if (plainObject(x) && Object.keys(x).length && Object.keys(x).every((mk) => x[mk] === null || nodeLike(x[mk]))) { for (const mk of Object.keys(x)) link(x[mk], mk) }
+      else link(x, k)
+    }
+    nodes.push(refDisplay(scalars))
+  }
+  const ids = order.map((o) => {
+    let id = reg.map.get(o)
+    if (id === undefined) { id = reg.next++; reg.map.set(o, id) }
+    return id
+  })
+  return { ids, nodes, parent, edges }
+}
+
 /*
  * __t.rec 값 하나를 복사해 정규화한다. 반환: { kind, value }. 빈 배열은 kind 가 null 이다.
  * 받지 않는 값은 REC_VALUE, 한도를 넘으면 REC_TOO_LARGE 를 던진다.
+ * reg: 참조 구조의 객체에 번호를 매기는 { map: WeakMap, next }. 실행 동안 하나를 넘기면 같은 객체의 번호가 유지된다.
+ * asRefs: 이 이름이 이미 참조 구조로 기록됐으면 참. 다른 객체를 가리키지 않는 노드(잎)도 참조 구조로 받는다.
  */
-export function normalizeRecValue(v, name) {
+export function normalizeRecValue(v, name, reg = { map: new WeakMap(), next: 0 }, asRefs = false) {
   const where = `rec '${name}'`
   const s = recScalar(v)
   if (s !== undefined) return { kind: 'scalar', value: s }
+  // 다른 객체를 가리키지 않는 노드(잎)는 이미 번호가 있는 객체일 때도 참조 구조로 받는다(구조 안을 가리키는 포인터 변수)
+  if (refNode(v) || (nodeLike(v) && (asRefs || reg.map.has(v)))) return { kind: 'refs', value: recRefs([v], where, reg) }
+  if (asRefs && Array.isArray(v) && v.some(nodeLike)) return { kind: 'refs', value: recRefs(v, where, reg) }
+  if (Array.isArray(v) && v.some(refNode)) return { kind: 'refs', value: recRefs(v, where, reg) }
+  if (v instanceof Map && [...v.values()].some(nodeLike)) return { kind: 'refs', value: recRefs([...v.values()], where, reg) }
   if (Array.isArray(v)) {
     if (!v.length) return { kind: null, value: [] }
     const first = v[0]
+    if (Array.isArray(first) && first.length && toList(first[0])) return { kind: 'cube', value: recCube(v, where) }
     if (toList(first)) {
       if (v.length > LIMITS.maxRecRows) recFail('REC_TOO_LARGE', `${where}: ${v.length} rows exceeds ${LIMITS.maxRecRows}`)
       const rows = new Array(v.length)
@@ -705,6 +804,8 @@ function sameRecValue(a, b) {
 
 function recCells(kind, value) {
   if (kind === 'scalar') return 1
+  if (kind === 'refs') return value.nodes.length + value.edges.length
+  if (kind === 'cube') return value.reduce((n, l) => n + l.reduce((m, r) => m + r.length, 0), 0)
   if (kind === 'table') return value.reduce((n, r) => n + r.length, 0)
   if (kind === 'records') return value.reduce((n, r) => n + Object.keys(r).length, 0)
   return value.length
@@ -713,7 +814,8 @@ function recCells(kind, value) {
 /*
  * 직전 값(prev: { kind, value } 또는 undefined)과 새 값의 차이를 args.set 항목으로 만든다.
  * 반환: 같으면 null, 다르면 { e }. e 는 전체 값이거나 패치다.
- * 패치: list 는 { p: [[i, v]...], n? }(n 은 길이가 바뀐 때 새 길이), table 은 행 수와 행 길이가 같을 때 { p: [[r, c, v]...] }.
+ * 패치: list 는 { p: [[i, v]...], n? }(n 은 길이가 바뀐 때 새 길이), table 은 행 수와 행 길이가 같을 때 { p: [[r, c, v]...] },
+ * cube 는 모양이 같을 때 { p: [[층, r, c, v]...] }. refs 는 늘 전체 값이다.
  * 비교한 칸 수를 meter 에 더한다.
  */
 export function recEntry(prev, kind, value, meter) {
@@ -737,12 +839,28 @@ export function recEntry(prev, kind, value, meter) {
     if (!p.length) return null
     return { e: p.length * 2 > cells ? value : { p } }
   }
+  if (kind === 'refs') {
+    if (prev.kind !== 'refs' || !a) return { e: value }
+    return ['ids', 'nodes', 'parent', 'edges'].every((k) => same(a[k], value[k])) ? null : { e: value }
+  }
+  if (kind === 'cube' && prev.kind === 'cube' && a.length === value.length
+    && a.every((l, i) => l.length === value[i].length && l.every((r, j) => r.length === value[i][j].length))) {
+    const p = []
+    let cells = 0
+    value.forEach((l, i) => l.forEach((r, j) => {
+      for (let c = 0; c < r.length; c++) if (!same(a[i][j][c], r[c])) p.push([i, j, c, r[c]])
+      cells += r.length
+    }))
+    if (!p.length) return null
+    return { e: p.length * 2 > cells ? value : { p } }
+  }
   return sameRecValue(a, value) ? null : { e: value }
 }
 
 /* 재생용 사본. 패치가 제자리에서 바꾸는 list, table 만 복사한다 */
 export function cloneRecValue(kind, value) {
   if (!Array.isArray(value)) return value
+  if (kind === 'cube') return value.map((l) => l.map((r) => r.slice()))
   if (kind === 'table') return value.map((r) => r.slice())
   return kind === 'list' ? value.slice() : value
 }
@@ -759,11 +877,14 @@ export function applyRecSet(values, set, kinds) {
     if (!REC_NAME.test(name)) continue
     const e = set[name]
     const kind = kinds.get(name) || 'list'
+    if (kind === 'refs') { values.set(name, { kind, value: Array.isArray(e) ? refsFromPairs(e) : e }); continue }
     if (e !== null && typeof e === 'object' && !Array.isArray(e)) {
       const cur = values.get(name)
       if (!cur || !Array.isArray(cur.value) || !Array.isArray(e.p)) continue
       const v = cur.value
-      if (kind === 'table') {
+      if (kind === 'cube') {
+        for (const [i, r, c, x] of e.p) if (Array.isArray(v[i]) && Array.isArray(v[i][r])) v[i][r][c] = x
+      } else if (kind === 'table') {
         for (const [r, c, x] of e.p) if (Array.isArray(v[r])) v[r][c] = x
       } else {
         if (Number.isInteger(e.n)) v.length = e.n

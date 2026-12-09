@@ -5,7 +5,7 @@
 
 import { fmt, TITLE_H } from '../../traceViews/style.js'
 import { keyOf } from '../../tracer/state.js'
-import { COMMON_OPTIONS, BindError, asBindResult, need, resolveCommon, srcOf, titleNodes, emptyNode } from '../common.js'
+import { COMMON_OPTIONS, BindError, asBindResult, need, resolveCommon, srcOf, titleNodes, emptyNode, refsAt, refsReader } from '../common.js'
 
 const { title, area, marks, markers, ramp } = COMMON_OPTIONS
 
@@ -113,11 +113,14 @@ export default {
   fromValues(ref, opts, read) {
     return asBindResult(() => {
       const o = opts || {}
-      const values = need(read, ref, ['list'])
+      // 참조 구조(kind refs)는 노드 값과 간선을 함께 갖는다. 간선은 가리키는 방향이 있다
+      const refs = refsAt(read, ref)
+      if (refs) read = refsReader(read, refs)
+      const values = refs ? refs.nodes : need(read, ref, ['list'])
       const n = values.length
-      const directed = !!o.directed
+      const directed = refs ? o.directed !== false : !!o.directed
       const edges = edgeList(n, {
-        edges: typeof o.edges === 'string' ? need(read, o.edges, ['table', 'list']) : null,
+        edges: typeof o.edges === 'string' ? need(read, o.edges, ['table', 'list']) : refs ? refs.edges : null,
         adj: typeof o.adj === 'string' ? need(read, o.adj, ['table', 'list']) : null,
       }, directed)
       let labels = null
@@ -136,9 +139,9 @@ export default {
       markEdges(read, o, edges, directed)
       return {
         title: common.title ?? ref,
-        ids: values.map((_, i) => String(i)),
+        ids: refs ? refs.ids.map((id) => `o${id}`) : values.map((_, i) => String(i)),
         values: values.slice(),
-        labels: labels ? labels.slice() : values.map((_, i) => i),
+        labels: labels ? labels.slice() : values.map((_, i) => (refs ? null : i)),
         edges, directed,
         tags: common.tags, markers: common.markers, ramp: common.ramp,
         src: { values: srcOf(ref), labels: srcOf(o.nodeLabels), edges: srcOf(o.edges || o.adj), ramp: common.src.ramp },

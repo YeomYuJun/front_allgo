@@ -33,6 +33,7 @@ export function parsePath(path) {
 
 function kindOf(v) {
   if (Array.isArray(v)) {
+    if (v.length && v.every((x) => Array.isArray(x) && x.length && x.every((y) => Array.isArray(y)))) return 'cube'
     if (v.length && v.every((x) => Array.isArray(x))) return 'table'
     if (v.length && v.every((x) => x && typeof x === 'object' && !Array.isArray(x))) return 'records'
     return 'list'

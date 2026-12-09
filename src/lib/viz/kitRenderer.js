@@ -61,8 +61,9 @@ function placeholder(comp, title) {
 /*
  * 그릴 줄 목록. 각 줄은 { comp, area, title, props(st, recent) -> props 또는 { error } }.
  * kit 이면 구성 줄을 파싱하고, 아니면 meta.views 를 arrangeViews 순서로 바꾼다(log 는 상태 줄로만 보인다).
+ * history(path, k): 경로의 scalar 값이 프레임 k 까지 바뀐 이력 [[프레임, 값]...]. series 가 쓴다.
  */
-export function linesOf(meta, input) {
+export function linesOf(meta, input, history = null) {
   if (input && input.record === 'kit') {
     const scene = input.composition && Array.isArray(input.composition.scene) ? input.composition.scene : []
     return scene.map((text, line) => {
@@ -76,7 +77,10 @@ export function linesOf(meta, input) {
         comp, area: p.opts && p.opts.area, title, arg: p.arg,
         props: p.name === 'custom'
           ? (st, recent) => customProps(meta, line, recent ? recent.k : 0, title)
-          : (st) => comp.fromValues(p.arg, p.opts || {}, makeReader(st.values), { views: st.views }),
+          : (st, recent) => {
+            const k = recent ? recent.k : 0
+            return comp.fromValues(p.arg, p.opts || {}, makeReader(st.values), { views: st.views, k, history: history ? (path) => history(path, k) : undefined })
+          },
       }
     }).filter(Boolean)
   }
@@ -94,6 +98,31 @@ export function linesOf(meta, input) {
 
 const isProps = (p) => p && typeof p === 'object' && !p.error
 
+/*
+ * 봉투의 scalar 이력 읽기. 반환하는 history(path, k) 는 경로의 값이 바뀐 프레임만 [[프레임, 값]...] 으로 k 까지 준다.
+ * 경로를 처음 물을 때 따로 둔 재생으로 실행 전체를 한 번 훑어 두고 다시 쓴다.
+ */
+export function historyOf(envelope) {
+  const cache = new Map()
+  let replay = null
+  return function history(path, k) {
+    let pts = cache.get(path)
+    if (!pts) {
+      replay = replay || createReplay(envelope)
+      pts = []
+      for (let i = 0; i <= replay.total; i++) {
+        const got = makeReader(replay.at(i).values)(path)
+        if (!got || got.kind !== 'scalar') continue
+        if (!pts.length || pts[pts.length - 1][1] !== got.value) pts.push([i, got.value])
+      }
+      cache.set(path, pts)
+    }
+    let n = pts.length
+    while (n && pts[n - 1][0] > k) n--
+    return pts.slice(0, n)
+  }
+}
+
 export function createKitRenderer() {
   let c = null
   let shown = []
@@ -107,7 +136,7 @@ export function createKitRenderer() {
     const frames = view.frames || []
     const meta = view.meta || {}
     const replay = createReplay({ meta, frames })
-    const lines = linesOf(meta, input)
+    const lines = linesOf(meta, input, historyOf({ meta, frames }))
     c = { frames, meta, record, comp, replay, lines, layouts: [], cache: null, W: DEFAULT_W, H: DEFAULT_H, legend: [] }
     // 고정 배치: 마지막 프레임 props 로 한 번
     const last = replay.at(replay.total)

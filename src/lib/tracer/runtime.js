@@ -7,7 +7,7 @@ import {
 } from './schema.js'
 import {
   initState, applyFrame, applyOp, compareState, syncDiff, VERIFIABLE,
-  normalizeRecValue, resolveRecKind, recEntry,
+  normalizeRecValue, resolveRecKind, recEntry, EMPTY_REFS,
 } from './state.js'
 
 /* 프레임 1개의 직렬화 크기 추정(바이트). 한글 등 비ASCII 는 3바이트로 센다 */
@@ -54,6 +54,8 @@ export function createTracer(opts = {}) {
   const states = new Map()
   // __t.rec 값 저장소: 이름 -> { kind, value }(기록 순서). kind 가 null 이면 빈 배열만 기록한 이름
   const recValues = new Map()
+  // 참조 구조의 객체 번호표. 같은 객체가 프레임과 rec 이름 사이에 같은 번호를 갖는다
+  const refIds = { map: new WeakMap(), next: 0 }
   const frames = []
   const verifyResults = new Map()
   const violations = []
@@ -199,8 +201,13 @@ export function createTracer(opts = {}) {
         if (!prev && recValues.size + added >= LIMITS.maxRecNames) {
           throw new TraceViolation('REC_TOO_LARGE', `rec '${name}': at most ${LIMITS.maxRecNames} names`)
         }
-        const next = normalizeRecValue(obj[name], name)
-        const kind = resolveRecKind(prev ? prev.kind : undefined, next.kind, name)
+        let next = normalizeRecValue(obj[name], name, refIds, !!prev && prev.kind === 'refs')
+        // 참조 구조는 비어 있을 때 null 이나 빈 배열로 기록된다. refs 이름의 그런 값은 빈 구조로, null 뒤의 첫 구조는 refs 로 받는다
+        const hollow = (next.kind === 'scalar' && next.value === null) || next.kind === null
+        if (prev && prev.kind === 'refs' && hollow) next = { kind: 'refs', value: EMPTY_REFS }
+        // 다른 객체를 가리키기 전의 노드 하나는 dict 로 기록된다. 그 뒤의 첫 구조도 refs 로 받는다
+        const before = prev && next.kind === 'refs' && ((prev.kind === 'scalar' && prev.value === null) || prev.kind === 'dict')
+        const kind = resolveRecKind(prev && !before ? prev.kind : undefined, next.kind, name)
         const diff = recEntry(prev, kind, next.value, meter)
         if (!prev) added++
         if (diff) {

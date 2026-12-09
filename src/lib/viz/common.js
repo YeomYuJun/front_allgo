@@ -39,6 +39,27 @@ export function need(read, path, kinds) {
   return got.value
 }
 
+const NO_REFS = { ids: [], nodes: [], parent: [], edges: [] }
+
+/* 경로의 값이 참조 구조(kind refs)면 { ids, nodes, parent, edges }, 아니면 null. 값이 아직 null 이면 빈 구조 */
+export function refsAt(read, path) {
+  const got = typeof path === 'string' ? read(path) : undefined
+  return got && got.kind === 'refs' ? got.value || NO_REFS : null
+}
+
+/*
+ * 참조 구조를 그리는 줄의 옵션용 read. 옵션 경로의 값이 참조 구조(노드 객체를 기록한 것)면
+ * 그 첫 노드가 main 에서 몇 번째인지로 바꿔 준다(main 에 없으면 null). 그 밖의 경로는 그대로 읽는다.
+ */
+export function refsReader(read, main) {
+  return (path) => {
+    const got = read(path)
+    if (!got || got.kind !== 'refs') return got
+    const first = got.value && got.value.ids.length ? main.ids.indexOf(got.value.ids[0]) : -1
+    return { kind: 'scalar', value: first >= 0 ? first : null }
+  }
+}
+
 /* 경로의 출처 표시. 노드 src 의 name 으로 쓴다 */
 export function srcOf(path) { return typeof path === 'string' ? { name: path } : null }
 
