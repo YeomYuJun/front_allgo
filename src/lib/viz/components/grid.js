@@ -43,20 +43,53 @@ export function toRects(v, rows, cols) {
   return out
 }
 
+/*
+ * 한 줄로 편 배열을 격자 행으로 접는다. dims 는 색인 순서의 축 크기(2개 또는 3개)다.
+ * 2축이면 dims[0] 행 x dims[1] 열. 3축이면 axis 축을 at(범위 안으로 맞춤)에 고정한 단면이고 남은 두 축이 순서대로 행과 열이다.
+ * 반환: { rows, layer }(2축이면 layer 는 null). 크기가 양의 정수가 아니거나 곱이 배열 길이를 넘으면 null
+ */
+export function foldFlat(flat, dims, axis = 0, at = 0) {
+  if (!Array.isArray(dims) || (dims.length !== 2 && dims.length !== 3) || !dims.every((d) => Number.isInteger(d) && d > 0)) return null
+  if (dims.reduce((a, b) => a * b, 1) > flat.length) return null
+  if (dims.length === 2) {
+    return { rows: Array.from({ length: dims[0] }, (_, r) => flat.slice(r * dims[1], (r + 1) * dims[1])), layer: null }
+  }
+  const ax = axis === 1 || axis === 2 ? axis : 0
+  const fixed = Math.max(0, Math.min(dims[ax] - 1, at))
+  const [p, q] = [0, 1, 2].filter((i) => i !== ax)
+  const rows = Array.from({ length: dims[p] }, (_, i) => Array.from({ length: dims[q] }, (_, j) => {
+    const idx = [0, 0, 0]
+    idx[ax] = fixed; idx[p] = i; idx[q] = j
+    return flat[(idx[0] * dims[1] + idx[1]) * dims[2] + idx[2]]
+  }))
+  return { rows, layer: fixed }
+}
+
 export default {
   name: 'grid',
   legacyType: 'array2d',
   area: 'main',
   weight: 3,
-  options: { ...COMMON_OPTIONS, walls: 'path', regions: 'regions', layer: { oneOf: ['number', 'path'] } },
+  options: {
+    ...COMMON_OPTIONS, walls: 'path', regions: 'regions', layer: { oneOf: ['number', 'path'] },
+    shape: { list: { oneOf: ['number', 'path'] } }, layerAxis: 'number',
+  },
 
   fromValues(ref, opts, read) {
     return asBindResult(() => {
       let value = need(read, ref, ['table', 'list', 'cube'])
       let layer = null
-      // 3단 배열(cube)은 layer 번째 층을 격자로 그린다. layer 는 수나 scalar 경로이고 없으면 0
       const got = read(ref)
-      if (got && got.kind === 'cube') {
+      const dims = opts && Array.isArray(opts.shape) ? opts.shape.map((d) => (typeof d === 'number' ? d : need(read, d, ['scalar']))) : null
+      if (dims && got && got.kind === 'list' && !value.some((x) => typeof x === 'string' && x.length > 1)) {
+        // 한 줄로 편 배열을 shape(색인 순서의 축 크기 2개나 3개)로 접는다. 3축이면 layerAxis 축의 layer 번째 단면을 그린다
+        const raw = typeof opts.layer === 'string' ? need(read, opts.layer, ['scalar']) : typeof opts.layer === 'number' ? opts.layer : 0
+        const folded = foldFlat(value, dims, Number.isInteger(opts.layerAxis) ? opts.layerAxis : 0, Number.isInteger(raw) ? raw : 0)
+        if (!folded) throw new BindError('BIND_KIND', ref, `shape must be 2 or 3 positive sizes whose product is at most the length of ${ref}`)
+        value = folded.rows
+        layer = folded.layer
+      } else if (got && got.kind === 'cube') {
+        // 3단 배열(cube)은 layer 번째 층을 격자로 그린다. layer 는 수나 scalar 경로이고 없으면 0
         const raw = opts && typeof opts.layer === 'string' ? need(read, opts.layer, ['scalar']) : opts && typeof opts.layer === 'number' ? opts.layer : 0
         layer = Number.isInteger(raw) ? Math.max(0, Math.min(value.length - 1, raw)) : 0
         value = value[layer] || []

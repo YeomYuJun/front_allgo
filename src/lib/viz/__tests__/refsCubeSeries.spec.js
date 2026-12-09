@@ -96,6 +96,21 @@ describe('three-level arrays recorded as cube', () => {
   })
 })
 
+describe('grid shape for a flat array', () => {
+  it('folds a flat list into rows, and a three-axis one into the slice at the fixed index', () => {
+    // dist[(r * 3 + c) * 2 + k]: 2행 3열, 층 2개
+    const flat = [0, 10, 1, 11, 2, 12, 3, 13, 4, 14, 5, 15]
+    const read = makeReader(new Map([['d', { kind: 'list', value: flat }], ['R', { kind: 'scalar', value: 2 }], ['k', { kind: 'scalar', value: 1 }]]))
+    const grid = getComponent('grid')
+    const g = grid.fromValues('d', { shape: ['R', 3, 2], layerAxis: 2, layer: 'k' }, read)
+    expect([g.rows, g.cols, g.values, g.title]).toEqual([2, 3, [10, 11, 12, 13, 14, 15], 'd [1]'])
+    expect(grid.fromValues('d', { shape: [3, 4] }, read).values).toEqual(flat)
+    expect(grid.fromValues('d', { shape: [3, 4] }, read).rows).toBe(3)
+    expect(grid.fromValues('d', { shape: [5, 5] }, read).error.code).toBe('BIND_KIND')
+    expect(checkComposition(["kit.grid('d', { shape: ['R', 3, 2], layerAxis: 2, layer: 'k' })"], { recNames: new Set(['d', 'R', 'k']) }).violations).toEqual([])
+  })
+})
+
 describe('series', () => {
   it('reads the history of scalars up to the frame and draws one stepped line per name', () => {
     const { __t, envelope } = createTracer()
