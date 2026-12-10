@@ -182,7 +182,12 @@ import 규칙(`__tests__/boundary.spec.js` 가 검사한다):
 - `toNdc(x, y, W, H)`: 화면 px 를 정규화 장치 좌표로.
 - `createPicker()`: `{ set(list), add(object), remove(object), objects(), cast(camera, x, y, W, H, list), occluded(camera, p, { list, skip, eps }) }`.
   - `cast` 는 화면 px `(x, y)` 를 지나는 광선과 만나는 물체를 가까운 것부터 물체마다 하나씩 `{ object, part, uv, instanceId, point, distance }` 로 돌려준다. `part` 는 물체의 `userData.part`, `uv` 는 `[u, v]`, `point` 는 세계 좌표다.
-  - `occluded` 는 카메라와 세계 좌표 `p` 사이에 물체가 있으면 true 다. `skip` 의 물체 또는 인스턴스 `{ object, instanceId }`(하나 또는 배열)는 빼고 본다.
+  - `occluded` 는 카메라와 세계 좌표 `p` 사이에 물체가 있으면 true 다. `skip` 의 물체 또는 인스턴스 `{ object, instanceId }`(하나 또는 배열)는 빼고 본다. 가리는 물체를 하나 찾으면 바로 끝낸다. 인스턴스 묶음은 인스턴스별 경계 구로 거른 뒤 남은 인스턴스만 삼각형으로 판정한다.
+- `raySphere(o, d, far, c, r)`: 원점 `o`, 단위 방향 `d` 의 광선이 거리 `far` 안에서 구(중심 `c`, 반지름 `r`)와 만나는지.
+- `instanceSpheres(object)`: 인스턴스 묶음의 인스턴스마다 세계 좌표 경계 구 `[cx, cy, cz, r, ...]`(크기 0 인 칸은 `r` 이 0). 인스턴스 행렬 버전과 세계 행렬이 같으면 지난 계산을 쓴다.
+- `createOcclusionCache({ budgetMs = 3, now })`: `{ frame(key), get(id, compute), pending(), clear() }`. `frame` 은 프레임마다 부르고 `key` 가 바뀌면 결과를 모두 낡은 것으로 표시한다. `get` 은 낡았거나 없는 결과를 그 프레임의 예산 안에서만 `compute()` 로 다시 구하고, 넘으면 지난 결과(없으면 false)를 돌려준다. `pending()` 은 다시 구하지 못한 것이 남았는지다.
+
+`render/stage3d/screenText.js` 의 `screenOcclusion(picker, camera, objects, eps, again)` 이 무대의 글자층에 위 캐시를 쓴다. 키는 `occlusionKey(camera, objects)`(카메라의 세계·투영 행렬, 가리는 물체마다 세계 행렬, 도형, 인스턴스 행렬 버전)이고, 한 프레임에 `OCCLUDE_BUDGET_MS`(3ms) 안에 다 못 하면 남은 글자는 지난 결과로 그리고 `again()` 으로 다음 프레임을 부른다.
 
 ## 테스트
 

@@ -19,7 +19,7 @@ import { createPlateView } from './plateView.js'
 import { createLook } from './look.js'
 import { probeScene, frameBoxes, centerOf, boundsCenter, arrangePlates, stackPlates, framePoints, VIEW_DEEP, VIEW_FLAT, VIEW_FLOOR, liftScale, gapScale, tiltOf, flatPose, createCameraMotion } from './motion.js'
 import { createSolids } from './solids.js'
-import { screenItems } from './screenText.js'
+import { screenItems, screenOcclusion } from './screenText.js'
 import { createLabelLayer, viewProjection } from '../../gfx/labelLayer.js'
 import { screenLength } from '../../gfx/labels.js'
 import { supportsLiveDom, createLiveDom } from './liveDom.js'
@@ -339,7 +339,7 @@ export function createStageRenderer(opts = {}) {
     const dpr = Math.min(2, (typeof window !== 'undefined' && window.devicePixelRatio) || 1)
     const drawn = labelLayer.draw(items, {
       matrix: m, W, H, dpr, fade: labelFade,
-      occluded: (it) => picker.occluded(cam, it.at, { list: occluders, skip: it.self, eps: LABEL_OCCLUDE_EPS }),
+      occluded: screenOcclusion(picker, cam, occluders, LABEL_OCCLUDE_EPS, () => stage.invalidate()),
     })
     labelCount = drawn.length
   }
