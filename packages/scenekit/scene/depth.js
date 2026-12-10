@@ -29,7 +29,7 @@ const inside = (b, x, y) => x >= b.x0 - 1 && x <= b.x1 + 1 && y >= b.y0 - 1 && y
 
 /*
  * tag 가 있거나 이번 프레임에 바뀐(recent) 칸과 원을 TAG_LIFT, RECENT_LIFT 만큼 더 떠오르게 한 새 노드 배열.
- * 같은 줄, 같은 sheet 에서 그 도형 위에 놓인 노드(글자, 테두리, 끝점이 도형 안인 선)도 같은 만큼 올려 도형에 가려지지 않게 한다.
+ * 같은 줄, 같은 sheet 에서 그 도형 위에 놓인 노드(글자, 테두리, 끝점이 도형 안인 선, 범위 가운데가 도형 안인 path)도 같은 만큼 올려 도형에 가려지지 않게 한다.
  * ghost 노드와 불투명도가 0.5 미만인 띠는 올리지 않는다.
  */
 export function emphasisLift(nodes) {
@@ -61,6 +61,10 @@ export function emphasisLift(nodes) {
       return { ...n, lift1: (n.lift1 ?? n.lift ?? 0) + a, lift2: (n.lift2 ?? n.lift ?? 0) + b }
     }
     if (n.kind === 'path') {
+      // 범위의 가운데가 떠오른 도형 안인 path(도형 둘레의 고리 등)는 그 도형과 함께 모든 점을 같은 만큼 올린다
+      const xs = n.points.map((p) => p[0]), ys = n.points.map((p) => p[1])
+      const whole = addAt(n, (Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2)
+      if (whole) return { ...n, lifts: n.points.map((_, i) => ((n.lifts && n.lifts[i]) || 0) + whole + 0.5) }
       const adds = n.points.map(([x, y]) => addAt(n, x, y))
       if (!adds.some(Boolean)) return n
       return { ...n, lifts: n.points.map((_, i) => ((n.lifts && n.lifts[i]) || 0) + adds[i]) }

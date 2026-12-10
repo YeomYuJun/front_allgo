@@ -5,6 +5,7 @@
 // 색은 이름(bg, cell, wall, fg, muted, accent, st:<tag>, { ramp }, { series })만 받는다.
 // 입체: box 는 판 위 (x, y, w, h) 칸에서 lift 높이부터 깊이 d 만큼 솟은 상자, ball 은 (cx, cy) 에서 lift 높이에 중심이 있는 반지름 r 의 구다.
 // 평면 렌더러는 box 를 rect 로, ball 을 circle 로 그린다.
+// billboard 가 true 인 text 는 깊이를 그리는 렌더러가 (x, y, lift) 에서 카메라를 향하는 면으로 그린다. 평면 렌더러에는 보통 글자다.
 
 import { TAGS } from '../trace/schema.js'
 
@@ -88,6 +89,7 @@ export function checkNode(n) {
   }
   if (n.sheet !== undefined && num(n.sheet) && (!Number.isInteger(n.sheet) || n.sheet < 0)) bad('NODE_FIELD', 'sheet must be an integer, 0 or more')
   if (n.ghost !== undefined && typeof n.ghost !== 'boolean') bad('NODE_FIELD', 'ghost must be a boolean')
+  if (n.billboard !== undefined && (typeof n.billboard !== 'boolean' || n.kind !== 'text')) bad('NODE_FIELD', 'billboard must be a boolean on a text node')
   if (n.face !== undefined && n.face !== 'up') bad('NODE_FIELD', "face must be 'up'")
   for (const f of ['fill', 'stroke']) if (n[f] !== undefined && n[f] !== null && !isColorName(n[f])) bad('NODE_COLOR', `${f} is not a color name`)
   if (n.text !== undefined && n.text !== null && typeof n.text !== 'string') bad('NODE_FIELD', 'text must be a string')
@@ -104,7 +106,7 @@ export function checkNode(n) {
 export const NODE_FIELDS = [
   'key', 'kind', 'x', 'y', 'w', 'h', 'radius', 'cx', 'cy', 'r', 'x1', 'y1', 'x2', 'y2', 'points', 'closed',
   'fill', 'stroke', 'dash', 'opacity', 'text', 'font', 'size', 'align', 'tag', 'z', 'src',
-  'lift', 'lift1', 'lift2', 'lifts', 'd',
+  'lift', 'lift1', 'lift2', 'lifts', 'd', 'billboard',
 ]
 
 /* 노드 객체에서 NODE_FIELDS 만 남긴 새 객체(값이 undefined 인 필드도 뺀다) */

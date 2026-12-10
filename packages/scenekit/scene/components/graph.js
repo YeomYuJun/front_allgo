@@ -1,18 +1,63 @@
 // graph: 노드와 간선. 노드 안에 노드별 값을, 노드 옆에 이름(nodeLabels 또는 번호)을 쓴다. 기존 뷰 graph 에 대응한다.
 // 첫 인자는 노드별 값 list(길이 = 노드 수), 간선은 edges([u, v] 또는 [u, v, w] table) 또는 adj(인접 목록이나 인접 행렬).
-// props: { title, ids, values, labels, edges: [{ u, v, w, tag }], directed, tags, markers, ramp, src, space }
-// space 옵션을 켜면 노드를 공(ball)으로 내고 높이를 세 번째 좌표로 쓴다. 높이 범위는 그리는 영역의 짧은 변에 비례한다.
+// props: { title, ids, values, labels, edges: [{ u, v, w, tag }], directed, tags, markers, ramp, src, rings, coords }
+// coords 옵션: 노드마다 [x, y] 또는 [x, y, z] 좌표(plane 의 점 형식). 있으면 배치 대신 그 좌표에 놓고(y 는 위쪽),
+// 세 번째 좌표가 있으면 노드를 공(ball)으로 그 높이에 띄운다. z 는 x, y 와 같은 축척이고 영역 짧은 변의 0.8 배를 넘지 않는다.
+// 값의 크기(height, 없으면 ramp)는 노드를 옮기지 않고 노드 둘레의 고리로 보인다. 값이 수가 아닌 노드는 고리가 없다.
 // 배치는 traceViews/graph.js 와 같다: 12개 이하는 원형, 그보다 많으면 첫 노드부터의 BFS 깊이별 세로 열.
 
 import { fmt, TITLE_H } from '../text.js'
 import { keyOf } from '../../trace/state.js'
 import { COMMON_OPTIONS, DEPTH_OPTIONS, BindError, asBindResult, need, resolveCommon, resolveHeight, heightsOf, srcOf, titleNodes, emptyNode, refsAt, refsReader } from '../common.js'
+import { toPoints, toDepths } from './plane.js'
 
 const { title, area, marks, markers, ramp } = COMMON_OPTIONS
-// 가장 높은 노드가 떠오르는 높이(px)
-const LIFT_MAX = 72
-// space 옵션에서 가장 높은 노드의 높이: 영역 짧은 변에 대한 비율
-export const SPACE_SPAN = 0.5
+// 값 고리: 노드 원과의 간격(px)과 원을 나누는 점 수
+const RING_GAP = 3.5
+const RING_STEPS = 32
+// coords 의 z 가 차지하는 높이의 상한: 영역 짧은 변에 대한 비율
+const Z_CAP = 0.8
+
+const fin = (v) => typeof v === 'number' && Number.isFinite(v)
+
+/* 값 고리의 채움 비율(0..1). 높이 값이 수가 아닌 노드는 null. 높이를 쓰지 않으면 null */
+function ringsOf(read, o, flatten, heights, ramp) {
+  if (!heights) return null
+  const raw = typeof o.height === 'string' ? flatten(need(read, o.height, ['list', 'table'])) : ramp
+  if (!raw) return null
+  return heights.map((h, i) => (fin(raw[i]) ? h : null))
+}
+
+/*
+ * coords 를 영역 좌표로. x, y 는 영역에 맞춘 같은 축척, y 는 위쪽이 큰 값이다.
+ * 반환 { at(i): [x, y], lift(i): 높이 px, deep: 세 번째 좌표가 있는지 }
+ */
+export function coordFrame({ xs, ys, zs }, area, pad) {
+  const range = (a) => { const f = a.filter(fin); return f.length ? [Math.min(...f), Math.max(...f)] : [0, 0] }
+  const [x0, x1] = range(xs), [y0, y1] = range(ys)
+  const iw = Math.max(0, area.w - 2 * pad), ih = Math.max(0, area.h - 2 * pad)
+  const sx = x1 > x0 ? iw / (x1 - x0) : Infinity, sy = y1 > y0 ? ih / (y1 - y0) : Infinity
+  const s = Number.isFinite(Math.min(sx, sy)) ? Math.min(sx, sy) : 1
+  const cx = area.x + area.w / 2, cy = area.y + area.h / 2
+  const [z0, z1] = zs ? range(zs) : [0, 0]
+  const zs1 = z1 > z0 ? Math.min(s, (Math.min(iw, ih) * Z_CAP) / (z1 - z0)) : 0
+  return {
+    at: (i) => (fin(xs[i]) && fin(ys[i]) ? [cx + (xs[i] - (x0 + x1) / 2) * s, cy - (ys[i] - (y0 + y1) / 2) * s] : [cx, cy]),
+    lift: (i) => (zs && fin(zs[i]) ? (zs[i] - z0) * zs1 : 0),
+    deep: !!zs,
+  }
+}
+
+/* 노드 둘레 고리의 점 목록. 위에서 시작해 시계 방향으로 t(0..1)만큼 */
+function arcPoints(cx, cy, rr, t) {
+  const k = Math.max(2, Math.ceil(RING_STEPS * t))
+  const pts = []
+  for (let j = 0; j <= k; j++) {
+    const a = -Math.PI / 2 + (j / k) * t * Math.PI * 2
+    pts.push([cx + rr * Math.cos(a), cy + rr * Math.sin(a)])
+  }
+  return pts
+}
 
 /* 노드 원 하나의 채움과 외곽선. tag 가 없으면 cell 채움에 muted 외곽선 */
 export function circleStyle(tag, rampT) {
@@ -113,7 +158,7 @@ export default {
   legacyType: 'graph',
   area: 'main',
   weight: 3,
-  options: { title, area, marks, markers, ramp, edges: 'path', adj: 'path', directed: 'boolean', nodeLabels: 'path', space: 'boolean', ...DEPTH_OPTIONS },
+  options: { title, area, marks, markers, ramp, edges: 'path', adj: 'path', directed: 'boolean', nodeLabels: 'path', coords: 'path', ...DEPTH_OPTIONS },
 
   fromValues(ref, opts, read) {
     return asBindResult(() => {
@@ -142,9 +187,17 @@ export default {
         flatten: (v) => (Array.isArray(v) && v.length === n && !v.some(Array.isArray) ? v : null),
       })
       markEdges(read, o, edges, directed)
-      // 높이: height 옵션, 없으면 ramp. 노드와 그 노드에 닿는 간선 끝이 함께 떠오른다
+      // 값의 크기: height 옵션, 없으면 ramp. 노드 둘레의 고리로 그린다
       const flatten = (v) => (Array.isArray(v) && v.length === n && !v.some(Array.isArray) ? v : null)
       const heights = resolveHeight(read, o, flatten, () => (common.ramp ? heightsOf(common.ramp) : null))
+      const rings = ringsOf(read, o, flatten, heights, common.ramp)
+      let coords = null
+      if (typeof o.coords === 'string') {
+        const raw = need(read, o.coords, ['table', 'list'])
+        const xy = toPoints(raw)
+        if (!xy || xy[0].length !== n) throw new BindError('BIND_KIND', o.coords, 'coords must have one [x, y] or [x, y, z] row per node')
+        coords = { xs: xy[0], ys: xy[1], zs: toDepths(raw) }
+      }
       return {
         heights,
         title: common.title ?? ref,
@@ -154,7 +207,8 @@ export default {
         edges, directed,
         tags: common.tags, markers: common.markers, ramp: common.ramp,
         src: { values: srcOf(ref), labels: srcOf(o.nodeLabels), edges: srcOf(o.edges || o.adj), ramp: common.src.ramp },
-        ...(o.space === true ? { space: true } : {}),
+        ...(rings ? { rings } : {}),
+        ...(coords ? { coords } : {}),
       }
     })
   },
@@ -194,33 +248,40 @@ export default {
     const total = fixed ? Math.max(n, Object.keys(fixed).length) : n
     const r = Math.max(4, Math.min(18, Math.min(area.w, area.h) / (2 * Math.sqrt(total) + 2)))
     const pad = r + 14
+    const cf = props.coords ? coordFrame(props.coords, area, pad) : null
     const at = (i) => {
+      if (cf) return cf.at(i)
       const p = posOf(i) || { x: 0.5, y: 0.5 }
       return [area.x + pad + p.x * Math.max(0, area.w - 2 * pad), area.y + pad + p.y * Math.max(0, area.h - 2 * pad)]
     }
     const src = props.src || {}
-    const span = props.space ? Math.min(area.w, area.h) * SPACE_SPAN : LIFT_MAX
-    const liftOf = (i) => (props.heights ? props.heights[i] * span : 0)
-    const up = (node, i, extra = 0) => { const h = liftOf(i); if (h > 0) node.lift = h + extra; return node }
+    // 세 번째 좌표가 있으면 노드는 공이고, 노드에 붙는 글자는 그 높이에서 카메라를 향한다
+    const deep = !!(cf && cf.deep)
+    const liftOf = (i) => (deep ? cf.lift(i) : 0)
+    // 공에 붙는 글자는 판 위 자리는 평면과 같고 높이는 공 꼭대기(높이 + r)다
+    const up = (node, i) => { if (deep) { node.lift = liftOf(i) + r; node.billboard = true } return node }
+    const rings = !deep && props.rings ? props.rings : null
 
     props.edges.forEach((e) => {
       const [ax, ay] = at(e.u), [bx, by] = at(e.v)
       const d = Math.hypot(bx - ax, by - ay) || 1
       const ux = (bx - ax) / d, uy = (by - ay) / d
       const id = `${props.ids[e.u]}-${props.ids[e.v]}`
+      // 공 사이의 간선은 공의 중심을 잇는다(공이 안쪽을 가린다)
+      const cut = deep ? 0 : r
       const edge = {
         key: env.key('edge', id), kind: props.directed ? 'arrow' : 'line',
-        x1: ax + ux * r, y1: ay + uy * r, x2: bx - ux * r, y2: by - uy * r, ...edgeStyle(e.tag),
+        x1: ax + ux * cut, y1: ay + uy * cut, x2: bx - ux * cut, y2: by - uy * cut, ...edgeStyle(e.tag),
       }
       if (e.tag) edge.tag = e.tag
       if (src.edges) edge.src = { ...src.edges, at: [e.u, e.v] }
       if (liftOf(e.u) > 0 || liftOf(e.v) > 0) { edge.lift1 = liftOf(e.u); edge.lift2 = liftOf(e.v) }
       out.push(edge)
       if (e.w !== null && d > 3 * r) {
+        // 간선 옆으로 비켜 쓰고, 공간의 간선이면 간선 가운데 높이에서 카메라를 향한다
         const w = { key: env.key('weight', id), kind: 'text', x: (ax + bx) / 2 - uy * 9, y: (ay + by) / 2 + ux * 9, text: fmt(e.w), font: 'mono', size: 11, align: 'center', fill: 'muted', z: 1 }
         if (src.edges) w.src = { ...src.edges, at: [e.u, e.v] }
-        const mid = (liftOf(e.u) + liftOf(e.v)) / 2
-        if (mid > 0) w.lift = mid
+        if (deep) { w.lift = (liftOf(e.u) + liftOf(e.v)) / 2; w.billboard = true }
         out.push(w)
       }
     })
@@ -229,13 +290,21 @@ export default {
       const [cx, cy] = at(i)
       const tag = props.tags ? props.tags[i] : null
       const id = props.ids[i]
-      const node = { key: env.key('node', id), kind: props.space ? 'ball' : 'circle', cx, cy, r, ...circleStyle(tag, props.ramp ? props.ramp[i] : null), text: fmt(props.values[i]), font: 'mono', z: 2 }
+      const node = { key: env.key('node', id), kind: deep ? 'ball' : 'circle', cx, cy, r, ...circleStyle(tag, props.ramp ? props.ramp[i] : null), text: fmt(props.values[i]), font: 'mono', z: 2 }
       if (tag) node.tag = tag
       if (src.values) node.src = { ...src.values, at: i }
-      out.push(up(node, i))
+      if (deep) node.lift = liftOf(i)
+      out.push(node)
+      const ring = rings ? rings[i] : null
+      if (ring !== null) {
+        // 바탕 고리는 값이 있다는 표시, 채운 호는 값의 크기(가장 작은 값은 호가 없다)
+        const rr = r + RING_GAP
+        out.push({ key: env.key('ring', id), kind: 'path', points: arcPoints(cx, cy, rr, 1), closed: true, stroke: 'muted', size: 1.5, opacity: 0.45, z: 1 })
+        if (ring > 0.01) out.push({ key: env.key('ringv', id), kind: 'path', points: arcPoints(cx, cy, rr, ring), stroke: 'accent', size: 2.5, z: 1 })
+      }
       const lab = props.labels ? fmt(props.labels[i]) : ''
       if (lab) {
-        const t = { key: env.key('label', id), kind: 'text', x: cx, y: cy - r - 8, text: lab, font: 'mono', size: 11, align: 'center', fill: 'muted', z: 3 }
+        const t = { key: env.key('label', id), kind: 'text', x: cx, y: cy - r - (ring !== null ? 13 : 8), text: lab, font: 'mono', size: 11, align: 'center', fill: 'muted', z: 3 }
         if (src.labels) t.src = { ...src.labels, at: i }
         out.push(up(t, i))
       }
@@ -243,7 +312,7 @@ export default {
 
     props.markers.forEach((m, j) => {
       const [cx, cy] = at(m.at)
-      out.push(up({ key: env.key('marker', j), kind: 'text', x: cx + r + 2, y: cy - r, text: m.text, font: 'sans', size: 10, fill: 'accent', z: 4 }, m.at))
+      out.push(up({ key: env.key('marker', j), kind: 'text', x: cx + r + (rings ? RING_GAP + 4 : 2), y: cy - r, text: m.text, font: 'sans', size: 10, fill: 'accent', z: 4 }, m.at))
     })
     return out
   },

@@ -1,12 +1,12 @@
 // 판에 속하지 않는 입체: 장면 노드 box, ball 과 간선 위를 가는 점을 three 객체로 만든다.
 // 입체 묶음은 그 노드가 속한 판 보기의 group 아래에 붙어 판의 자세를 따른다. 좌표는 plateGeometry.js 의 판 좌표와 같다.
-// 입체에 붙는 글자는 카메라를 향하는 작은 면(Sprite)이다.
+// 입체에 붙는 글자와 billboard 글자 노드는 카메라를 향하는 작은 면(Sprite)이다.
 
 import * as THREE from 'three'
 import { MeshMatcapNodeMaterial, MeshBasicNodeMaterial, LineBasicNodeMaterial, SpriteNodeMaterial } from 'three/webgpu'
 import { SOLID_KINDS } from '../../scene/node.js'
 import { splitPlates } from '../../scene/depth.js'
-import { fillRgb } from '../color.js'
+import { fillRgb, strokeRgb } from '../color.js'
 import { signature } from './plateGeometry.js'
 
 // 입체 색의 밝기 하한. 어두운 칸 색의 입체가 바탕에 묻히지 않게 한다
@@ -50,17 +50,32 @@ export function solidLook() {
   }
 }
 
+/* 무대가 판 대신 입체 묶음으로 그리는 노드: box, ball, billboard 글자 */
+export function isSolidNode(n) {
+  return !!SOLID_KINDS[n.kind] || (n.kind === 'text' && n.billboard === true)
+}
+
 /*
  * 판 하나의 입체 노드를 판 좌표의 도형 명세로 바꾼다. box 는 판 그림이 덮는 장면 px 범위, depth 는 높이 배수.
- * 반환: [{ node, kind, center: [x, y, z], size: ball 은 [r], box 는 [w, h, d], rgb, text, opacity }]
+ * 반환: [{ node, kind, center: [x, y, z], size: ball 은 [r], box 는 [w, h, d], text 는 [글자 px], rgb, text, opacity }]
+ * text 의 center 는 글자 면의 아래쪽 가운데이고 rgb 는 글자 색이다.
  */
 export function solidSpecs(nodes, box, unit, depth) {
   const out = []
   for (const n of nodes) {
-    if (!SOLID_KINDS[n.kind] || (n.opacity ?? 1) <= 0) continue
+    if (!isSolidNode(n) || (n.opacity ?? 1) <= 0) continue
     const lift = (n.lift || 0) * unit * depth
     const px = (x) => (x - box.x - box.w / 2) * unit
     const py = (y) => (box.y + box.h / 2 - y) * unit
+    if (n.kind === 'text') {
+      if (!n.text) continue
+      const size = n.size || 12
+      // 왼쪽, 오른쪽 맞춤은 글자 폭(크기의 0.6 배 어림)의 절반만큼 가운데를 옮긴다
+      const half = n.text.length * size * 0.3
+      const x = n.align === 'left' || !n.align ? n.x + half : n.align === 'right' ? n.x - half : n.x
+      out.push({ node: n, kind: 'text', rgb: strokeRgb(n, 'fg'), text: n.text, opacity: n.opacity ?? 1, center: [px(x), py(n.y), lift], size: [size] })
+      continue
+    }
     const base = { node: n, kind: n.kind, rgb: fillRgb(n), text: typeof n.text === 'string' ? n.text : '', opacity: n.opacity ?? 1 }
     if (n.kind === 'ball') out.push({ ...base, center: [px(n.cx), py(n.cy), lift], size: [n.r * unit] })
     else {
@@ -84,27 +99,27 @@ export function pointOnEdge(a, b, t) {
 }
 
 /* 글자 면: 글자 하나를 그린 캔버스 텍스처와 그 논리 크기(px) */
-function labelTexture(text, rgb) {
+function labelTexture(text, rgb, px = LABEL_PX, ink = false) {
   const canvas = document.createElement('canvas')
   const g = canvas.getContext('2d')
-  const font = `600 ${LABEL_PX}px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`
+  const font = `600 ${px}px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`
   g.font = font
-  const w = Math.ceil(g.measureText(text).width) + 6, h = LABEL_PX + 6
+  const w = Math.ceil(g.measureText(text).width) + 6, h = px + 6
   canvas.width = w * LABEL_RATIO
   canvas.height = h * LABEL_RATIO
   g.scale(LABEL_RATIO, LABEL_RATIO)
   g.font = font
   g.textAlign = 'center'
   g.textBaseline = 'middle'
-  // 밝은 면에는 어두운 글자, 어두운 면에는 밝은 글자
+  // 공 위 글자: 밝은 면에는 어두운 글자, 어두운 면에는 밝은 글자. ink 이면 rgb 가 글자 색이고 테두리는 어둡다
   const lum = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
-  const dark = lum > 0.55
+  const dark = !ink && lum > 0.55
   // 뒤로 지나가는 선과 구분되게 글자에 반대색 테두리를 두른다
   g.lineWidth = 3
   g.lineJoin = 'round'
   g.strokeStyle = dark ? 'rgba(244, 246, 248, 0.85)' : 'rgba(16, 21, 28, 0.85)'
   g.strokeText(text, w / 2, h / 2 + 0.5)
-  g.fillStyle = dark ? '#10151c' : '#f4f6f8'
+  g.fillStyle = ink ? `rgb(${rgb.map((v) => Math.round(v * 255)).join(',')})` : dark ? '#10151c' : '#f4f6f8'
   g.fillText(text, w / 2, h / 2 + 0.5)
   const texture = new THREE.CanvasTexture(canvas)
   texture.colorSpace = THREE.SRGBColorSpace
@@ -132,7 +147,7 @@ export function createSolids() {
     if (nodes === lastIn) return lastOut
     lastIn = nodes
     const solid = [], rest = []
-    for (const n of nodes) (SOLID_KINDS[n.kind] ? solid : rest).push(n)
+    for (const n of nodes) (isSolidNode(n) ? solid : rest).push(n)
     taken = solid
     lastOut = solid.length ? rest : nodes
     return lastOut
@@ -183,10 +198,26 @@ export function createSolids() {
     it.textures.push(texture)
   }
 
+  /* billboard 글자: 기준점 바로 위에 글자 면의 아래쪽 가운데를 맞춘다 */
+  function addText(g, it, spec, unit) {
+    const { texture, w, h } = labelTexture(spec.text, spec.rgb, spec.size[0], true)
+    const mat = look.label(texture)
+    mat.userData.base = spec.opacity
+    const sprite = new THREE.Sprite(mat)
+    sprite.center.set(0.5, -0.1)
+    sprite.scale.set(w * unit, h * unit, 1)
+    sprite.position.set(...spec.center)
+    sprite.renderOrder = 10
+    g.group.add(sprite)
+    it.materials.push(mat)
+    it.textures.push(texture)
+  }
+
   function build(g, nodes, box, unit, depth) {
     clear(g)
     for (const spec of solidSpecs(nodes, box, unit, depth)) {
       const it = { mesh: null, materials: [], textures: [], geometries: [] }
+      if (spec.kind === 'text') { addText(g, it, spec, unit); g.items.push(it); continue }
       const mat = look.solid(spec.rgb)
       const mesh = new THREE.Mesh(spec.kind === 'ball' ? sphere : cube, mat)
       mesh.position.set(...spec.center)
@@ -222,12 +253,12 @@ export function createSolids() {
   function setOpacity(g, op) {
     g.opacity = op
     for (const it of g.items) {
-      const own = it.mesh.userData.opacity
+      const main = it.mesh ? it.mesh.material : null
       for (const m of it.materials) {
-        const base = m === it.mesh.material ? own : m.userData.base ?? (m.userData.base = m.opacity)
+        const base = m === main ? it.mesh.userData.opacity : m.userData.base ?? (m.userData.base = m.opacity)
         m.opacity = base * op
         // 불투명한 입체는 깊이를 써서 뒤의 선과 판을 가린다
-        if (m === it.mesh.material) {
+        if (m === main) {
           const t = m.opacity < 0.999
           if (m.transparent !== t) { m.transparent = t; m.needsUpdate = true }
         }
@@ -267,7 +298,7 @@ export function createSolids() {
     const meshes = []
     for (const g of groups.values()) {
       if (g.opacity < PICK_OPACITY || !g.view.group.visible) continue
-      for (const it of g.items) meshes.push(it.mesh)
+      for (const it of g.items) if (it.mesh) meshes.push(it.mesh)
     }
     if (!meshes.length) return null
     raycaster.setFromCamera(new THREE.Vector2((x / W) * 2 - 1, -((y / H) * 2 - 1)), stage.camera)
@@ -282,8 +313,8 @@ export function createSolids() {
     take,
     sync,
     pick,
-    /* 지금 만든 입체 수 */
-    count() { let k = 0; for (const g of groups.values()) k += g.items.length; return k },
+    /* 지금 만든 입체 수(공과 상자. billboard 글자는 세지 않는다) */
+    count() { let k = 0; for (const g of groups.values()) for (const it of g.items) if (it.mesh) k++; return k },
     dispose() {
       for (const id of [...groups.keys()]) drop(id)
       sphere.dispose(); cube.dispose(); disc.dispose()
