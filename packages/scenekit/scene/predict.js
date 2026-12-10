@@ -11,7 +11,7 @@ export function lineOfKey(key) {
 
 /* 값에서 나온 칸 노드(src 가 있는 rect, circle). line 을 주면 그 줄만 */
 export function cellsOf(nodes, line = null) {
-  return (Array.isArray(nodes) ? nodes : []).filter((n) => n && n.src && CELL_KINDS.has(n.kind)
+  return (Array.isArray(nodes) ? nodes : []).filter((n) => n && n.src && !n.ghost && CELL_KINDS.has(n.kind)
     && (line === null || lineOfKey(n.key) === line))
 }
 

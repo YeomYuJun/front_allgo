@@ -1,12 +1,29 @@
 // grid: 격자(DP 표, 지도). 칸이 충분히 크면 행·열 머리를 그린다. 기존 뷰 array2d 에 대응한다.
 // 값은 table(행 길이가 달라도 됨, 가장 긴 행이 열 수) 또는 문자열 list(한 글자가 한 칸).
-// props: { title, rows, cols, values(칸 순서 r*cols+c), walls, regions: [{ tag, r, c, h, w }], tags, pointers, labels, ramp, links, markers, src }
+// props: { title, rows, cols, values(칸 순서 r*cols+c), walls, regions: [{ tag, r, c, h, w }], tags, pointers, labels, ramp, links, markers, src,
+//          heights(칸 순서 0..1 또는 null), sheets({ focus, list: [{ index, values }] } 또는 null) }
+// 깊이: 칸은 heights 만큼 떠오르고 벽은 일정한 높이로 선다. 축이 셋인 값은 그리는 층 말고 다른 층도 sheet 번호를 붙인 ghost 칸으로 낸다.
 
 import { fmt, TITLE_H } from '../text.js'
-import { COMMON_OPTIONS, BindError, asBindResult, need, resolveCommon, srcOf, cellStyle, titleNodes, emptyNode, peakOf } from '../common.js'
+import { COMMON_OPTIONS, DEPTH_OPTIONS, BindError, asBindResult, need, resolveCommon, resolveHeight, heightsOf, srcOf, cellStyle, titleNodes, emptyNode, peakOf } from '../common.js'
 
 // 칸 한 변의 상한(px). 상자가 크면 이 크기까지 칸을 키워 상자를 채운다
 export const CELL_MAX = 64
+// 깊이를 주는 칸 수의 상한. 이보다 큰 격자는 평면으로 둔다
+export const DEPTH_CELLS = 2500
+// 함께 내는 층 수의 상한(그리는 층의 앞뒤로 고르게)과 층 전체 칸 수의 상한
+export const SHEETS_MAX = 16
+export const SHEET_CELLS = 6000
+// 가장 높은 칸과 벽이 떠오르는 높이(칸 한 변에 대한 비율)
+const LIFT_RATIO = 0.9
+const WALL_RATIO = 0.45
+
+/* 층 count 개 중 focus 를 포함해 최대 SHEETS_MAX 개의 이어진 층 번호 */
+export function sheetWindow(count, focus) {
+  if (count <= SHEETS_MAX) return Array.from({ length: count }, (_, i) => i)
+  const start = Math.max(0, Math.min(count - SHEETS_MAX, focus - Math.floor(SHEETS_MAX / 2)))
+  return Array.from({ length: SHEETS_MAX }, (_, i) => start + i)
+}
 
 /* 값 하나를 행 배열로. 문자열 행은 글자로 나눈다. 행이 아닌 원소가 있으면 null */
 export function toRows(v) {
@@ -72,13 +89,15 @@ export default {
   weight: 3,
   options: {
     ...COMMON_OPTIONS, walls: 'path', regions: 'regions', layer: { oneOf: ['number', 'path'] },
-    shape: { list: { oneOf: ['number', 'path'] } }, layerAxis: 'number',
+    shape: { list: { oneOf: ['number', 'path'] } }, layerAxis: 'number', ...DEPTH_OPTIONS,
   },
 
   fromValues(ref, opts, read) {
     return asBindResult(() => {
       let value = need(read, ref, ['table', 'list', 'cube'])
       let layer = null
+      // 축이 셋인 값의 층 수와 층 l 의 행들
+      let layerCount = 0, layerRows = null
       const got = read(ref)
       const dims = opts && Array.isArray(opts.shape) ? opts.shape.map((d) => (typeof d === 'number' ? d : need(read, d, ['scalar']))) : null
       if (dims && got && got.kind === 'list' && !value.some((x) => typeof x === 'string' && x.length > 1)) {
@@ -88,10 +107,18 @@ export default {
         if (!folded) throw new BindError('BIND_KIND', ref, `shape must be 2 or 3 positive sizes whose product is at most the length of ${ref}`)
         value = folded.rows
         layer = folded.layer
+        if (layer !== null) {
+          const flatAll = need(read, ref, ['list']), ax = Number.isInteger(opts.layerAxis) ? opts.layerAxis : 0
+          layerCount = dims[ax === 1 || ax === 2 ? ax : 0]
+          layerRows = (l) => foldFlat(flatAll, dims, ax, l).rows
+        }
       } else if (got && got.kind === 'cube') {
         // 3단 배열(cube)은 layer 번째 층을 격자로 그린다. layer 는 수나 scalar 경로이고 없으면 0
         const raw = opts && typeof opts.layer === 'string' ? need(read, opts.layer, ['scalar']) : opts && typeof opts.layer === 'number' ? opts.layer : 0
         layer = Number.isInteger(raw) ? Math.max(0, Math.min(value.length - 1, raw)) : 0
+        const cubeAll = value
+        layerCount = cubeAll.length
+        layerRows = (l) => cubeAll[l] || []
         value = value[layer] || []
       }
       const main = toRows(value)
@@ -130,11 +157,26 @@ export default {
           for (let r = q.r; r < q.r + q.h; r++) for (let c = q.c; c < q.c + q.w; c++) if (!common.tags[r * cols + c]) common.tags[r * cols + c] = g.tag
         }
       }
+      const values = flattenRows(main, rows, cols)
+      // 높이: height 옵션, 없으면 ramp. 둘 다 없으면 칸은 떠오르지 않는다(값의 크기가 뜻을 갖는지는 구성이 정한다). 벽 칸은 0
+      let heights = n <= DEPTH_CELLS ? resolveHeight(read, opts, flatten, () => (common.ramp ? heightsOf(common.ramp) : null)) : null
+      if (heights && walls) heights = heights.map((h, i) => (walls[i] ? 0 : h))
+      // 다른 층: 그리는 층과 같은 모양인 것만, 층 번호를 붙여 값만 낸다
+      let sheets = null
+      if (layer !== null && layerRows && layerCount > 1 && !(opts && opts.flat === true)) {
+        const list = []
+        for (const l of sheetWindow(layerCount, layer)) {
+          if (l === layer) continue
+          const rs = toRows(layerRows(l))
+          if (rs && rs.length === rows && rs.every((r) => r.length <= cols)) list.push({ index: l, values: flattenRows(rs, rows, cols) })
+        }
+        if (list.length && (list.length + 1) * n <= SHEET_CELLS) sheets = { focus: layer, list }
+      }
       return {
         ...common,
         title: layer === null ? common.title ?? ref : `${common.title ?? ref} [${layer}]`,
         rows, cols,
-        values: flattenRows(main, rows, cols),
+        values, heights, sheets, flat: !!(opts && opts.flat === true),
         walls, regions,
         src: { ...common.src, values: srcOf(ref), walls: srcOf(opts && opts.walls) },
       }
@@ -175,6 +217,7 @@ export default {
     const y0 = area.y + hdr
     // 제목은 격자의 왼쪽 끝(행 머리 포함)에서 시작한다
     const out = titleNodes(props, box, env, undefined, x0 - hdr)
+    if (props.sheets) for (const n of out) n.sheet = props.sheets.focus
     const gap = size >= 6 ? 1 : 0
     const s = size - gap
     const src = props.src || {}
@@ -183,6 +226,13 @@ export default {
     const sizeFor = (t) => (bigText && t.length * bigText * 0.62 <= s - 4 ? { size: bigText } : {})
     const pos = (i) => [x0 + (i % cols) * size, y0 + Math.floor(i / cols) * size]
     const idxOf = (i) => [Math.floor(i / cols), i % cols]
+    // 칸 i 가 떠오르는 높이(px). 벽은 일정한 높이로 선다
+    const deep = !props.flat && rows * cols <= DEPTH_CELLS
+    const liftMax = Math.max(6, Math.min(56, size * LIFT_RATIO))
+    const liftOf = (i) => (props.walls && props.walls[i] && !(props.tags && props.tags[i]) ? Math.max(4, size * WALL_RATIO) : props.heights ? props.heights[i] * liftMax : 0)
+    const up = (node, i, extra = 0) => { const h = deep ? liftOf(i) : 0; if (h > 0 || extra > 0) node.lift = h + extra; return node }
+    const sheet = props.sheets ? props.sheets.focus : null
+    const onSheet = (node) => { if (sheet !== null) node.sheet = sheet; return node }
 
     for (let i = 0; i < rows * cols; i++) {
       const [x, y] = pos(i)
@@ -193,14 +243,14 @@ export default {
       if (wall && !tag) Object.assign(node, { fill: 'wall' })
       else Object.assign(node, cellStyle(tag, props.ramp ? props.ramp[i] : null), { text: wall ? '' : fmt(props.values[i]) }, wall ? {} : sizeFor(fmt(props.values[i])))
       if (tag) node.tag = tag
-      if (src.values) node.src = { ...src.values, at: [r, c] }
-      out.push(node)
+      if (src.values) node.src = sheet === null ? { ...src.values, at: [r, c] } : { ...src.values, at: [r, c], layer: sheet }
+      out.push(onSheet(up(node, i)))
       if (props.labels && s >= 22) {
         const t = fmt(props.labels[i])
         if (t) {
           const lab = { key: env.key('label', `${r},${c}`), kind: 'text', x: x + 3, y: y + 7, text: t, size: 9, fill: 'muted', z: 1 }
           if (src.labels) lab.src = { ...src.labels, at: [r, c] }
-          out.push(lab)
+          out.push(onSheet(up(lab, i, 0.5)))
         }
       }
     }
@@ -212,19 +262,19 @@ export default {
       const step = Math.ceil(22 / size)
       for (let c = 0; c < cols; c++) {
         if (c % step && !ptrCols.has(c)) continue
-        out.push({ key: env.key('col', c), kind: 'text', x: x0 + (c + 0.5) * size, y: area.y + hdr / 2, text: String(c), size: 11, align: 'center', fill: ptrCols.has(c) ? 'st:compare' : 'muted' })
+        out.push(onSheet({ key: env.key('col', c), kind: 'text', x: x0 + (c + 0.5) * size, y: area.y + hdr / 2, text: String(c), size: 11, align: 'center', fill: ptrCols.has(c) ? 'st:compare' : 'muted' }))
       }
       for (let r = 0; r < rows; r++) {
         if (r % step && !ptrRows.has(r)) continue
-        out.push({ key: env.key('row', r), kind: 'text', x: x0 - hdr / 2, y: y0 + (r + 0.5) * size, text: String(r), size: 11, align: 'center', fill: ptrRows.has(r) ? 'st:compare' : 'muted' })
+        out.push(onSheet({ key: env.key('row', r), kind: 'text', x: x0 - hdr / 2, y: y0 + (r + 0.5) * size, text: String(r), size: 11, align: 'center', fill: ptrRows.has(r) ? 'st:compare' : 'muted' }))
       }
     }
     // 띠의 key 는 포인터 이름이라 포인터가 옮겨 가면 띠도 같이 미끄러진다
     if (props.pointers.length <= 2 && size >= 6) {
       for (const p of props.pointers) {
         const r = Math.floor(p.at / cols), c = p.at % cols
-        out.push({ key: env.key('ptrband', `r:${p.name}`), kind: 'rect', x: x0, y: y0 + r * size, w: gw - gap, h: s, fill: 'st:compare', opacity: 0.16, z: 0.5 })
-        out.push({ key: env.key('ptrband', `c:${p.name}`), kind: 'rect', x: x0 + c * size, y: y0, w: s, h: rows * size - gap, fill: 'st:compare', opacity: 0.16, z: 0.5 })
+        out.push(onSheet({ key: env.key('ptrband', `r:${p.name}`), kind: 'rect', x: x0, y: y0 + r * size, w: gw - gap, h: s, fill: 'st:compare', opacity: 0.16, z: 0.5 }))
+        out.push(onSheet({ key: env.key('ptrband', `c:${p.name}`), kind: 'rect', x: x0 + c * size, y: y0, w: s, h: rows * size - gap, fill: 'st:compare', opacity: 0.16, z: 0.5 }))
       }
     }
 
@@ -232,7 +282,11 @@ export default {
       const x = x0 + g.c * size, y = y0 + g.r * size, w = g.w * size - gap, h = g.h * size - gap
       const node = { key: env.key('region', j), kind: 'path', points: [[x, y], [x + w, y], [x + w, y + h], [x, y + h]], closed: true, stroke: `st:${g.tag}`, size: 2.5, z: 2 }
       if (g.src) node.src = { ...g.src, at: null }
-      out.push(node)
+      // 영역 테두리는 안쪽 칸 중 가장 높은 칸의 높이에 둔다
+      let top = 0
+      if (deep) for (let r = g.r; r < g.r + g.h; r++) for (let c = g.c; c < g.c + g.w; c++) top = Math.max(top, liftOf(r * cols + c))
+      if (top > 0) node.lifts = node.points.map(() => top + 0.5)
+      out.push(onSheet(node))
     })
 
     // 포인터: 칸 테두리와 칸 아래쪽 이름. 같은 칸의 이름은 위로 쌓는다
@@ -246,8 +300,8 @@ export default {
       const label = { key: env.key('ptrname', p.name), kind: 'text', x: x + s / 2, y: y + s - 6 - k * 11, text: p.name, size: 10, align: 'center', fill: 'st:compare', z: 2 }
       if (p.src) { ring.src = { ...p.src, at }; label.src = { ...p.src, at } }
       // 칸이 작으면 이름이 칸 글자를 덮으므로 테두리만 그린다
-      out.push(ring)
-      if (s >= 34) out.push(label)
+      out.push(onSheet(up(ring, p.at, 0.5)))
+      if (s >= 34) out.push(onSheet(up(label, p.at, 0.75)))
     }
 
     props.links.forEach((l, j) => {
@@ -256,13 +310,28 @@ export default {
       const d = Math.hypot(x2 - x1, y2 - y1) || 1
       const cut = Math.min(s * 0.3, d / 3)
       const ux = (x2 - x1) / d, uy = (y2 - y1) / d
-      out.push({ key: env.key('link', j), kind: 'arrow', x1: x1 + ux * cut, y1: y1 + uy * cut, x2: x2 - ux * cut, y2: y2 - uy * cut, stroke: 'accent', size: 1.5, z: 3 })
+      const link = { key: env.key('link', j), kind: 'arrow', x1: x1 + ux * cut, y1: y1 + uy * cut, x2: x2 - ux * cut, y2: y2 - uy * cut, stroke: 'accent', size: 1.5, z: 3 }
+      if (deep && (liftOf(l.from) > 0 || liftOf(l.to) > 0)) { link.lift1 = liftOf(l.from) + 1; link.lift2 = liftOf(l.to) + 1 }
+      out.push(onSheet(link))
     })
 
     props.markers.forEach((m, j) => {
       const [x, y] = pos(m.at)
-      out.push({ key: env.key('marker', j), kind: 'text', x: x + s - 3, y: y + 7, text: m.text, font: 'sans', size: 10, align: 'right', fill: 'accent', z: 4 })
+      out.push(onSheet(up({ key: env.key('marker', j), kind: 'text', x: x + s - 3, y: y + 7, text: m.text, font: 'sans', size: 10, align: 'right', fill: 'accent', z: 4 }, m.at, 1)))
     })
+
+    // 다른 층의 칸: 값만 그린 ghost 노드. 그리는 층과 같은 자리에 놓이고 sheet 번호로 구분한다
+    for (const sh of props.sheets ? props.sheets.list : []) {
+      for (let i = 0; i < rows * cols; i++) {
+        const [x, y] = pos(i)
+        const [r, c] = idxOf(i)
+        const text = fmt(sh.values[i])
+        const node = { key: env.key('layer', `${sh.index}/${r},${c}`), kind: 'rect', x, y, w: s, h: s, font: 'mono', fill: text ? 'st:done' : 'cell', text, ...sizeFor(text), sheet: sh.index, ghost: true }
+        if (src.values) node.src = { ...src.values, at: [r, c], layer: sh.index }
+        out.push(node)
+      }
+      out.push({ key: env.key('layertitle', sh.index), kind: 'text', x: Math.max(box.x, x0 - hdr), y: box.y + TITLE_H / 2, text: `[${sh.index}]`, font: 'sans', size: 12, fill: 'muted', sheet: sh.index, ghost: true })
+    }
     return out
   },
 }

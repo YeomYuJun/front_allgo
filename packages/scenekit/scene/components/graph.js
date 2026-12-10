@@ -5,9 +5,11 @@
 
 import { fmt, TITLE_H } from '../text.js'
 import { keyOf } from '../../trace/state.js'
-import { COMMON_OPTIONS, BindError, asBindResult, need, resolveCommon, srcOf, titleNodes, emptyNode, refsAt, refsReader } from '../common.js'
+import { COMMON_OPTIONS, DEPTH_OPTIONS, BindError, asBindResult, need, resolveCommon, resolveHeight, heightsOf, srcOf, titleNodes, emptyNode, refsAt, refsReader } from '../common.js'
 
 const { title, area, marks, markers, ramp } = COMMON_OPTIONS
+// 가장 높은 노드가 떠오르는 높이(px)
+const LIFT_MAX = 72
 
 /* 노드 원 하나의 채움과 외곽선. tag 가 없으면 cell 채움에 muted 외곽선 */
 export function circleStyle(tag, rampT) {
@@ -108,7 +110,7 @@ export default {
   legacyType: 'graph',
   area: 'main',
   weight: 3,
-  options: { title, area, marks, markers, ramp, edges: 'path', adj: 'path', directed: 'boolean', nodeLabels: 'path' },
+  options: { title, area, marks, markers, ramp, edges: 'path', adj: 'path', directed: 'boolean', nodeLabels: 'path', ...DEPTH_OPTIONS },
 
   fromValues(ref, opts, read) {
     return asBindResult(() => {
@@ -137,7 +139,11 @@ export default {
         flatten: (v) => (Array.isArray(v) && v.length === n && !v.some(Array.isArray) ? v : null),
       })
       markEdges(read, o, edges, directed)
+      // 높이: height 옵션, 없으면 ramp. 노드와 그 노드에 닿는 간선 끝이 함께 떠오른다
+      const flatten = (v) => (Array.isArray(v) && v.length === n && !v.some(Array.isArray) ? v : null)
+      const heights = resolveHeight(read, o, flatten, () => (common.ramp ? heightsOf(common.ramp) : null))
       return {
+        heights,
         title: common.title ?? ref,
         ids: refs ? refs.ids.map((id) => `o${id}`) : values.map((_, i) => String(i)),
         values: values.slice(),
@@ -166,7 +172,7 @@ export default {
       labels: keys.map((k) => (state.dist.has(k) ? state.dist.get(k) : null)),
       edges, directed: !!decl.directed,
       tags: keys.map((k) => state.nodes.get(k).tag || (k === cur ? 'active' : state.visited.has(k) ? 'done' : null)),
-      markers: [], ramp: null,
+      markers: [], ramp: null, heights: null,
       src: { values: { view: decl.id }, labels: { view: decl.id }, edges: { view: decl.id }, ramp: null },
     }
   },
@@ -189,6 +195,8 @@ export default {
       return [area.x + pad + p.x * Math.max(0, area.w - 2 * pad), area.y + pad + p.y * Math.max(0, area.h - 2 * pad)]
     }
     const src = props.src || {}
+    const liftOf = (i) => (props.heights ? props.heights[i] * LIFT_MAX : 0)
+    const up = (node, i, extra = 0) => { const h = liftOf(i); if (h > 0) node.lift = h + extra; return node }
 
     props.edges.forEach((e) => {
       const [ax, ay] = at(e.u), [bx, by] = at(e.v)
@@ -201,10 +209,13 @@ export default {
       }
       if (e.tag) edge.tag = e.tag
       if (src.edges) edge.src = { ...src.edges, at: [e.u, e.v] }
+      if (liftOf(e.u) > 0 || liftOf(e.v) > 0) { edge.lift1 = liftOf(e.u); edge.lift2 = liftOf(e.v) }
       out.push(edge)
       if (e.w !== null && d > 3 * r) {
         const w = { key: env.key('weight', id), kind: 'text', x: (ax + bx) / 2 - uy * 9, y: (ay + by) / 2 + ux * 9, text: fmt(e.w), font: 'mono', size: 11, align: 'center', fill: 'muted', z: 1 }
         if (src.edges) w.src = { ...src.edges, at: [e.u, e.v] }
+        const mid = (liftOf(e.u) + liftOf(e.v)) / 2
+        if (mid > 0) w.lift = mid
         out.push(w)
       }
     })
@@ -216,18 +227,18 @@ export default {
       const node = { key: env.key('node', id), kind: 'circle', cx, cy, r, ...circleStyle(tag, props.ramp ? props.ramp[i] : null), text: fmt(props.values[i]), font: 'mono', z: 2 }
       if (tag) node.tag = tag
       if (src.values) node.src = { ...src.values, at: i }
-      out.push(node)
+      out.push(up(node, i))
       const lab = props.labels ? fmt(props.labels[i]) : ''
       if (lab) {
         const t = { key: env.key('label', id), kind: 'text', x: cx, y: cy - r - 8, text: lab, font: 'mono', size: 11, align: 'center', fill: 'muted', z: 3 }
         if (src.labels) t.src = { ...src.labels, at: i }
-        out.push(t)
+        out.push(up(t, i))
       }
     }
 
     props.markers.forEach((m, j) => {
       const [cx, cy] = at(m.at)
-      out.push({ key: env.key('marker', j), kind: 'text', x: cx + r + 2, y: cy - r, text: m.text, font: 'sans', size: 10, fill: 'accent', z: 4 })
+      out.push(up({ key: env.key('marker', j), kind: 'text', x: cx + r + 2, y: cy - r, text: m.text, font: 'sans', size: 10, fill: 'accent', z: 4 }, m.at))
     })
     return out
   },

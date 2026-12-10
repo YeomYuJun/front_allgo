@@ -42,7 +42,7 @@ export function createStage(canvas, opts = {}) {
   const spin = opts.maxAzimuth ?? 1.2
   controls.minAzimuthAngle = -spin
   controls.maxAzimuthAngle = spin
-  controls.minPolarAngle = Math.PI / 2 - 0.75
+  controls.minPolarAngle = Math.PI / 2 - (opts.maxPolar ?? 0.75)
   controls.maxPolarAngle = Math.PI / 2 + 0.75
 
   const panels = []
@@ -52,7 +52,30 @@ export function createStage(canvas, opts = {}) {
   let W = 0, H = 0
   let dirty = true, alive = true, raf = null, last = 0
   let driver = null
+  // 카메라가 다 담아야 하는 범위({ width, height, depth, yaw, pitch, margin }, 장면 단위). 있으면 화면 비율이 바뀔 때 거리를 다시 잡는다
+  let frame = null
   const reduced = !!opts.reducedMotion
+
+  /* frame 의 범위가 화면에 다 들어오는 거리로 카메라를 옮긴다. resetDir 이면 방향도 frame 의 yaw, pitch 로 되돌린다 */
+  function applyFrame(resetDir) {
+    if (!frame || !W || !H) return
+    camera.fov = baseFov
+    const t = Math.tan((baseFov * Math.PI) / 360)
+    const d = Math.max(frame.height / 2 / t, frame.width / 2 / (t * camera.aspect)) * (frame.margin ?? 1.12) + (frame.depth || 0)
+    const dir = new THREE.Vector3()
+    if (resetDir) {
+      const y = frame.yaw ?? 0, p = frame.pitch ?? 0
+      dir.set(Math.sin(-y) * Math.cos(p), Math.sin(p), Math.cos(-y) * Math.cos(p))
+      controls.target.set(0, 0, 0)
+    } else dir.copy(camera.position).sub(controls.target).normalize()
+    camera.position.copy(controls.target).addScaledVector(dir, d)
+    controls.minDistance = d * 0.3
+    controls.maxDistance = d * 2.5
+    camera.near = d / 60
+    camera.far = d * 30
+    camera.updateProjectionMatrix()
+    dirty = true
+  }
 
   function resize(force = false) {
     const w = canvas.clientWidth, h = canvas.clientHeight
@@ -61,6 +84,7 @@ export function createStage(canvas, opts = {}) {
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
     renderer.setSize(w, h, false)
     camera.aspect = w / h
+    if (frame) { applyFrame(false); return }
     // 가로가 좁으면 세로 화각을 넓혀 fitAspect 비율의 화면에서 보이던 가로 범위가 그대로 보이게 한다
     const widen = Math.max(1, fitAspect / camera.aspect)
     camera.fov = (Math.atan(Math.tan((baseFov * Math.PI) / 360) * widen) * 360) / Math.PI
@@ -195,6 +219,8 @@ export function createStage(canvas, opts = {}) {
       dirty = true
     },
     size() { return { W, H } },
+    /* 카메라가 담을 범위를 정한다. reset 이면 보는 방향도 처음 값으로 되돌린다 */
+    setFrame(spec, { reset = true } = {}) { frame = spec; applyFrame(reset) },
     /* 그린 뒤에 부를 함수(히트 테스트 좌표 맞춤 등) */
     onAfterRender(fn) { afterRender.push(fn); return () => { const i = afterRender.indexOf(fn); if (i >= 0) afterRender.splice(i, 1) } },
     /* 그리기를 맡을 함수. null 이면 무대가 직접 그린다 */

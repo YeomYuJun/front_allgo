@@ -206,6 +206,10 @@ const JUDGE_LABEL = { exact: '출력 문자열 일치', token: '공백으로 나
 const canvasRef = ref(null)
 const sample = ref(0)
 const speed = ref(6)
+// 재생 화면의 보기 방식과 높이 배수. 키트 기록이고 WebGL2 가 되면 3차원 무대로 그린다
+const viewMode = ref('3d')
+const viewDepth = ref(1)
+const viewKind = ref('')
 const stat = ref({})
 const playing = ref(false)
 const expanded = ref(false)
@@ -274,8 +278,11 @@ async function runInputFromExtras(input) {
   await runCustomInput()
 }
 
+watch(viewMode, (v) => { if (renderer) renderer.setMode(v) })
+watch(viewDepth, (v) => { if (renderer) renderer.setDepth(v) })
+
 function mountLab(el) {
-  renderer = createAutoRenderer(RENDERER_SETTING)
+  renderer = createAutoRenderer(RENDERER_SETTING, { mode: viewMode.value, depth: viewDepth.value })
   lab = createFrameLab(el, {
     renderer,
     speed: speed.value,
@@ -283,6 +290,7 @@ function mountLab(el) {
     onStat: (s) => {
       stat.value = s
       playing.value = !!(lab && lab.isPlaying())
+      viewKind.value = renderer ? renderer.current() : ''
       if (s.phase === 'done' && s.total > 0) pipe.reportReplay('completed')
     },
   })
@@ -293,6 +301,7 @@ function mountLab(el) {
 
 function unmountLab() {
   if (lab) lab.dispose()
+  if (renderer) renderer.dispose()
   lab = null
   renderer = null
   labRef.value = null
@@ -756,6 +765,19 @@ onBeforeUnmount(() => {
                 </div>
               </template>
             </Transport>
+            <div v-if="canReplay && (viewKind === 'stage' || viewKind === 'kit')" class="ap-view">
+              <label>보기
+                <select v-model="viewMode" aria-label="보기 방식">
+                  <option value="3d">3차원</option>
+                  <option value="2d">2차원</option>
+                </select>
+              </label>
+              <label v-if="viewKind === 'stage'">높이
+                <input v-model.number="viewDepth" type="range" min="0" max="2" step="0.05" aria-label="높이 배수" />
+              </label>
+              <button v-if="viewKind === 'stage'" type="button" class="ap-link" @click="rendererRef && rendererRef.resetView()">처음 방향</button>
+              <span v-if="viewKind === 'stage'" class="ap-viewhint">끌어서 돌리기 · 휠로 확대 · 오른쪽 단추로 옮기기 · 층을 누르면 앞으로</span>
+            </div>
             <p v-if="canReplay" class="ap-keys">Space 재생/정지 · ← → 한 프레임 · R 처음으로 · F 크게 보기</p>
             <AiExtras v-if="canReplay" :S="S" :lab="labRef" :renderer="rendererRef" :canvas="canvasRef" :stat="stat" :run-input="runInputFromExtras" :envelope="replayList[sample] || null" />
           </div>
@@ -1029,6 +1051,10 @@ onBeforeUnmount(() => {
 
 /* 캔버스 높이는 창 높이를 따른다. 낮은 창에서도 캔버스와 재생 조작이 한 화면에 들어온다 */
 .ap-vp :deep(.vp-canvas){height:clamp(320px,calc(100vh - 300px),480px);}
+.ap-view{display:flex;align-items:center;flex-wrap:wrap;gap:6px 14px;margin-top:8px;font-size:12.5px;color:var(--fg-dim);}
+.ap-view label{display:flex;align-items:center;gap:6px;}
+.ap-view select{font:inherit;color:var(--fg);background:var(--canvas-cell);border:1px solid var(--line-2);border-radius:6px;padding:3px 8px;}
+.ap-viewhint{color:var(--fg-mute);}
 .ap-vp.big :deep(.vp-canvas){height:clamp(360px,calc(100vh - 240px),680px);}
 .ap-keys{margin:0;padding:0 18px 12px;font-size:12px;color:var(--fg-mute);background:var(--panel);}
 /* 제목은 항상 두 줄 높이를 차지하고 넘치면 말줄임한다. 프레임마다 문장 길이가 달라도 캔버스 위치가 바뀌지 않는다 */

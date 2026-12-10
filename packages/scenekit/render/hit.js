@@ -53,7 +53,7 @@ export function contains(n, x, y) {
 
 /* 점 위의 가장 위 노드. 없으면 null */
 export function hitNode(nodes, x, y) {
-  const ordered = zOrder(nodes.filter((n) => n.src && (n.opacity ?? 1) > 0))
+  const ordered = zOrder(nodes.filter((n) => n.src && !n.ghost && (n.opacity ?? 1) > 0))
   for (let i = ordered.length - 1; i >= 0; i--) if (contains(ordered[i], x, y)) return ordered[i]
   return null
 }

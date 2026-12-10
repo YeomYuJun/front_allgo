@@ -1,4 +1,7 @@
 // 장면 노드 검사. 장면은 키가 있는 노드의 평평한 배열이고 좌표는 캔버스 CSS 픽셀이다.
+// 깊이: lift 는 노드가 놓인 판에서 보는 쪽으로 떠오른 거리(픽셀 단위, 0 이상)다. 선은 양 끝을 lift1, lift2 로, path 는 점마다 lifts 로 준다.
+// face 가 'up' 인 노드의 판은 바닥에 눕는다(판의 법선이 위를 향한다). 없으면 판은 보는 쪽을 향한다.
+// sheet 는 한 구성 줄 안에서 겹쳐 쌓는 판의 번호이고, ghost 인 노드는 깊이를 그리는 렌더러만 그린다(평면 렌더러는 건너뛴다).
 // 색은 이름(bg, cell, wall, fg, muted, accent, st:<tag>, { ramp }, { series })만 받는다.
 
 import { TAGS } from '../trace/schema.js'
@@ -16,7 +19,8 @@ export const SHAPE_FIELDS = {
 }
 
 // 있으면 수여야 하는 필드
-const OPTIONAL_NUMBERS = ['radius', 'size', 'opacity', 'z']
+const OPTIONAL_NUMBERS = ['radius', 'size', 'opacity', 'z', 'lift', 'lift1', 'lift2', 'sheet']
+const LIFTS = ['lift', 'lift1', 'lift2']
 
 export const COLOR_NAMES = ['bg', 'cell', 'wall', 'fg', 'muted', 'accent']
 const TAG_SET = new Set(TAGS)
@@ -62,6 +66,14 @@ export function checkNode(n) {
   }
   for (const f of OPTIONAL_NUMBERS) if (n[f] !== undefined && !num(n[f])) bad('NODE_FIELD', `${f} must be a finite number`)
   if (n.opacity !== undefined && num(n.opacity) && (n.opacity < 0 || n.opacity > 1)) bad('NODE_FIELD', 'opacity must be in 0..1')
+  for (const f of LIFTS) if (num(n[f]) && n[f] < 0) bad('NODE_FIELD', `${f} must be 0 or more`)
+  if (n.lifts !== undefined) {
+    const ok = n.kind === 'path' && Array.isArray(n.lifts) && Array.isArray(n.points) && n.lifts.length === n.points.length && n.lifts.every((v) => num(v) && v >= 0)
+    if (!ok) bad('NODE_FIELD', 'lifts must be one number (0 or more) per point of a path')
+  }
+  if (n.sheet !== undefined && num(n.sheet) && (!Number.isInteger(n.sheet) || n.sheet < 0)) bad('NODE_FIELD', 'sheet must be an integer, 0 or more')
+  if (n.ghost !== undefined && typeof n.ghost !== 'boolean') bad('NODE_FIELD', 'ghost must be a boolean')
+  if (n.face !== undefined && n.face !== 'up') bad('NODE_FIELD', "face must be 'up'")
   for (const f of ['fill', 'stroke']) if (n[f] !== undefined && n[f] !== null && !isColorName(n[f])) bad('NODE_COLOR', `${f} is not a color name`)
   if (n.text !== undefined && n.text !== null && typeof n.text !== 'string') bad('NODE_FIELD', 'text must be a string')
   if (n.kind === 'text' && typeof n.text !== 'string') bad('NODE_FIELD', 'text node needs text')
@@ -77,6 +89,7 @@ export function checkNode(n) {
 export const NODE_FIELDS = [
   'key', 'kind', 'x', 'y', 'w', 'h', 'radius', 'cx', 'cy', 'r', 'x1', 'y1', 'x2', 'y2', 'points', 'closed',
   'fill', 'stroke', 'dash', 'opacity', 'text', 'font', 'size', 'align', 'tag', 'z', 'src',
+  'lift', 'lift1', 'lift2', 'lifts',
 ]
 
 /* 노드 객체에서 NODE_FIELDS 만 남긴 새 객체(값이 undefined 인 필드도 뺀다) */

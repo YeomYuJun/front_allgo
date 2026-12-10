@@ -112,7 +112,9 @@ export function countTextShapeOverlaps(nodes) {
 }
 
 /* outside: 캔버스 밖 노드 수. overlaps: 글자끼리 겹친 쌍 + 글자가 원·선을 덮는 쌍. textText, textShape 는 그 둘 */
-export function sceneMetrics(nodes, W, H) {
+export function sceneMetrics(all, W, H) {
+  // ghost 노드는 평면에 그리지 않으므로 세지 않는다
+  const nodes = all.filter((n) => !n.ghost)
   const textText = countTextOverlaps(nodes)
   const textShape = countTextShapeOverlaps(nodes)
   return { outside: countOutside(nodes, W, H), overlaps: textText + textShape, textText, textShape }

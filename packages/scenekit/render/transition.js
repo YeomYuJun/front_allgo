@@ -7,6 +7,8 @@ export const MIN_INTERVAL_MS = 80
 export const MAX_STEP = 2
 
 const NUMERIC = ['x', 'y', 'w', 'h', 'radius', 'cx', 'cy', 'r', 'x1', 'y1', 'x2', 'y2', 'size']
+// 깊이 필드. 한쪽에만 있으면 없는 쪽을 0 으로 보고 보간한다
+const DEPTH = ['lift', 'lift1', 'lift2']
 
 /* 전환 길이(ms). step 은 head 변화량. 0 이면 보간하지 않는다 */
 export function durationFor({ playing, speed, step, reduced }) {
@@ -40,8 +42,12 @@ function between(a, b, t, flashOn) {
   for (const f of NUMERIC) {
     if (typeof a[f] === 'number' && typeof b[f] === 'number') out[f] = lerp(a[f], b[f], t)
   }
+  for (const f of DEPTH) {
+    if (typeof a[f] === 'number' || typeof b[f] === 'number') out[f] = lerp(a[f] || 0, b[f] || 0, t)
+  }
   if (Array.isArray(a.points) && Array.isArray(b.points) && a.points.length === b.points.length) {
     out.points = b.points.map((p, i) => [lerp(a.points[i][0], p[0], t), lerp(a.points[i][1], p[1], t)])
+    if (Array.isArray(a.lifts) || Array.isArray(b.lifts)) out.lifts = b.points.map((_, i) => lerp((a.lifts && a.lifts[i]) || 0, (b.lifts && b.lifts[i]) || 0, t))
   }
   if (isRamp(a.fill) && isRamp(b.fill)) out.fill = { ramp: lerp(a.fill.ramp, b.fill.ramp, t) }
   out.opacity = lerp(a.opacity ?? 1, b.opacity ?? 1, t)

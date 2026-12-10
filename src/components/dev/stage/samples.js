@@ -1,0 +1,264 @@
+// 개발용 무대 확인 예시. 직접 쓴 풀이와 입력, 삽입 목록, 구성 줄이다. 실제 게이트(runKitGate)로 기록을 만든다.
+// afterLine 은 code 배열의 1부터 센 줄 번호다.
+
+const src = (lines) => lines.join('\n')
+
+const MAZE = {
+  id: 'maze',
+  title: '미로 최단 거리(BFS)',
+  note: '벽은 일정한 높이로 서고, 칸은 시작점에서의 거리만큼 떠오릅니다.',
+  input: '6 9\n....#....\n.##.#.##.\n.#..#..#.\n.#.###.#.\n.#.....#.\n...###...\n',
+  code: [
+    "const L = require('fs').readFileSync(0, 'utf8').trim().split('\\n')",
+    "const [R, C] = L[0].split(' ').map(Number)",
+    'const board = L.slice(1, R + 1)',
+    'const dist = Array.from({ length: R }, () => new Array(C).fill(-1))',
+    'const q = [[0, 0]]',
+    'dist[0][0] = 0',
+    'let head = 0',
+    'while (head < q.length) {',
+    '  const [r, c] = q[head++]',
+    '  for (const [dr, dc] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {',
+    '    const nr = r + dr, nc = c + dc',
+    "    if (nr < 0 || nc < 0 || nr >= R || nc >= C || board[nr][nc] === '#' || dist[nr][nc] >= 0) continue",
+    '    dist[nr][nc] = dist[r][c] + 1',
+    '    q.push([nr, nc])',
+    '  }',
+    '}',
+    'console.log(dist[R - 1][C - 1])',
+  ],
+  insertions: [
+    { afterLine: 6, call: "__t.rec({ wall: board.map((row) => row.split('').map((ch) => ch === '#')), dist })" },
+    { afterLine: 9, call: '__t.rec({ cur: [r, c], dist, q: q.slice(head) })' },
+  ],
+  scene: [
+    "kit.grid('dist', { title: '거리', walls: 'wall', ramp: 'dist', marks: [{ tag: 'active', at: 'cur' }, { tag: 'candidate', each: 'q' }] })",
+    "kit.queue('q', { title: '큐' })",
+  ],
+}
+
+const SORT = {
+  id: 'sort',
+  title: '삽입 정렬',
+  note: '칸이 값에 비례해 떠오릅니다. 맞바꾸는 두 칸은 자리를 옮겨 그립니다.',
+  input: '9\n5 2 8 1 9 3 7 4 6\n',
+  code: [
+    "const L = require('fs').readFileSync(0, 'utf8').trim().split('\\n')",
+    "const a = L[1].split(' ').map(Number)",
+    'for (let i = 1; i < a.length; i++) {',
+    '  let j = i',
+    '  while (j > 0 && a[j - 1] > a[j]) {',
+    '    const t = a[j]; a[j] = a[j - 1]; a[j - 1] = t',
+    '    j--',
+    '  }',
+    '}',
+    "console.log(a.join(' '))",
+  ],
+  insertions: [
+    { afterLine: 2, call: '__t.rec({ a })' },
+    { afterLine: 4, call: '__t.rec({ a, i, j })' },
+    { afterLine: 7, call: '__t.rec({ a, i, j })' },
+  ],
+  scene: [
+    "kit.array('a', { title: '배열', marks: [{ tag: 'active', at: 'j' }], pointers: [{ name: 'i', at: 'i' }, { name: 'j', at: 'j' }] })",
+    "kit.vars(['i', 'j'])",
+  ],
+}
+
+const LCS3 = {
+  id: 'lcs3',
+  title: '세 문자열의 최장 공통 부분 수열',
+  note: '축이 셋인 표는 층으로 쌓입니다. 채우는 층이 앞에 오고, 다른 층을 누르면 그 층이 앞으로 옵니다.',
+  input: 'ABCBD\nBDCAB\nBCABD\n',
+  code: [
+    "const [A, B, C] = require('fs').readFileSync(0, 'utf8').trim().split('\\n')",
+    'const dp = Array.from({ length: A.length + 1 }, () => Array.from({ length: B.length + 1 }, () => new Array(C.length + 1).fill(0)))',
+    'for (let i = 1; i <= A.length; i++) {',
+    '  for (let j = 1; j <= B.length; j++) {',
+    '    for (let k = 1; k <= C.length; k++) {',
+    '      if (A[i - 1] === B[j - 1] && B[j - 1] === C[k - 1]) dp[i][j][k] = dp[i - 1][j - 1][k - 1] + 1',
+    '      else dp[i][j][k] = Math.max(dp[i - 1][j][k], dp[i][j - 1][k], dp[i][j][k - 1])',
+    '    }',
+    '  }',
+    '}',
+    'console.log(dp[A.length][B.length][C.length])',
+  ],
+  insertions: [
+    { afterLine: 2, call: '__t.rec({ dp })' },
+    { afterLine: 7, call: '__t.rec({ dp, i, j, k, best: dp[i][j][k] })' },
+  ],
+  scene: [
+    "kit.grid('dp', { title: 'dp[i]', layer: 'i', pointers: [{ name: 'j,k', at: ['j', 'k'] }] })",
+    "kit.vars(['i', 'j', 'k', 'best'])",
+  ],
+}
+
+const DIJKSTRA = {
+  id: 'dijkstra',
+  title: '최단 경로(다익스트라)',
+  note: '노드가 확정된 거리만큼 떠오르고 간선의 두 끝이 그 높이를 따릅니다.',
+  input: '7 10\n0 1 4\n0 2 2\n1 2 1\n1 3 5\n2 3 8\n2 4 10\n3 4 2\n3 5 6\n4 6 3\n5 6 1\n',
+  code: [
+    "const L = require('fs').readFileSync(0, 'utf8').trim().split('\\n')",
+    "const [n, m] = L[0].split(' ').map(Number)",
+    "const edges = L.slice(1, m + 1).map((s) => s.split(' ').map(Number))",
+    'const adj = Array.from({ length: n }, () => [])',
+    'for (const [u, v, w] of edges) { adj[u].push([v, w]); adj[v].push([u, w]) }',
+    'const INF = 1e9',
+    'const dist = new Array(n).fill(INF)',
+    'const done = new Array(n).fill(false)',
+    'dist[0] = 0',
+    'for (let step = 0; step < n; step++) {',
+    '  let u = -1',
+    '  for (let i = 0; i < n; i++) if (!done[i] && (u < 0 || dist[i] < dist[u])) u = i',
+    '  if (u < 0 || dist[u] === INF) break',
+    '  done[u] = true',
+    '  for (const [v, w] of adj[u]) {',
+    '    if (dist[u] + w < dist[v]) {',
+    '      dist[v] = dist[u] + w',
+    '    }',
+    '  }',
+    '}',
+    "console.log(dist.join(' '))",
+  ],
+  insertions: [
+    { afterLine: 9, call: '__t.rec({ edges, shown: dist.map((d) => (d === INF ? null : d)), done })' },
+    { afterLine: 14, call: '__t.rec({ u, done, shown: dist.map((d) => (d === INF ? null : d)) })' },
+    { afterLine: 17, call: '__t.rec({ v, shown: dist.map((d) => (d === INF ? null : d)) })' },
+  ],
+  scene: [
+    "kit.graph('shown', { title: '거리', edges: 'edges', height: 'shown', marks: [{ tag: 'done', mask: 'done' }, { tag: 'active', at: 'u' }, { tag: 'compare', at: 'v' }] })",
+    "kit.array('shown', { title: 'dist', flat: true, marks: [{ tag: 'active', at: 'u' }] })",
+  ],
+}
+
+const SPACE = {
+  id: 'space',
+  title: '공간의 점: 가장 가까운 두 점',
+  note: '점이 [x, y, z] 이면 세 번째 좌표만큼 떠오릅니다. 비교하는 두 점과 지금까지 가장 가까운 쌍을 선분으로 잇습니다.',
+  input: '7\n1 1 0\n6 2 3\n3 5 6\n8 7 1\n2 8 4\n7 5 7\n5 3 5\n',
+  code: [
+    "const L = require('fs').readFileSync(0, 'utf8').trim().split('\\n')",
+    'const n = Number(L[0])',
+    "const pts = L.slice(1, n + 1).map((s) => s.split(' ').map(Number))",
+    'let best = Infinity',
+    'let pair = [[0, 0]]',
+    'for (let i = 0; i < n; i++) {',
+    '  for (let j = i + 1; j < n; j++) {',
+    '    const d = (pts[i][0] - pts[j][0]) ** 2 + (pts[i][1] - pts[j][1]) ** 2 + (pts[i][2] - pts[j][2]) ** 2',
+    '    if (d < best) {',
+    '      best = d',
+    '      pair = [[i, j]]',
+    '    }',
+    '  }',
+    '}',
+    'console.log(best)',
+  ],
+  insertions: [
+    { afterLine: 5, call: '__t.rec({ pts })' },
+    { afterLine: 8, call: '__t.rec({ i, j, pair, d })' },
+    { afterLine: 11, call: '__t.rec({ pair, best })' },
+  ],
+  scene: [
+    "kit.plane('pts', { title: '점', segments: 'pair', marks: [{ tag: 'active', at: 'i' }, { tag: 'compare', at: 'j' }] })",
+    "kit.vars(['i', 'j', 'd', 'best'])",
+  ],
+}
+
+const FIB = {
+  id: 'fib',
+  title: '재귀 호출 트리',
+  note: '평면 구조입니다. 열려 있는 호출만 조금 떠오릅니다.',
+  input: '5\n',
+  code: [
+    "const n = Number(require('fs').readFileSync(0, 'utf8').trim())",
+    'let calls = 0',
+    'function fib(k) {',
+    '  calls++',
+    '  if (k < 2) return k',
+    '  return fib(k - 1) + fib(k - 2)',
+    '}',
+    'console.log(fib(n))',
+  ],
+  insertions: [
+    { afterLine: 2, call: "__t.view('calls', 'tree')" },
+    { afterLine: 3, call: "__t.call('calls', 'fib(' + k + ')')" },
+    { afterLine: 4, call: '__t.rec({ calls })' },
+  ],
+  scene: [
+    "kit.tree('@calls', { title: '호출' })",
+    "kit.vars(['calls'])",
+  ],
+}
+
+const MAGIC = {
+  id: 'magic',
+  title: '마방진 채우기',
+  note: '평면 구조입니다. 판 한 장이 z = 0 에 놓이고, 방금 쓴 칸만 조금 떠오릅니다.',
+  input: '5\n',
+  code: [
+    "const n = Number(require('fs').readFileSync(0, 'utf8').trim())",
+    'const sq = Array.from({ length: n }, () => new Array(n).fill(0))',
+    'let r = 0, c = (n - 1) / 2',
+    'for (let v = 1; v <= n * n; v++) {',
+    '  sq[r][c] = v',
+    '  const nr = (r - 1 + n) % n, nc = (c + 1) % n',
+    '  if (sq[nr][nc] !== 0) { r = (r + 1) % n } else { r = nr; c = nc }',
+    '}',
+    "console.log(sq.map((row) => row.join(' ')).join('\\n'))",
+  ],
+  insertions: [
+    { afterLine: 5, call: '__t.rec({ sq, r, c, v })' },
+  ],
+  scene: [
+    "kit.grid('sq', { title: '마방진', pointers: [{ name: 'r,c', at: ['r', 'c'] }] })",
+    "kit.vars(['v', 'r', 'c'])",
+  ],
+}
+
+const FLOOR = {
+  ...MAZE,
+  id: 'floor',
+  title: '미로 최단 거리(바닥에 눕힌 판)',
+  note: 'floor 옵션으로 판을 바닥에 눕혔습니다. 벽이 위로 서고 거리가 위로 쌓입니다.',
+  scene: [
+    "kit.grid('dist', { title: '거리', floor: true, walls: 'wall', ramp: 'dist', marks: [{ tag: 'active', at: 'cur' }, { tag: 'candidate', each: 'q' }] })",
+    "kit.queue('q', { title: '큐' })",
+  ],
+}
+
+const TOWER = {
+  id: 'tower',
+  title: '여러 층 건물의 최단 거리(3차원 BFS)',
+  note: '층마다 판 하나를 바닥에 눕혀 위로 쌓습니다. 지금 꺼낸 칸의 층이 기준 높이에 옵니다.',
+  input: '3 4 5\n.....\n.##..\n...#.\n.#...\n..#..\n.....\n.##..\n...#.\n#....\n..##.\n.....\n.#...\n',
+  code: [
+    "const L = require('fs').readFileSync(0, 'utf8').trim().split('\\n')",
+    "const [H, R, C] = L[0].split(' ').map(Number)",
+    'const wall = Array.from({ length: H }, (_, h) => Array.from({ length: R }, (_, r) => L[1 + h * R + r].split(\'\').map((ch) => ch === \'#\')))',
+    'const dist = Array.from({ length: H }, () => Array.from({ length: R }, () => new Array(C).fill(-1)))',
+    'const q = [[0, 0, 0]]',
+    'dist[0][0][0] = 0',
+    'let head = 0',
+    'while (head < q.length) {',
+    '  const [h, r, c] = q[head++]',
+    '  for (const [dh, dr, dc] of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]) {',
+    '    const nh = h + dh, nr = r + dr, nc = c + dc',
+    '    if (nh < 0 || nr < 0 || nc < 0 || nh >= H || nr >= R || nc >= C || wall[nh][nr][nc] || dist[nh][nr][nc] >= 0) continue',
+    '    dist[nh][nr][nc] = dist[h][r][c] + 1',
+    '    q.push([nh, nr, nc])',
+    '  }',
+    '}',
+    'console.log(dist[H - 1][R - 1][C - 1])',
+  ],
+  insertions: [
+    { afterLine: 6, call: '__t.rec({ dist })' },
+    { afterLine: 9, call: '__t.rec({ dist, h, r, c, floorWall: wall[h] })' },
+  ],
+  scene: [
+    "kit.grid('dist', { title: '층', floor: true, layer: 'h', walls: 'floorWall', pointers: [{ name: 'r,c', at: ['r', 'c'] }] })",
+    "kit.vars(['h', 'r', 'c'])",
+  ],
+}
+
+export const SAMPLES = [MAZE, FLOOR, TOWER, SORT, LCS3, DIJKSTRA, SPACE, FIB, MAGIC].map((s) => ({ ...s, code: src(s.code) }))

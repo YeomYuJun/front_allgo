@@ -9,6 +9,8 @@ import { getComponent, makeReader, parsePath, PATH_RE } from './registry.js'
 export const MAX_LINES = 8
 export const MAX_STRING = 40
 export const MAX_MARKER_TEXT = 3
+// 모든 구성 요소가 받는 옵션. floor: true 면 그 줄의 판을 바닥에 눕힌다(깊이를 그리는 렌더러에서만 뜻이 있다)
+export const LINE_OPTIONS = { floor: 'boolean' }
 // 첫 인자가 '@<뷰 id>' 이면 삽입 목록의 tree 뷰를 가리킨다
 export const VIEW_REF_RE = /^@[A-Za-z_][A-Za-z0-9_-]{0,39}$/
 
@@ -212,7 +214,7 @@ export function checkComposition(scene, { recNames = new Set(), treeViews = new 
     const argFmt = comp.arg || 'path'
     const argBad = checkFormat(parsed.arg, argFmt, paths)
     if (argBad) { bad('SCENE_OPTION', line, `kit.${parsed.name} first argument ${argBad}`); return }
-    const options = comp.options || {}
+    const options = { ...LINE_OPTIONS, ...(comp.options || {}) }
     let optBad = false
     for (const [key, val] of Object.entries(parsed.opts)) {
       if (!(key in options)) { bad('SCENE_OPTION', line, `kit.${parsed.name} has no option '${key}'`); optBad = true; continue }

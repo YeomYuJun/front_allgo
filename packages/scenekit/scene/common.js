@@ -15,6 +15,9 @@ export const COMMON_OPTIONS = {
   markers: 'markers',
 }
 
+// 깊이 옵션. height: 주 값과 같은 모양의 수(칸마다 떠오르는 높이, 가장 작은 값이 바닥). flat: true 면 깊이를 쓰지 않는다
+export const DEPTH_OPTIONS = { height: 'path', flat: 'boolean' }
+
 // 칸에 외곽선을 긋는 tag(style.js tagStyle 에서 stroke 가 있는 것)
 export const STROKE_TAGS = new Set(['candidate', 'compare', 'path', 'reject'])
 
@@ -132,6 +135,41 @@ export function rampOf(values) {
   if (!fin.length) return values.map(() => null)
   const lo = Math.min(...fin), hi = Math.max(...fin)
   return values.map((v) => (typeof v === 'number' && Number.isFinite(v) ? (hi > lo ? (v - lo) / (hi - lo) : 1) : null))
+}
+
+/* 수 배열을 높이 0..1 로. 유한한 수가 둘 이상의 서로 다른 값이 아니면 null(높이 없음). 수가 아닌 칸은 0 */
+export function heightsOf(values) {
+  const fin = values.filter((v) => typeof v === 'number' && Number.isFinite(v))
+  if (fin.length < 2) return null
+  const lo = Math.min(...fin), hi = Math.max(...fin)
+  if (!(hi > lo)) return null
+  return values.map((v) => (typeof v === 'number' && Number.isFinite(v) ? (v - lo) / (hi - lo) : 0))
+}
+
+/*
+ * 깊이 옵션 해석. 반환은 칸 순서의 높이 0..1 배열 또는 null(평면).
+ * flat 이 true 면 null. height 경로가 있으면 그 값(flatten 으로 칸 순서로 편다), 없으면 fallback() 의 결과.
+ */
+export function resolveHeight(read, opts, flatten, fallback = null) {
+  const o = opts || {}
+  if (o.flat === true) return null
+  if (typeof o.height === 'string') {
+    const flat = flatten(need(read, o.height, ['list', 'table']))
+    if (!flat) throw new BindError('BIND_KIND', o.height, 'height must have the same shape as the main value')
+    return heightsOf(flat)
+  }
+  return fallback ? fallback() : null
+}
+
+/* 값이 모두 수(또는 null)이고 수가 있으면 true. 글자가 섞인 값은 높이로 쓰지 않는다 */
+export function allNumeric(values) {
+  let seen = false
+  for (const v of values) {
+    if (v === null || v === undefined) continue
+    if (typeof v !== 'number') return false
+    seen = true
+  }
+  return seen
 }
 
 /* 칸 글자. chars 이면 정수 값을 그 코드 포인트의 글자로 */

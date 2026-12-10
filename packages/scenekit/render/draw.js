@@ -202,7 +202,8 @@ export function zOrder(nodes) {
   return nodes.map((n, i) => ({ n, i })).sort((a, b) => (a.n.z || 0) - (b.n.z || 0) || a.i - b.i).map((x) => x.n)
 }
 
+/* 평면 그리기. ghost 노드(깊이를 그리는 렌더러만 그리는 것)는 건너뛴다 */
 export function drawScene(ctx, nodes) {
-  for (const n of zOrder(nodes)) drawNode(ctx, n)
+  for (const n of zOrder(nodes)) if (!n.ghost) drawNode(ctx, n)
 }
 

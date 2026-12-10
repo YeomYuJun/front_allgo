@@ -1,18 +1,22 @@
 // array: 가로 칸 배열. 위에 색인, 아래에 포인터. 기존 뷰 array1d 에 대응한다.
-// props: { title, values, tags, pointers, labels, ramp, links, markers, chars, src }
+// props: { title, values, tags, pointers, labels, ramp, links, markers, chars, src, heights(0..1 배열 또는 null) }
+// 깊이: 값이 모두 수이면 칸이 값에 비례해 떠오른다(막대). height 옵션으로 다른 값을 높이로 쓸 수 있다.
 
 import { fmt, TITLE_H } from '../text.js'
 import { sortPointerNames } from '../layoutRules.js'
-import { COMMON_OPTIONS, asBindResult, need, resolveCommon, srcOf, cellText, cellStyle, titleNodes, emptyNode } from '../common.js'
+import { COMMON_OPTIONS, DEPTH_OPTIONS, asBindResult, need, resolveCommon, resolveHeight, heightsOf, allNumeric, srcOf, cellText, cellStyle, titleNodes, emptyNode } from '../common.js'
 
 const PTR_H = 16
+// 깊이를 주는 칸 수의 상한과 가장 높은 칸이 떠오르는 높이(칸 폭에 대한 비율, px 범위)
+const DEPTH_CELLS = 512
+const LIFT_RATIO = 1.6, LIFT_MIN = 18, LIFT_MAX = 84
 
 export default {
   name: 'array',
   legacyType: 'array1d',
   area: 'main',
   weight: 1,
-  options: { ...COMMON_OPTIONS, chars: 'boolean' },
+  options: { ...COMMON_OPTIONS, chars: 'boolean', ...DEPTH_OPTIONS },
 
   // 제목, 색인 줄, 칸(최대 52), 포인터 두 줄까지의 높이
   cap() { return TITLE_H + 16 + 52 + 2 * PTR_H + 8 },
@@ -28,11 +32,15 @@ export default {
         toIndex: (v) => (typeof v === 'number' ? v : -1),
         flatten: (v) => (Array.isArray(v) && v.length === n && !v.some(Array.isArray) ? v : null),
       })
+      const flatten = (v) => (Array.isArray(v) && v.length === n && !v.some(Array.isArray) ? v : null)
+      const chars = !!(opts && opts.chars)
+      const heights = n <= DEPTH_CELLS ? resolveHeight(read, opts, flatten, () => (!chars && allNumeric(values) ? heightsOf(values) : null)) : null
       return {
         ...common,
         title: common.title ?? ref,
         values: values.slice(),
-        chars: !!(opts && opts.chars),
+        heights,
+        chars,
         src: { ...common.src, values: srcOf(ref) },
       }
     })
@@ -46,7 +54,7 @@ export default {
       values: state.values.slice(0, n),
       tags: state.tags.slice(0, n),
       pointers: names.map((name) => ({ name, at: state.pointers[name], src: { view: decl.id } })),
-      labels: null, ramp: null, links: [], markers: [], chars: false,
+      labels: null, ramp: null, links: [], markers: [], chars: false, heights: null,
       src: { values: { view: decl.id }, labels: null, ramp: null },
     }
   },
@@ -73,18 +81,21 @@ export default {
     const src = props.src || {}
     const at = (i) => (src.values ? { ...src.values, at: i } : undefined)
     const center = (i) => [x0 + (i + 0.5) * cw, y0 + ch / 2]
+    const liftMax = Math.max(LIFT_MIN, Math.min(LIFT_MAX, cw * LIFT_RATIO))
+    const liftOf = (i) => (props.heights ? props.heights[i] * liftMax : 0)
+    const up = (node, i, extra = 0) => { const h = liftOf(i); if (h > 0) node.lift = h + extra; return node }
 
     for (let i = 0; i < n; i++) {
       const x = x0 + i * cw
       const tag = props.tags ? props.tags[i] : null
       const node = {
         key: env.key('cell', i), kind: 'rect', x, y: y0, w: cw - gap, h: ch,
-        ...cellStyle(tag, props.ramp ? props.ramp[i] : null),
+        ...cellStyle(tag, props.ramp ? props.ramp[i] : props.heights ? props.heights[i] * 0.8 : null),
         text: cellText(props.values[i], props.chars), font: 'mono',
       }
       if (tag) node.tag = tag
       if (at(i)) node.src = at(i)
-      out.push(node)
+      out.push(up(node, i))
       if (idxH && (cw >= 26 || i % Math.ceil(26 / cw) === 0)) {
         out.push({ key: env.key('idx', i), kind: 'text', x: x + cw / 2, y: area.y + 8, text: String(i), size: 11, align: 'center', fill: 'muted' })
       }
@@ -93,7 +104,7 @@ export default {
         if (t) {
           const lab = { key: env.key('label', i), kind: 'text', x: x + 3, y: y0 + 7, text: t, size: 9, fill: 'muted', z: 1 }
           if (src.labels) lab.src = { ...src.labels, at: i }
-          out.push(lab)
+          out.push(up(lab, i, 0.5))
         }
       }
     }
@@ -119,12 +130,14 @@ export default {
       const d = Math.hypot(bx - ax, by - ay) || 1
       const cut = Math.min(cw * 0.3, d / 3)
       const ux = (bx - ax) / d, uy = (by - ay) / d
-      out.push({ key: env.key('link', j), kind: 'arrow', x1: ax + ux * cut, y1: ay + uy * cut, x2: bx - ux * cut, y2: by - uy * cut, stroke: 'accent', size: 1.5, z: 2 })
+      const link = { key: env.key('link', j), kind: 'arrow', x1: ax + ux * cut, y1: ay + uy * cut, x2: bx - ux * cut, y2: by - uy * cut, stroke: 'accent', size: 1.5, z: 2 }
+      if (liftOf(l.from) > 0 || liftOf(l.to) > 0) { link.lift1 = liftOf(l.from) + 1; link.lift2 = liftOf(l.to) + 1 }
+      out.push(link)
     })
 
     props.markers.forEach((m, j) => {
       const x = x0 + m.at * cw
-      out.push({ key: env.key('marker', j), kind: 'text', x: x + cw - gap - 3, y: y0 + 7, text: m.text, font: 'sans', size: 10, align: 'right', fill: 'accent', z: 3 })
+      out.push(up({ key: env.key('marker', j), kind: 'text', x: x + cw - gap - 3, y: y0 + 7, text: m.text, font: 'sans', size: 10, align: 'right', fill: 'accent', z: 3 }, m.at, 1))
     })
     return out
   },

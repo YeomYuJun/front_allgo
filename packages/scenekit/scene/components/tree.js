@@ -7,10 +7,12 @@
 // 배치는 traceViews/tree.js 와 같다: 잎 순서대로 x, 부모는 자식들 가운데, 깊이별 y.
 
 import { fmt, TITLE_H } from '../text.js'
-import { COMMON_OPTIONS, BindError, asBindResult, need, resolveCommon, srcOf, titleNodes, emptyNode, refsAt, refsReader } from '../common.js'
+import { COMMON_OPTIONS, DEPTH_OPTIONS, BindError, asBindResult, need, resolveCommon, resolveHeight, srcOf, titleNodes, emptyNode, refsAt, refsReader } from '../common.js'
 import { circleStyle, edgeStyle } from './graph.js'
 
 const { title, area, marks, markers } = COMMON_OPTIONS
+// 가장 높은 노드가 떠오르는 높이(px)
+const LIFT_MAX = 72
 // 이웃한 잎 사이와 깊이 사이 간격의 상한(px)
 const SPAN_X = 84, SPAN_Y = 92
 
@@ -60,7 +62,7 @@ function fromTreeState(title, state, src) {
       if (state.callStack.includes(k)) return 'candidate'
       return nd.exited ? 'done' : null
     }),
-    empties: null,
+    empties: null, heights: null,
     markers: [],
     src: { values: src, labels: src, parents: null },
   }
@@ -122,7 +124,7 @@ export default {
   area: 'main',
   weight: 3,
   arg: { oneOf: ['path', 'viewRef'] },
-  options: { title, area, marks, markers, heapArray: 'boolean', values: 'path', empty: 'number', leaves: { oneOf: ['path', 'number'] } },
+  options: { title, area, marks, markers, heapArray: 'boolean', values: 'path', empty: 'number', leaves: { oneOf: ['path', 'number'] }, ...DEPTH_OPTIONS },
 
   fromValues(ref, opts, read, ctx) {
     return asBindResult(() => {
@@ -150,6 +152,7 @@ export default {
           parents: refs.parent.slice(),
           values: refs.nodes.slice(),
           labels: null, empties: null,
+          heights: resolveHeight(read, o, (v) => (Array.isArray(v) && v.length === refs.ids.length && !v.some(Array.isArray) ? v : null)),
           tags: common.tags, markers: common.markers,
           src: { values: srcOf(ref), labels: null, parents: srcOf(ref) },
         }
@@ -177,6 +180,7 @@ export default {
         values: heap ? main.slice() : main.map((_, i) => i),
         labels: extra ? extra.slice() : null,
         empties: mergeEmpty(emptyOf(heap ? main : extra, o.empty), heap ? emptyByLeaves(n, leavesOf(read, o.leaves)) : null),
+        heights: resolveHeight(read, o, (v) => (Array.isArray(v) && v.length === n && !v.some(Array.isArray) ? v : null)),
         tags: common.tags,
         markers: common.markers,
         src: { values: heap ? srcOf(ref) : null, labels: srcOf(o.values), parents: heap ? null : srcOf(ref) },
@@ -210,6 +214,8 @@ export default {
     }
     const hasKid = new Set(props.parents.filter((p, i) => Number.isInteger(p) && p >= 0 && p < n && p !== i))
     const src = props.src || {}
+    const liftOf = (i) => (props.heights ? props.heights[i] * LIFT_MAX : 0)
+    const up = (node, i, extra = 0) => { const h = liftOf(i); if (h > 0) node.lift = h + extra; return node }
 
     props.parents.forEach((p, i) => {
       if (!Number.isInteger(p) || p < 0 || p >= n || p === i) return
@@ -219,6 +225,7 @@ export default {
       const edge = { key: env.key('edge', props.ids[i]), kind: 'line', x1: ax + ux * r, y1: ay + uy * r, x2: bx - ux * r, y2: by - uy * r, ...edgeStyle(null) }
       if (props.empties && props.empties[i]) edge.dash = true
       if (src.parents) edge.src = { ...src.parents, at: i }
+      if (liftOf(p) > 0 || liftOf(i) > 0) { edge.lift1 = liftOf(p); edge.lift2 = liftOf(i) }
       out.push(edge)
     })
 
@@ -245,9 +252,9 @@ export default {
         })
         const above = crowded ? null : { key: env.key('name', id), kind: 'text', x: cx, y: cy - r - 7, text: inside.length > 16 ? `${inside.slice(0, 14)}..` : inside, font: 'mono', size: 10, align: 'center', fill: tag ? `st:${tag}` : 'muted', z: 3 }
         if (above && s) above.src = { ...s, at: i }
-        if (above) out.push(above)
+        if (above) out.push(up(above, i))
       }
-      out.push(node)
+      out.push(up(node, i))
       const lab = props.labels && !empty ? fmt(props.labels[i]) : ''
       if (lab && r >= 6) {
         // 자식이 있는 노드의 값은 아래로 내려가는 간선과 겹치므로 원의 오른쪽 위에, 잎의 값은 원 아래에 쓴다
@@ -255,13 +262,13 @@ export default {
           ? { key: env.key('label', id), kind: 'text', x: cx + r + 4, y: cy - r * 0.6, text: lab, font: 'mono', size: 11, fill: 'fg', z: 3 }
           : { key: env.key('label', id), kind: 'text', x: cx, y: cy + r + 8, text: lab, font: 'mono', size: 11, align: 'center', fill: 'fg', z: 3 }
         if (src.labels) t.src = { ...src.labels, at: i }
-        out.push(t)
+        out.push(up(t, i))
       }
     }
 
     props.markers.forEach((m, j) => {
       const [cx, cy] = at(m.at)
-      out.push({ key: env.key('marker', j), kind: 'text', x: cx + r + 2, y: cy - r, text: m.text, font: 'sans', size: 10, fill: 'accent', z: 4 })
+      out.push(up({ key: env.key('marker', j), kind: 'text', x: cx + r + 2, y: cy - r, text: m.text, font: 'sans', size: 10, fill: 'accent', z: 4 }, m.at))
     })
     return out
   },

@@ -1,7 +1,7 @@
 // 연출 계층: 장(구성 notes 마다 그 줄을 처음 지나는 프레임에서 시작)과 초점(프레임이 바꾼 이름을 읽는 구성 줄만 진하게).
 // 설정은 setDirect 로 받는다(기본 off). directSetting 은 환경 값과 주소의 ?direct= 로 설정 이름을 정하는 도우미다.
 
-import { parseLine, checkFormat } from './compose.js'
+import { parseLine, checkFormat, LINE_OPTIONS } from './compose.js'
 import { getComponent } from './registry.js'
 
 export const DIRECT = ['off', 'on']
@@ -61,7 +61,7 @@ export function lineRefs(scene) {
     if (!comp) continue
     const paths = []
     checkFormat(p.arg, comp.arg || 'path', paths)
-    const options = comp.options || {}
+    const options = { ...LINE_OPTIONS, ...(comp.options || {}) }
     for (const [key, val] of Object.entries(p.opts || {})) if (key in options) checkFormat(val, options[key], paths)
     const names = new Set(paths.map((s) => String(s).match(/^[A-Za-z_][A-Za-z0-9_]*/)?.[0]).filter(Boolean))
     const views = new Set(typeof p.arg === 'string' && VIEW_REF_RE.test(p.arg) ? [p.arg.slice(1)] : [])

@@ -1,10 +1,11 @@
 // plane: 좌표평면의 점, 선분, 다각형. 축과 눈금을 그리고 x, y 축척을 같게 둔다. 대응하는 기존 뷰는 없다.
 // 첫 인자: 점의 경로(table 의 [x, y] 행 또는 x, y 필드 records). segments 는 점 색인 쌍 table, polygon 은 점 색인 list,
 // polylines 는 점 색인 list 경로의 배열(각각 열린 꺾은선).
-// props: { title, xs, ys, tags, labels, markers, segments, polygon, polylines: [{ points, src }], src }
+// props: { title, xs, ys, zs(점마다 세 번째 좌표 또는 null), tags, labels, markers, segments, polygon, polylines: [{ points, src }], src }
+// 깊이: 점이 [x, y, z] 행이거나 x, y, z 필드 records 이거나 height 옵션이 있으면 점이 z 만큼 떠오른다(x, y 와 같은 축척).
 
 import { fmt, TITLE_H } from '../text.js'
-import { COMMON_OPTIONS, BindError, asBindResult, need, resolveCommon, srcOf, titleNodes, emptyNode } from '../common.js'
+import { COMMON_OPTIONS, DEPTH_OPTIONS, BindError, asBindResult, need, resolveCommon, srcOf, titleNodes, emptyNode } from '../common.js'
 
 const { title, area, marks, markers, labels } = COMMON_OPTIONS
 
@@ -20,6 +21,13 @@ export function toPoints(v) {
     else return null
   }
   return [xs, ys]
+}
+
+/* 점 값의 세 번째 좌표(행의 2번 칸 또는 z 필드). 유한한 수가 하나도 없으면 null */
+export function toDepths(v) {
+  if (!Array.isArray(v)) return null
+  const zs = v.map((p) => (Array.isArray(p) ? p[2] : p && typeof p === 'object' ? p.z : null)).map((z) => (fin(z) ? z : null))
+  return zs.some((z) => z !== null) ? zs : null
 }
 
 /* 데이터 축 범위. 점이 없으면 -1..1, 폭이 0 인 축은 값 +-1 */
@@ -58,12 +66,13 @@ export default {
   legacyType: null,
   area: 'main',
   weight: 3,
-  options: { title, area, marks, markers, labels, segments: 'path', polygon: 'path', polylines: { list: 'path' } },
+  options: { title, area, marks, markers, labels, segments: 'path', polygon: 'path', polylines: { list: 'path' }, ...DEPTH_OPTIONS },
 
   fromValues(ref, opts, read) {
     return asBindResult(() => {
       const o = opts || {}
-      const pts = toPoints(need(read, ref, ['table', 'records', 'list']))
+      const raw = need(read, ref, ['table', 'records', 'list'])
+      const pts = toPoints(raw)
       if (!pts) throw new BindError('BIND_KIND', ref, `${ref} must be [x, y] rows or records with x and y`)
       const [xs, ys] = pts
       const n = xs.length
@@ -84,9 +93,18 @@ export default {
         points: need(read, p, ['list']).filter((i) => Number.isInteger(i) && i >= 0 && i < n),
         src: srcOf(p),
       }))
+      // 세 번째 좌표: height 경로(점마다 수 하나), 없으면 점 값의 z
+      let zs = null
+      if (o.flat !== true) {
+        if (typeof o.height === 'string') {
+          const h = need(read, o.height, ['list'])
+          if (h.length !== n) throw new BindError('BIND_KIND', o.height, 'height must have one entry per point')
+          zs = h.map((z) => (fin(z) ? z : null))
+        } else zs = toDepths(raw)
+      }
       return {
         title: common.title ?? ref,
-        xs, ys,
+        xs, ys, zs,
         tags: common.tags, labels: common.labels, markers: common.markers,
         segments, polygon, polylines,
         src: { values: srcOf(ref), labels: common.src.labels, segments: srcOf(o.segments), polygon: srcOf(o.polygon) },
@@ -96,7 +114,11 @@ export default {
 
   fromLegacy() { return null },
 
-  layout(props) { return dataRange(props.xs, props.ys) },
+  layout(props) {
+    const fz = (props.zs || []).filter(fin)
+    const range = dataRange(props.xs, props.ys)
+    return fz.length ? { ...range, zmin: Math.min(...fz), zmax: Math.max(...fz) } : range
+  },
 
   build(props, box, env) {
     const out = titleNodes(props, box, env)
@@ -141,23 +163,42 @@ export default {
 
     const src = props.src || {}
     const ok = (i) => fin(props.xs[i]) && fin(props.ys[i])
+    // 점 i 가 떠오르는 높이(px). 가장 낮은 z 가 바닥이고 x, y 와 같은 축척을 쓰되 평면 한 변의 0.8 배를 넘지 않게 줄인다
+    const zs = props.zs, fz = zs ? zs.filter(fin) : []
+    const zmin = fin(L.zmin) && fin(L.zmax) && L.zmax > L.zmin ? L.zmin : fz.length ? Math.min(...fz) : 0
+    const zmax = fin(L.zmin) && fin(L.zmax) && L.zmax > L.zmin ? L.zmax : fz.length ? Math.max(...fz) : 0
+    const zs1 = zmax > zmin ? Math.min(s, (Math.min(iw, ih) * 0.8) / (zmax - zmin)) : 0
+    const liftOf = (i) => (zs && fin(zs[i]) && zs1 ? Math.max(0, (zs[i] - zmin) * zs1) : 0)
+    const up = (node, i) => { const h = liftOf(i); if (h > 0) node.lift = h; return node }
+    if (zs1) {
+      // z 축: 두 축이 만나는 자리에서 보는 쪽으로 뻗는다. 눈금은 x, y 와 같은 간격이다
+      const top = (zmax - zmin) * zs1
+      out.push({ key: env.key('axis', 'z'), kind: 'line', x1: ay, y1: ax, x2: ay, y2: ax, lift1: 0, lift2: top, stroke: 'muted', size: 1 })
+      for (const v of ticks(zmin, zmax, niceStep(zmax - zmin))) {
+        const h = (v - zmin) * zs1
+        if (h <= 0) continue
+        out.push({ key: env.key('znum', v), kind: 'text', x: ay - 6, y: ax + 6, text: fmt(v), size: 10, align: 'right', fill: 'muted', lift: h })
+      }
+    }
+    const liftsOf = (node, idx) => { if (zs1 && idx.some((i) => liftOf(i) > 0)) node.lifts = idx.map(liftOf); return node }
     if (props.polygon && props.polygon.filter(ok).length >= 2) {
       const ring = props.polygon.filter(ok)
       const poly = { key: env.key('polygon', 0), kind: 'path', points: ring.map((i) => [X(props.xs[i]), Y(props.ys[i])]), closed: ring.length >= 3, stroke: 'accent', size: 2, z: 1 }
       if (src.polygon) poly.src = { ...src.polygon, at: null }
-      out.push(poly)
+      out.push(liftsOf(poly, ring))
     }
     ;(props.polylines || []).forEach((pl, j) => {
       const pts = pl.points.filter(ok)
       if (pts.length < 2) return
       const line = { key: env.key('polyline', j), kind: 'path', points: pts.map((i) => [X(props.xs[i]), Y(props.ys[i])]), closed: false, stroke: j ? { series: j + 2 } : 'accent', size: 2, z: 1 }
       if (pl.src) line.src = { ...pl.src, at: null }
-      out.push(line)
+      out.push(liftsOf(line, pts))
     })
     props.segments.forEach(([a, b]) => {
       if (!ok(a) || !ok(b)) return
       const seg = { key: env.key('seg', `${a}-${b}`), kind: 'line', x1: X(props.xs[a]), y1: Y(props.ys[a]), x2: X(props.xs[b]), y2: Y(props.ys[b]), stroke: 'fg', size: 1.5, z: 1 }
       if (src.segments) seg.src = { ...src.segments, at: [a, b] }
+      if (liftOf(a) > 0 || liftOf(b) > 0) { seg.lift1 = liftOf(a); seg.lift2 = liftOf(b) }
       out.push(seg)
     })
     for (let i = 0; i < n; i++) {
@@ -166,17 +207,17 @@ export default {
       const pt = { key: env.key('point', i), kind: 'circle', cx: X(props.xs[i]), cy: Y(props.ys[i]), r: tag ? 5 : 4, fill: tag ? `st:${tag}` : 'fg', z: 2 }
       if (tag) pt.tag = tag
       if (src.values) pt.src = { ...src.values, at: i }
-      out.push(pt)
+      out.push(up(pt, i))
       const lab = props.labels ? fmt(props.labels[i]) : ''
       if (lab) {
         const t = { key: env.key('label', i), kind: 'text', x: pt.cx + 7, y: pt.cy - 7, text: lab, size: 10, fill: 'muted', z: 3 }
         if (src.labels) t.src = { ...src.labels, at: i }
-        out.push(t)
+        out.push(up(t, i))
       }
     }
     props.markers.forEach((m, j) => {
       if (!ok(m.at)) return
-      out.push({ key: env.key('marker', j), kind: 'text', x: X(props.xs[m.at]) + 7, y: Y(props.ys[m.at]) + 8, text: m.text, font: 'sans', size: 10, fill: 'accent', z: 4 })
+      out.push(up({ key: env.key('marker', j), kind: 'text', x: X(props.xs[m.at]) + 7, y: Y(props.ys[m.at]) + 8, text: m.text, font: 'sans', size: 10, fill: 'accent', z: 4 }, m.at))
     })
     return out
   },
