@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { solidSpecs, pointOnEdge, createSolids } from '../solids.js'
+import { solidSpecs, createSolids } from '../solids.js'
 
 const BOX = { x: 0, y: 0, w: 200, h: 100 }
 
@@ -30,13 +30,6 @@ describe('solidSpecs', () => {
   it('depth 0 flattens heights', () => {
     const [s] = solidSpecs([{ key: 'a', kind: 'ball', cx: 100, cy: 50, r: 10, lift: 40 }], BOX, 0.01, 0)
     expect(s.center[2]).toBe(0)
-  })
-})
-
-describe('pointOnEdge', () => {
-  it('moves from a to b and clamps t', () => {
-    expect(pointOnEdge([0, 0, 0], [2, 4, 6], 0.5)).toEqual([1, 2, 3])
-    expect(pointOnEdge([0, 0, 0], [2, 4, 6], 2)).toEqual([2, 4, 6])
   })
 })
 

@@ -23,7 +23,7 @@ export function hitOf(h) {
 /*
  * 반환 { set(list), add(object), remove(object), objects(), cast(camera, x, y, W, H, list), occluded(camera, p, opts) }.
  * cast: 화면 px (x, y) 를 지나는 광선과 만나는 물체(가까운 것부터, 물체마다 하나). list 를 주면 등록한 물체 대신 쓴다.
- * occluded: 세계 좌표 p 와 카메라 사이에 물체가 있으면 true. opts: { list, skip(빼고 볼 물체 하나 또는 배열), eps(p 앞에서 덜 보는 길이) }
+ * occluded: 세계 좌표 p 와 카메라 사이에 물체가 있으면 true. opts: { list, skip(빼고 볼 물체 또는 인스턴스 { object, instanceId }, 하나 또는 배열), eps(p 앞에서 덜 보는 길이) }
  */
 export function createPicker() {
   const raycaster = new THREE.Raycaster()
@@ -53,7 +53,9 @@ export function createPicker() {
     const skips = Array.isArray(skip) ? skip : skip ? [skip] : []
     const hits = raycaster.intersectObjects(list, false)
     raycaster.far = Infinity
-    return hits.some((h) => !skips.includes(h.object))
+    // skip 은 물체, 또는 인스턴스 묶음의 한 인스턴스 { object, instanceId }
+    const skipped = (h) => skips.some((k) => k === h.object || (k && k.object === h.object && k.instanceId === h.instanceId))
+    return hits.some((h) => !skipped(h))
   }
 
   return {

@@ -74,6 +74,52 @@ import 규칙(`__tests__/boundary.spec.js` 가 검사한다):
   - `frame`: `{ matrix, W, H, dpr, occluded(item), fade }`. `occluded` 가 true 인 글자는 흐리게 그린다. `fade` 는 모든 글자에 곱하는 불투명도다(카메라를 끄는 동안 등).
   - `draw` 는 그린 글자를 돌려준다.
 
+### 선, 입체, 점
+
+색은 모두 sRGB 0..1 의 `[r, g, b]` 로 받고, 도형을 만들 때 선형 색으로 바꾼다. 재질은 부르는 쪽이 준다(`points.js` 만 기본 재질이 있다). 좌표는 부르는 쪽의 좌표계를 그대로 쓰고, 입체의 바닥은 `z = 0`, 위는 `+z` 다.
+
+`gfx/vertexColor.js`:
+
+| 함수 | 반환 |
+|---|---|
+| `srgbToLinear(c)` | sRGB 성분 하나의 선형 값(three 의 `SRGBToLinear` 와 같은 식) |
+| `linearRgb(list, gains)` | `r, g, b` 반복 목록을 선형 색 `Float32Array` 로. `gains` 가 있으면 색마다 배수를 곱한다 |
+
+`gfx/lines.js`(굵은 선분, `LineSegments2` + 부르는 쪽의 `Line2NodeMaterial`):
+
+| 함수 | 반환 |
+|---|---|
+| `createSegments()` | `{ add(a, b, rgb, alpha = 1, gain = 1), data() }`. `data()` 는 `{ position, color, glow }`(선분마다 점 둘, `glow` 는 점마다 밝기 배수) |
+| `headPoints(tip, tail, len, spread = 0.45)` | 평면 좌표 `tail -> tip` 선의 화살촉 끝점 둘 |
+| `segmentColors(d)` | 선분 자료의 선형 정점 색(밝기 배수를 곱한 것) |
+| `lineMesh(d, material)` | 선분 자료로 만든 `LineSegments2` |
+| `createLines(material)` | `{ object, set(d), dispose() }`. `set` 은 도형만 바꾼다. `dispose` 는 도형만 지운다 |
+| `pointOnEdge(a, b, t)` | 선분 위 진행도 `t`(0..1 로 자른다)의 점 |
+| `createEdgeRunner(parent, radius, material)` | 간선 위를 가는 구 하나. `{ set(a, b, t), hide(), dispose() }` |
+
+`gfx/solids.js`(모서리가 둥근 상자, 구, 상자, 원판, 기둥):
+
+| 함수 | 반환 |
+|---|---|
+| `roundedRect({ x0, y0, x1, y1, r }, steps = 2)` | 둥근 사각형 윤곽 `[{ x, y, nx, ny }]`(반시계, 모서리마다 `steps + 1` 점) |
+| `blockCap(b, ring, vert, list, steps = 2)` | 상자 `b`(`z`: 윗면 높이, `rb`: 위 모서리를 깎는 반경)의 깎은 위 모서리와 윗면. `vert(x, y, z, nx, ny, nz)` 는 정점을 더하고 번호를 돌려준다. 삼각형 번호는 `list` 에 더한다 |
+| `blockWall(b, ring, vert, list)` | 옆면 띠(`z = 0` 에서 `z - rb` 까지) |
+| `band(index, a, b, m)`, `joinGroups(lists)` | 두 고리를 잇는 삼각형, 재질 칸별 번호 목록을 하나로 잇고 `groups` 를 만든 것 |
+| `solidGeometry(d, { color })` | `{ position, normal, uv, index, groups?, flash?, color? }` 로 만든 `BufferGeometry`. `color` 가 true 면 정점 색을 넣는다 |
+| `createShapes()` | `{ ball(material, center, r), box(material, center, [w, h, d]), foot(material, center, r), stem(material, from, to), dispose() }`. 단위 구·상자·원판을 함께 쓴다. `stem` 은 `{ object, geometry }` 이고 그 도형은 부르는 쪽이 지운다 |
+| `createBallInstances(material, capacity)` | 구가 많을 때 인스턴스 하나로 그리는 경로(`createPoints` 의 구 모양) |
+| `stemPositions(pairs)`, `createStems(material)` | 기둥 목록 `[[from, to], ...]` 의 선분 정점, 그 목록을 `LineSegments` 하나로 그리는 `{ object, set(pairs), count(), dispose() }` |
+
+`gfx/points.js`(점 묶음, 인스턴스 메시 하나). 점 하나는 `{ at: [x, y, z], size(반지름), rgb }` 다.
+
+| 함수 | 반환 |
+|---|---|
+| `pointMatrices(points)` | 점마다 위치와 크기의 4x4 행렬(열 우선)을 이은 `Float32Array` |
+| `pointColors(points)` | 점마다 선형 색. 색이 없으면 흰색 |
+| `unitShape(shape, segments)` | `'sphere'` 또는 `'disc'`(+z 를 향한다) 단위 도형 |
+| `emptyMatrices(capacity)` | 크기 0 이고 동차 성분이 1 인 행렬 `capacity` 개 |
+| `createPoints({ shape, material, capacity = 256, segments })` | `{ object(InstancedMesh), set(points), count(), dispose() }`. `set` 은 앞에서부터 `capacity` 개까지만 그린다. WebGPU 렌더러가 처음 그릴 때의 `object.count` 로 행렬 버퍼 크기를 정하므로 `object.count` 는 늘 `capacity` 이고 남는 칸은 `emptyMatrices` 로 채운다. 실제 점 수는 `count()` 다 |
+
 3차원 무대(`render/stage3d`)가 화면 공간으로 보내는 글자: billboard 글자 노드(그래프의 노드 이름, 공중 간선의 가중치), 공과 상자에 붙는 값, 판에서 떠 있지만 떠오른 칸 위에 있지 않은 글자(축 눈금). 떠오른 칸 위의 값과 판 위의 글자는 판 그림에 남는다. 표시 수준은 칸 한 변(공이 있는 판은 공의 지름, 없으면 글자 크기의 두 배)이 화면에서 8px 미만이면 글자 없음, 16px 미만이면 값만, 그 이상이면 이름까지다.
 
 ### 빛
@@ -136,7 +182,7 @@ import 규칙(`__tests__/boundary.spec.js` 가 검사한다):
 - `toNdc(x, y, W, H)`: 화면 px 를 정규화 장치 좌표로.
 - `createPicker()`: `{ set(list), add(object), remove(object), objects(), cast(camera, x, y, W, H, list), occluded(camera, p, { list, skip, eps }) }`.
   - `cast` 는 화면 px `(x, y)` 를 지나는 광선과 만나는 물체를 가까운 것부터 물체마다 하나씩 `{ object, part, uv, instanceId, point, distance }` 로 돌려준다. `part` 는 물체의 `userData.part`, `uv` 는 `[u, v]`, `point` 는 세계 좌표다.
-  - `occluded` 는 카메라와 세계 좌표 `p` 사이에 물체가 있으면 true 다. `skip` 의 물체(하나 또는 배열)는 빼고 본다.
+  - `occluded` 는 카메라와 세계 좌표 `p` 사이에 물체가 있으면 true 다. `skip` 의 물체 또는 인스턴스 `{ object, instanceId }`(하나 또는 배열)는 빼고 본다.
 
 ## 테스트
 

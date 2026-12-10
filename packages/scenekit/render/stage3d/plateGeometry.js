@@ -1,4 +1,4 @@
-// 판 하나의 노드를 3차원 도형 자료로 바꾼다. three 와 DOM 에 기대지 않는 순수 함수만 둔다.
+// 판 하나의 노드를 3차원 도형 자료로 바꾼다. 장면 노드를 gfx 의 도형 계산(둥근 상자, 선분 목록) 호출로 번역한다.
 // 판 좌표: 판의 가운데가 원점, x 는 오른쪽, y 는 위, z 는 보는 쪽이다. 노드 좌표(px)에 unit 을 곱하고 높이에는 depth 를 더 곱한다.
 // 텍스처 좌표: 판 그림의 왼쪽 아래가 (0, 0) 이다.
 
@@ -6,6 +6,8 @@ import { zOrder } from '../draw.js'
 import { extentOf } from '../model.js'
 import { liftOf } from '../../scene/depth.js'
 import { fillRgb, strokeRgb } from '../color.js'
+import { roundedRect, joinGroups, blockCap, blockWall, ARC_STEPS } from '../../gfx/solids.js'
+import { createSegments, headPoints } from '../../gfx/lines.js'
 
 // 떠오른 노드의 그림을 잘라 올 때 범위 밖으로 더 잡는 여백(px). 외곽선과 강조 테두리, 글자 폭 어림의 오차를 덮는다
 const PAD_SHAPE = 3
@@ -14,8 +16,6 @@ const PAD_TEXT = 6
 const WALL_MIN_OPACITY = 0.5
 // 둥근 상자: 모서리 반경의 상한(px), 칸 짧은 변에 대한 비율, 높이에 대한 비율. 위 모서리를 깎는 반경은 모서리 반경의 BEVEL 배
 const ROUND_PX = 6, ROUND_SIDE = 0.18, ROUND_LIFT = 0.6, BEVEL = 0.7
-// 모서리 하나의 호를 나누는 수, 위 모서리 깎은 면을 나누는 수
-const ARC_STEPS = 2, BEVEL_STEPS = 2
 // 테두리 선을 면에서 띄우는 거리(px)
 const RIM_OUT = 0.6
 
@@ -80,39 +80,6 @@ function blockOf(n, box, unit, depth) {
   return { x0, y0, x1, y1, z, r, rb: r * BEVEL }
 }
 
-/* 둥근 사각형의 윤곽 점과 바깥 법선. 반시계 방향, 모서리마다 ARC_STEPS + 1 점 */
-function contour({ x0, y0, x1, y1, r }) {
-  const corners = [[x1 - r, y0 + r, -Math.PI / 2], [x1 - r, y1 - r, 0], [x0 + r, y1 - r, Math.PI / 2], [x0 + r, y0 + r, Math.PI]]
-  const pts = []
-  for (const [cx, cy, a0] of corners) {
-    for (let s = 0; s <= ARC_STEPS; s++) {
-      const a = a0 + (s / ARC_STEPS) * (Math.PI / 2)
-      const nx = Math.cos(a), ny = Math.sin(a)
-      pts.push({ x: cx + nx * r, y: cy + ny * r, nx, ny })
-    }
-  }
-  return pts
-}
-
-/* 고리 두 개(점 수 m, 시작 번호 a, b) 사이의 띠를 삼각형으로 잇는다 */
-function band(index, a, b, m) {
-  for (let i = 0; i < m; i++) {
-    const j = (i + 1) % m
-    index.push(a + i, a + j, b + j, a + i, b + j, b + i)
-  }
-}
-
-/* 재질 칸별 인덱스 목록을 이어 붙이고 그룹 { start, count, materialIndex } 을 만든다 */
-function joinGroups(lists) {
-  const index = [], groups = []
-  lists.forEach((list, k) => {
-    if (!list.length) return
-    groups.push({ start: index.length, count: list.length, materialIndex: k })
-    for (const v of list) index.push(v)
-  })
-  return { index, groups }
-}
-
 /*
  * 떠오른 노드의 윗면. 상자를 세우는 rect 는 둥근 윗면과 깎은 위 모서리(caps)를, 그 밖의 노드는 판과 나란한 사각형 하나(labels)를 낸다.
  * 텍스처 좌표는 판 그림에서 그 자리를 가리킨다. 사각형은 낮은 것부터(같으면 그리기 순서대로) 놓는다.
@@ -132,28 +99,11 @@ export function buildTops(tops, box, unit, depth) {
   let glow = 0
   const cvert = vertIn(caps), lvert = vertIn(labels)
   const vert = (...a) => { caps.flash.push(glow); return cvert(...a) }
-  const position = caps.position
   for (const n of order) {
     if (isBlock(n)) {
       glow = n.flash || 0
       const b = blockOf(n, box, unit, depth)
-      const ring = contour(b)
-      const m = ring.length
-      const list = lists[LOOK_KEYS.indexOf(lookKey(n))]
-      // 깎은 위 모서리: 옆면 꼭대기(z - rb)에서 안쪽 rb 의 윗면 가장자리까지 사분원
-      const rings = []
-      for (let s = 0; s <= BEVEL_STEPS; s++) {
-        const a = (s / BEVEL_STEPS) * (Math.PI / 2)
-        const off = -b.rb + b.rb * Math.cos(a), h = b.z - b.rb + b.rb * Math.sin(a)
-        rings.push(position.length / 3)
-        for (const p of ring) vert(p.x + p.nx * off, p.y + p.ny * off, h, p.nx * Math.cos(a), p.ny * Math.cos(a), Math.sin(a))
-      }
-      for (let s = 0; s < BEVEL_STEPS; s++) band(list, rings[s], rings[s + 1], m)
-      // 윗면: 가운데 점에서 부채꼴
-      const c = vert((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, b.z, 0, 0, 1)
-      const top = position.length / 3
-      for (const p of ring) vert(p.x - p.nx * b.rb, p.y - p.ny * b.rb, b.z, 0, 0, 1)
-      for (let i = 0; i < m; i++) list.push(c, top + i, top + ((i + 1) % m))
+      blockCap(b, roundedRect(b), vert, lists[LOOK_KEYS.indexOf(lookKey(n))])
       kept.push(n)
       continue
     }
@@ -181,15 +131,13 @@ export function buildWalls(tops, box, unit, depth) {
   for (const n of tops) {
     if (!isBlock(n)) continue
     const b = blockOf(n, box, unit, depth)
-    const ring = contour(b)
     const rgb = fillRgb(n)
     const cu = (n.x + n.w / 2 - box.x) / box.w, cv = 1 - (n.y + n.h / 2 - box.y) / box.h
-    const starts = []
-    for (const h of [0, b.z - b.rb]) {
-      starts.push(position.length / 3)
-      for (const p of ring) { position.push(p.x, p.y, h); normal.push(p.nx, p.ny, 0); color.push(rgb[0], rgb[1], rgb[2]); uv.push(cu, cv); flash.push(n.flash || 0) }
+    const vert = (x, y, z, nx, ny, nz) => {
+      position.push(x, y, z); normal.push(nx, ny, nz); color.push(rgb[0], rgb[1], rgb[2]); uv.push(cu, cv); flash.push(n.flash || 0)
+      return position.length / 3 - 1
     }
-    band(lists[LOOK_KEYS.indexOf(lookKey(n))], starts[0], starts[1], ring.length)
+    blockWall(b, roundedRect(b), vert, lists[LOOK_KEYS.indexOf(lookKey(n))])
   }
   return { position, normal, color, uv, flash, ...joinGroups(lists) }
 }
@@ -200,12 +148,9 @@ export function buildWalls(tops, box, unit, depth) {
  * 반환: { position: [x1, y1, z1, x2, y2, z2, ...], color: [r, g, b, ...](sRGB), glow: [점마다 밝기 배수] }(선분마다 점 둘)
  */
 export function buildLines(lines, tops, box, unit, depth) {
-  const position = [], color = [], glow = []
+  const segs = createSegments()
   const P = (x, y, lift) => [(x - box.x - box.w / 2) * unit, (box.y + box.h / 2 - y) * unit, lift * unit * depth]
-  const seg = (a, b, rgb, alpha = 1, gain = 1) => {
-    position.push(...a, ...b)
-    for (let k = 0; k < 2; k++) { color.push(rgb[0] * alpha, rgb[1] * alpha, rgb[2] * alpha); glow.push(gain) }
-  }
+  const seg = segs.add
   for (const n of lines) {
     const rgb = strokeRgb(n, 'muted')
     const fade = Math.max(0.15, n.opacity ?? 1)
@@ -218,9 +163,8 @@ export function buildLines(lines, tops, box, unit, depth) {
     const l1 = n.lift1 ?? n.lift ?? 0, l2 = n.lift2 ?? n.lift ?? 0
     seg(P(n.x1, n.y1, l1), P(n.x2, n.y2, l2), rgb, fade)
     if (n.kind === 'arrow') {
-      const ang = Math.atan2(n.y2 - n.y1, n.x2 - n.x1)
       const hl = Math.max(6, (n.size || 2) * 3.5)
-      for (const d of [-0.45, 0.45]) seg(P(n.x2, n.y2, l2), P(n.x2 - hl * Math.cos(ang + d), n.y2 - hl * Math.sin(ang + d), l2), rgb, fade)
+      for (const [hx, hy] of headPoints([n.x2, n.y2], [n.x1, n.y1], hl)) seg(P(n.x2, n.y2, l2), P(hx, hy, l2), rgb, fade)
     }
   }
   const out = RIM_OUT * unit
@@ -232,7 +176,7 @@ export function buildLines(lines, tops, box, unit, depth) {
     const key = lookKey(n)
     if (!isBlock(n) || !RIM_GLOW[key]) continue
     const b = blockOf(n, box, unit, depth)
-    const ring = contour(b)
+    const ring = roundedRect(b)
     const rgb = strokeRgb({ stroke: `st:${tagOf(n)}` }, 'muted')
     const at = (p, off, h) => [p.x + p.nx * off, p.y + p.ny * off, h]
     for (let i = 0; i < ring.length; i++) {
@@ -247,7 +191,7 @@ export function buildLines(lines, tops, box, unit, depth) {
       }
     }
   }
-  return { position, color, glow }
+  return segs.data()
 }
 
 /* 판 그림이 바뀌었는지 가리는 값. 노드의 자리, 모양, 글자, 색, 강조를 섞은 32비트 수 */

@@ -1,4 +1,4 @@
-// 판에 속하지 않는 입체: 장면 노드 box, ball 과 간선 위를 가는 점을 three 객체로 만든다.
+// 판에 속하지 않는 입체: 장면 노드 box, ball 을 gfx/solids.js, gfx/points.js 의 도형 호출로 바꿔 무대에 놓는다.
 // 입체 묶음은 그 노드가 속한 판 보기의 group 아래에 붙어 판의 자세를 따른다. 좌표는 plateGeometry.js 의 판 좌표와 같다.
 // 입체에 붙는 글자, billboard 글자, 판에서 떠 있는 글자는 그리지 않고 글자 목록(labels)으로 내놓는다. 무대가 화면 공간 글자층에 그린다.
 
@@ -9,6 +9,8 @@ import { splitPlates, liftOf, lineOfKey } from '../../scene/depth.js'
 import { fillRgb, strokeRgb } from '../color.js'
 import { signature } from './plateGeometry.js'
 import { createPicker } from '../../gfx/pick.js'
+import { createShapes, createStems } from '../../gfx/solids.js'
+import { createPoints } from '../../gfx/points.js'
 
 // 입체 색의 밝기 하한. 어두운 칸 색의 입체가 바탕에 묻히지 않게 한다
 const TINT_FLOOR = 0.22
@@ -16,6 +18,13 @@ const TINT_FLOOR = 0.22
 const LABEL_PX = 13
 // 포인터로 가리킬 수 있는 판의 불투명도 하한(stageRenderer 와 같은 값)
 const PICK_OPACITY = 0.35
+// 공과 발자국 인스턴스 묶음의 처음 크기. 넘치면 두 배씩 늘려 다시 만든다
+const INSTANCE_START = 64
+
+/* 입체 색에 밝기 하한을 적용한 sRGB 색 */
+export function tintRgb(rgb) {
+  return rgb.map((v) => TINT_FLOOR + (1 - TINT_FLOOR) * v)
+}
 
 /*
  * 입체 재질(노드 재질). 광원 없이 명암이 보이도록 matcap 을 쓴다.
@@ -34,7 +43,7 @@ export function solidLook() {
   g.fillRect(0, 0, 256, 256)
   const matcap = new THREE.CanvasTexture(canvas)
   matcap.colorSpace = THREE.SRGBColorSpace
-  const tint = (m, rgb) => { m.color.setRGB(...rgb.map((v) => TINT_FLOOR + (1 - TINT_FLOOR) * v), THREE.SRGBColorSpace); return m }
+  const tint = (m, rgb) => { m.color.setRGB(...tintRgb(rgb), THREE.SRGBColorSpace); return m }
   return {
     /* 공과 상자의 면. rgb 는 sRGB 0..1 */
     solid(rgb) { return tint(new MeshMatcapNodeMaterial({ matcap }), rgb) },
@@ -103,12 +112,6 @@ function plateOpacity(e) {
   return Math.max(0, Math.min(1, typeof v === 'number' ? v : 1))
 }
 
-/* 간선 a -> b(판 좌표 [x, y, z]) 위에서 진행도 t(0..1)의 점 */
-export function pointOnEdge(a, b, t) {
-  const k = Math.max(0, Math.min(1, t))
-  return [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k]
-}
-
 const css = (rgb) => `rgb(${rgb.map((v) => Math.round(Math.max(0, Math.min(1, v)) * 255)).join(', ')})`
 
 /*
@@ -127,18 +130,19 @@ export function labelInk(rgb, on = null) {
  * sync(ctx, views, depth): 떼어 둔 입체를 판 보기(views: 판 id -> { view, op: { x } } 또는 { view, opacity })마다 만들거나 고친다.
  * pick(stage, x, y): 캔버스 좌표에 보이는 가장 앞의 입체 { node }. 없으면 null.
  * labels(): 화면 공간에 그릴 글자 [{ id, group, local: [x, y, z], text, size, weight, align, color, halo, role, self, radius, opacity }].
- *   local 은 판 group 좌표, role 은 'value'(입체 위 값, 떠 있는 값) 또는 'name'(billboard 글자), self 는 그 글자가 붙은 입체 메시다.
- * meshes(): 가려짐 판정에 쓸 입체 메시.
+ *   local 은 판 group 좌표, role 은 'value'(입체 위 값, 떠 있는 값) 또는 'name'(billboard 글자).
+ *   self 는 그 글자가 붙은 입체: 메시, 또는 인스턴스 묶음의 공이면 { object, instanceId }.
+ * meshes(): 가려짐 판정에 쓸 입체 메시(공 인스턴스 묶음 포함).
+ * 불투명한 공, 그 기둥과 발자국은 판마다 인스턴스 묶음 하나씩으로 그리고 기록이 바뀌면 인스턴스 속성만 고친다.
+ * 흐려지는 공(opacity < 1)과 상자는 하나씩 메시로 그린다.
  */
 export function createSolids() {
   let look = null
   let lastIn = null, lastOut = null, taken = []
   let split = new Map(), splitFor = null
-  // 판 id -> { view, group, sig, opacity, items: [{ mesh, materials, textures, geometries }], labels }
+  // 판 id -> { view, group, sig, opacity, items: [{ mesh, materials, textures, geometries }], labels, inst, ballNodes }
   const groups = new Map()
-  const sphere = new THREE.SphereGeometry(1, 28, 18)
-  const cube = new THREE.BoxGeometry(1, 1, 1)
-  const disc = new THREE.CircleGeometry(1, 28)
+  const shapes = createShapes()
   const picker = createPicker()
 
   function take(nodes) {
@@ -165,12 +169,44 @@ export function createSolids() {
     g.group.clear()
     g.items = []
     g.labels = []
+    // 인스턴스 묶음은 지우지 않고 다시 붙인다
+    if (g.inst) for (const o of [g.inst.balls.object, g.inst.feet.object, g.inst.stems.object]) g.group.add(o)
+  }
+
+  /* 판 하나의 인스턴스 묶음. 공이 capacity 를 넘으면 공과 발자국 묶음을 두 배 크기로 다시 만든다 */
+  function instancesFor(g, n) {
+    if (!g.inst) {
+      const mats = { balls: look.solid([1, 1, 1]), feet: look.foot(), stems: look.stem() }
+      g.inst = { mats, capacity: 0, balls: null, feet: null, stems: createStems(mats.stems) }
+      g.group.add(g.inst.stems.object)
+    }
+    const inst = g.inst
+    if (n > inst.capacity) {
+      let cap = Math.max(INSTANCE_START, inst.capacity)
+      while (cap < n) cap *= 2
+      for (const k of ['balls', 'feet']) if (inst[k]) { g.group.remove(inst[k].object); inst[k].dispose() }
+      inst.balls = createPoints({ shape: 'sphere', material: inst.mats.balls, capacity: cap, segments: 28 })
+      inst.feet = createPoints({ shape: 'disc', material: inst.mats.feet, capacity: cap, segments: 28 })
+      g.group.add(inst.balls.object, inst.feet.object)
+      inst.capacity = cap
+    }
+    return inst
+  }
+
+  function dropInstances(g) {
+    if (!g.inst) return
+    g.inst.balls && g.inst.balls.dispose()
+    g.inst.feet && g.inst.feet.dispose()
+    g.inst.stems.dispose()
+    for (const m of Object.values(g.inst.mats)) m.dispose()
+    g.inst = null
   }
 
   function drop(id) {
     const g = groups.get(id)
     if (!g) return
     clear(g)
+    dropInstances(g)
     if (g.group.parent) g.group.parent.remove(g.group)
     groups.delete(id)
   }
@@ -189,14 +225,25 @@ export function createSolids() {
 
   function build(g, nodes, box, unit, depth) {
     clear(g)
-    for (const spec of solidSpecs(nodes, box, unit, depth)) {
+    const specs = solidSpecs(nodes, box, unit, depth)
+    const solidBall = (spec) => spec.kind === 'ball' && spec.opacity >= 0.999
+    const nBalls = specs.filter(solidBall).length
+    const inst = nBalls || g.inst ? instancesFor(g, nBalls) : null
+    const balls = [], feet = [], stems = [], ballNodes = []
+    for (const spec of specs) {
       const it = { mesh: null, materials: [], textures: [], geometries: [] }
       if (spec.kind === 'text') { addText(g, spec); continue }
+      if (solidBall(spec)) {
+        const [x, y, z] = spec.center, r = spec.size[0]
+        addLabel(g, spec, spec.center, { object: inst.balls.object, instanceId: balls.length }, r)
+        balls.push({ at: spec.center, size: r, rgb: tintRgb(spec.rgb) })
+        ballNodes.push(spec.node)
+        // 판에서 떠 있으면 판까지 기둥을 내리고 판 위에 발자국을 남긴다
+        if (z > r) { stems.push([[x, y, 0], [x, y, z - r]]); feet.push({ at: [x, y, 0.002], size: r * 0.85 }) }
+        continue
+      }
       const mat = look.solid(spec.rgb)
-      const mesh = new THREE.Mesh(spec.kind === 'ball' ? sphere : cube, mat)
-      mesh.position.set(...spec.center)
-      if (spec.kind === 'ball') mesh.scale.setScalar(spec.size[0])
-      else mesh.scale.set(...spec.size)
+      const mesh = spec.kind === 'ball' ? shapes.ball(mat, spec.center, spec.size[0]) : shapes.box(mat, spec.center, spec.size)
       mesh.userData.node = spec.node
       mesh.userData.opacity = spec.opacity
       g.group.add(mesh)
@@ -208,24 +255,37 @@ export function createSolids() {
         // 판에서 떠 있으면 판까지 기둥을 내리고 판 위에 발자국을 남긴다
         if (z > r) {
           const stem = look.stem()
-          const line = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(x, y, 0), new THREE.Vector3(x, y, z - r)])
-          g.group.add(new THREE.Line(line, stem))
-          it.geometries.push(line)
+          const line = shapes.stem(stem, [x, y, 0], [x, y, z - r])
+          g.group.add(line.object)
+          it.geometries.push(line.geometry)
           const foot = look.foot()
-          const f = new THREE.Mesh(disc, foot)
-          f.position.set(x, y, 0.002)
-          f.scale.setScalar(r * 0.85)
-          g.group.add(f)
+          g.group.add(shapes.foot(foot, [x, y, 0.002], r * 0.85))
           it.materials.push(stem, foot)
         }
         addLabel(g, spec, spec.center, mesh, r)
       } else addLabel(g, spec, [x, y, z + spec.size[2] / 2 + (LABEL_PX * unit) / 2], mesh, 0)
       g.items.push(it)
     }
+    g.ballNodes = ballNodes
+    if (inst) {
+      inst.balls.set(balls)
+      inst.feet.set(feet)
+      inst.stems.set(stems)
+    }
   }
 
   function setOpacity(g, op) {
     g.opacity = op
+    if (g.inst) {
+      for (const m of Object.values(g.inst.mats)) {
+        m.opacity = (m.userData.base ?? (m.userData.base = m.opacity)) * op
+        // 불투명한 공은 깊이를 써서 뒤의 선과 판을 가린다
+        if (m === g.inst.mats.balls) {
+          const t = m.opacity < 0.999
+          if (m.transparent !== t) { m.transparent = t; m.needsUpdate = true }
+        }
+      }
+    }
     for (const it of g.items) {
       const main = it.mesh ? it.mesh.material : null
       for (const m of it.materials) {
@@ -255,7 +315,7 @@ export function createSolids() {
       if (!e) continue
       let g = groups.get(id)
       if (!g) {
-        g = { view: e.view, group: new THREE.Group(), sig: null, opacity: -1, items: [], labels: [] }
+        g = { view: e.view, group: new THREE.Group(), sig: null, opacity: -1, items: [], labels: [], inst: null, ballNodes: [] }
         e.view.group.add(g.group)
         groups.set(id, g)
       }
@@ -275,10 +335,11 @@ export function createSolids() {
     for (const g of groups.values()) {
       if (g.opacity < PICK_OPACITY || !g.view.group.visible) continue
       for (const it of g.items) if (it.mesh) meshes.push(it.mesh)
+      if (g.inst && g.ballNodes.length) { g.inst.balls.object.userData.nodes = g.ballNodes; meshes.push(g.inst.balls.object) }
     }
     if (!meshes.length) return null
     for (const h of picker.cast(stage.camera, x, y, W, H, meshes)) {
-      const n = h.object.userData.node
+      const n = h.object.userData.nodes ? h.object.userData.nodes[h.instanceId] : h.object.userData.node
       if (n && n.src) return { node: n }
     }
     return null
@@ -301,7 +362,11 @@ export function createSolids() {
 
   function meshes() {
     const out = []
-    for (const g of groups.values()) if (g.view.group.visible) for (const it of g.items) if (it.mesh) out.push(it.mesh)
+    for (const g of groups.values()) {
+      if (!g.view.group.visible) continue
+      for (const it of g.items) if (it.mesh) out.push(it.mesh)
+      if (g.inst && g.ballNodes.length) out.push(g.inst.balls.object)
+    }
     return out
   }
 
@@ -312,30 +377,12 @@ export function createSolids() {
     labels,
     meshes,
     /* 지금 만든 입체 수(공과 상자. billboard 글자는 세지 않는다) */
-    count() { let k = 0; for (const g of groups.values()) for (const it of g.items) if (it.mesh) k++; return k },
+    count() { let k = 0; for (const g of groups.values()) { k += g.ballNodes.length; for (const it of g.items) if (it.mesh) k++ } return k },
     dispose() {
       for (const id of [...groups.keys()]) drop(id)
-      sphere.dispose(); cube.dispose(); disc.dispose()
+      shapes.dispose()
       if (look) look.dispose()
       look = null
     },
-  }
-}
-
-/*
- * 간선 위를 가는 점. parent 는 판 보기의 group, 좌표는 판 좌표다. look 은 solidLook() 결과다.
- * 반환 { set(a, b, t), hide(), dispose() }
- */
-export function createEdgeRunner(parent, radius, look) {
-  const mat = look.runner()
-  const geo = new THREE.SphereGeometry(radius, 16, 12)
-  const mesh = new THREE.Mesh(geo, mat)
-  mesh.visible = false
-  mesh.renderOrder = 9
-  parent.add(mesh)
-  return {
-    set(a, b, t) { mesh.position.set(...pointOnEdge(a, b, t)); mesh.visible = true },
-    hide() { mesh.visible = false },
-    dispose() { parent.remove(mesh); geo.dispose(); mat.dispose() },
   }
 }

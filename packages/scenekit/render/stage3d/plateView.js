@@ -2,10 +2,10 @@
 // 판 그림은 2차원 캔버스에 그려 텍스처로 붙인다. 판의 자리와 불투명도는 부르는 쪽이 setPose 로 준다.
 
 import * as THREE from 'three'
-import { LineSegments2 } from 'three/addons/lines/webgpu/LineSegments2.js'
-import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js'
 import { drawNode, zOrder } from '../draw.js'
 import { partition, buildTops, buildWalls, buildLines } from './plateGeometry.js'
+import { solidGeometry } from '../../gfx/solids.js'
+import { lineMesh } from '../../gfx/lines.js'
 import { SLAB_PX } from './look.js'
 
 // 판 그림의 해상도 배수와 텍스처 한 변의 상한
@@ -31,17 +31,6 @@ function boldText(ctx) {
   return ctx
 }
 
-/* sRGB 색 목록(r, g, b 반복)을 선형 색으로 바꾼다 */
-function srgb(list) {
-  const c = new THREE.Color()
-  const out = new Float32Array(list.length)
-  for (let i = 0; i < list.length; i += 3) {
-    c.setRGB(list[i], list[i + 1], list[i + 2], THREE.SRGBColorSpace)
-    out[i] = c.r; out[i + 1] = c.g; out[i + 2] = c.b
-  }
-  return out
-}
-
 function canvasTexture(canvas) {
   const t = new THREE.CanvasTexture(canvas)
   t.colorSpace = THREE.SRGBColorSpace
@@ -61,25 +50,6 @@ function createSurface(w, h, aniso) {
   const texture = canvasTexture(canvas)
   texture.anisotropy = aniso
   return { canvas, ctx, texture, pr, w, h }
-}
-
-function meshGeometry(d, withColor) {
-  const g = new THREE.BufferGeometry()
-  g.setAttribute('position', new THREE.Float32BufferAttribute(d.position, 3))
-  g.setAttribute('normal', new THREE.Float32BufferAttribute(d.normal, 3))
-  g.setAttribute('uv', new THREE.Float32BufferAttribute(d.uv, 2))
-  if (d.flash) g.setAttribute('flash', new THREE.Float32BufferAttribute(d.flash, 1))
-  if (withColor) g.setAttribute('color', new THREE.BufferAttribute(srgb(d.color), 3))
-  g.setIndex(d.index)
-  for (const gr of d.groups || []) g.addGroup(gr.start, gr.count, gr.materialIndex)
-  return g
-}
-
-/* 선분 색(sRGB)을 선형 색으로 바꾸고 점마다 밝기 배수를 곱한다 */
-function lineColors(d) {
-  const c = srgb(d.color)
-  for (let i = 0; i < c.length; i++) c[i] *= d.glow ? d.glow[Math.floor(i / 3)] : 1
-  return Array.from(c)
 }
 
 /*
@@ -179,21 +149,21 @@ export function createPlateView(ctx, { id, line, sheet, face, box }) {
       paint(topSurface, topData.order, false)
     }
     setMesh('top', (mat, d) => {
-      const mesh = new THREE.Mesh(meshGeometry(d, false), mat || look.capMaterials(topSurface.texture))
+      const mesh = new THREE.Mesh(solidGeometry(d), mat || look.capMaterials(topSurface.texture))
       mesh.castShadow = true
       mesh.receiveShadow = true
       mesh.userData.caster = true
       return mesh
     }, topData && topData.caps, !!(topData && topData.caps.index.length))
     setMesh('labels', (mat, d) => {
-      const mesh = new THREE.Mesh(meshGeometry(d, false), mat || look.labelMaterial(topSurface.texture))
+      const mesh = new THREE.Mesh(solidGeometry(d), mat || look.labelMaterial(topSurface.texture))
       mesh.receiveShadow = true
       return mesh
     }, topData && topData.labels, !!(topData && topData.labels.index.length))
 
     const wallData = !flat && tops.length ? buildWalls(tops, b, unit, depth) : null
     setMesh('walls', (mat, d) => {
-      const mesh = new THREE.Mesh(meshGeometry(d, true), mat || look.wallMaterials())
+      const mesh = new THREE.Mesh(solidGeometry(d, { color: true }), mat || look.wallMaterials())
       mesh.castShadow = true
       mesh.receiveShadow = true
       mesh.userData.caster = true
@@ -202,12 +172,9 @@ export function createPlateView(ctx, { id, line, sheet, face, box }) {
 
     const lineData = lines.length || tops.length ? buildLines(lines, flat ? [] : tops, b, unit, depth) : null
     setMesh('lines', (mat, d) => {
-      const g = new LineSegmentsGeometry()
-      g.setPositions(d.position)
-      g.setColors(lineColors(d))
       const m = mat || look.lineMaterial()
       if (m.resolution) m.resolution.copy(lineRes)
-      return new LineSegments2(g, m)
+      return lineMesh(d, m)
     }, lineData, !!(lineData && lineData.position.length))
     look.fade([meshes.top, meshes.labels, meshes.walls], opacity)
     look.touch()
