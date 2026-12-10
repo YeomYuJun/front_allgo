@@ -11,6 +11,25 @@ import { SLAB_PX } from './look.js'
 // 판 그림의 해상도 배수와 텍스처 한 변의 상한
 const PIXEL_RATIO = 2
 const TEX_MAX = 4096
+// 판 그림의 글자를 같은 색 외곽선으로 굵게 하는 폭(px). 화면에서 작게 보이는 글자의 획이 흐려지지 않게 한다
+const TEXT_BOLD = 0.7
+
+/* ctx 의 fillText 가 같은 색 외곽선을 한 번 더 그리게 한다 */
+function boldText(ctx) {
+  const fill = ctx.fillText.bind(ctx)
+  ctx.fillText = (text, x, y, maxWidth) => {
+    fill(text, x, y, maxWidth)
+    ctx.save()
+    ctx.strokeStyle = ctx.fillStyle
+    ctx.lineWidth = TEXT_BOLD
+    ctx.lineJoin = 'round'
+    ctx.setLineDash([])
+    if (maxWidth === undefined) ctx.strokeText(text, x, y)
+    else ctx.strokeText(text, x, y, maxWidth)
+    ctx.restore()
+  }
+  return ctx
+}
 
 /* sRGB 색 목록(r, g, b 반복)을 선형 색으로 바꾼다 */
 function srgb(list) {
@@ -38,7 +57,7 @@ function createSurface(w, h, aniso) {
   const canvas = document.createElement('canvas')
   canvas.width = Math.max(1, Math.round(w * pr))
   canvas.height = Math.max(1, Math.round(h * pr))
-  const ctx = canvas.getContext('2d')
+  const ctx = boldText(canvas.getContext('2d'))
   const texture = canvasTexture(canvas)
   texture.anisotropy = aniso
   return { canvas, ctx, texture, pr, w, h }
@@ -97,6 +116,7 @@ export function createPlateView(ctx, { id, line, sheet, face, box }) {
   meshes.base.userData.view = view
   meshes.base.userData.part = 'base'
   meshes.base.receiveShadow = true
+  meshes.base.userData.ink = true
   group.add(meshes.base)
   // 판의 두께: 윗면이 판 그림과 같은 자리에 오는 상자. 포인터 판정에는 쓰지 않는다
   const slabT = SLAB_PX * unit
@@ -136,6 +156,7 @@ export function createPlateView(ctx, { id, line, sheet, face, box }) {
     const mesh = make(old ? old.material : null, data)
     mesh.userData.view = view
     mesh.userData.part = slot === 'labels' ? 'top' : slot
+    mesh.userData.ink = true
     look.fade([mesh], opacity)
     group.add(mesh)
     meshes[slot] = mesh

@@ -158,11 +158,18 @@ function drawPath(ctx, n) {
   if (stroke) strokeWith(ctx, stroke, n.size || 1.5, n.dash)
 }
 
+/* 글자 노드의 색. 바탕과 비슷하게 어두운 tag 색(done, idle)은 읽히는 --fg-dim 으로 바꾼다 */
+function textFill(fill) {
+  const tag = tagOfColor(fill)
+  if (tag === 'done' || tag === 'idle') return fgDim()
+  return resolveColor(fill)
+}
+
 function drawText(ctx, n) {
   const px = n.size || 12
   ctx.font = family(n)(px)
   // 이번 프레임에 값이 바뀐 글자와 바뀐 칸의 머리 글자는 accent 색
-  ctx.fillStyle = n.recent ? accent() : resolveColor(n.fill) || fg()
+  ctx.fillStyle = n.recent ? accent() : textFill(n.fill) || fg()
   ctx.textAlign = n.align || 'left'
   ctx.textBaseline = 'middle'
   ctx.fillText(n.text, n.x, n.y)

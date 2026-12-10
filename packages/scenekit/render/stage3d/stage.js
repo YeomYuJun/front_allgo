@@ -9,10 +9,13 @@ import { approach, uvToPx } from './layout3d.js'
 const EPS = 1e-3
 // 한 프레임에 dt 로 쓰는 시간의 상한(초). 탭이 가려졌다 돌아올 때 한 번에 뛰지 않게 한다
 const MAX_DT = 0.1
-// 해상도 단계(장치 픽셀 비에 곱한다). 연달아 그린 프레임의 간격이 SLOW_MS 를 넘는 일이 SLOW_COUNT 번 쌓이면 한 단계 내린다
+// 해상도 단계(장치 픽셀 비에 곱한다). 연달아 그린 프레임의 간격이 SLOW_MS 를 넘는 일이 SLOW_COUNT 번 이어지면 한 단계 내린다
 const PIXEL_STEPS = [1, 0.82, 0.68, 0.55]
 const SLOW_MS = 30
 const SLOW_COUNT = 12
+// 처음 그린 뒤 이 시간(ms) 동안과, 간격이 HITCH_MS 를 넘는 한 번의 멈춤(셰이더, 파이프라인 컴파일)은 느린 프레임으로 세지 않는다
+const WARMUP_MS = 2000
+const HITCH_MS = 120
 // 이 시간(ms) 동안 그리지 않으면 멈춘 것으로 보고 해상도를 원래대로 올려 한 번 더 그린다
 const IDLE_MS = 400
 
@@ -78,7 +81,7 @@ export function createStage(canvas, opts = {}) {
   const reduced = !!opts.reducedMotion
   // 그리기 함수(없으면 renderer.render)와 해상도 단계 상태
   let renderFn = null
-  let step = 0, slow = 0, lastDrawn = 0
+  let step = 0, slow = 0, lastDrawn = 0, firstDrawn = 0
 
   function pixelRatio() { return Math.min(window.devicePixelRatio || 1, 2) * PIXEL_STEPS[step] }
 
@@ -89,10 +92,12 @@ export function createStage(canvas, opts = {}) {
 
   /* 연달아 그린 프레임의 간격으로 해상도 단계를 정한다 */
   function trackFrame(now) {
-    if (lastDrawn && now - lastDrawn < IDLE_MS) {
-      if (now - lastDrawn > SLOW_MS) slow++
+    if (!firstDrawn) firstDrawn = now
+    const gap = now - lastDrawn
+    if (lastDrawn && now - firstDrawn > WARMUP_MS && gap < HITCH_MS) {
+      slow = gap > SLOW_MS ? slow + 1 : 0
       if (slow >= SLOW_COUNT && step < PIXEL_STEPS.length - 1) { step++; slow = 0; if (W && H) applyPixelRatio() }
-    } else slow = 0
+    } else if (gap >= IDLE_MS) slow = 0
     lastDrawn = now
   }
 

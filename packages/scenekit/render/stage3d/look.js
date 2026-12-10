@@ -4,7 +4,7 @@
 
 import * as THREE from 'three'
 import { Line2NodeMaterial, MeshStandardNodeMaterial, ShadowNodeMaterial, LightingModel, PostProcessing } from 'three/webgpu'
-import { pass, float, diffuseColor, attribute, texture, vec3, color } from 'three/tsl'
+import { pass, float, diffuseColor, attribute, texture, vec3, vec4, color, mrt, output } from 'three/tsl'
 import { bloom } from 'three/addons/tsl/display/BloomNode.js'
 import { bg, fg, line2, stColor, accent } from '../theme.js'
 import { cssRgba } from '../color.js'
@@ -27,8 +27,10 @@ const SUN_FLOOR = new THREE.Vector3(-0.42, 1, 0.5).normalize()
 const SHADOW_SIZE = 2048
 const GROUND_SHADOW = 0.42
 const GROUND_GAP_PX = 46
-// 블룸: 세기, 반경, 밝기 문턱(문턱은 선형 휘도. 조명을 받은 흰 면이 1 근처라 그보다 조금 높게 둔다)
-const BLOOM = { strength: 0.5, radius: 0.12, threshold: 1.02 }
+// 블룸: 세기와 반경. 원천은 장면 패스의 glow 출력이다(발광시키려는 면만 쓴다). 글자가 있는 면은 쓰지 않아 번짐이 글자를 덮지 않는다
+const BLOOM = { strength: 0.9, radius: 0.12 }
+// 이 불투명도보다 흐린 판은 판 그림, 떠오른 면, 선을 숨기고 슬래브만 남긴다(앞에 놓인 층의 글자가 겹쳐 비치지 않게)
+const INK_MIN = 0.1
 // tag 별 옆면 발광: 색 이름과 세기
 const WALL_GLOW = { active: ['active', 1.25], path: ['path', 1.6] }
 // active 윗면의 발광 배수. 흰 칸이 블룸 문턱을 넘지 않게 낮춰 글자가 번지지 않게 한다
@@ -190,6 +192,7 @@ export function createLook() {
         const glow = WALL_GLOW[key]
         const base = glow ? colorOf(stColor(glow[0])).multiplyScalar(glow[1]) : new THREE.Color(0, 0, 0)
         m.emissiveNode = vec3(base.r, base.g, base.b).add(flashGlow(FLASH_WALL))
+        m.mrtNode = mrt({ glow: vec4(m.emissiveNode, 1) })
         if (key === 'glass') { m.depthWrite = false; return tagged(m, GLASS_WALL, true) }
         return tagged(m)
       })
@@ -197,12 +200,15 @@ export function createLook() {
 
     /* 선의 재질(굵기 px). 화면 해상도는 렌더러의 viewport 에서 읽는다. 1 을 넘는 정점 색은 블룸으로 번진다 */
     lineMaterial() {
-      return tagged(new Line2NodeMaterial({ vertexColors: true, linewidth: 2, transparent: true, depthWrite: false }), 1, true)
+      const m = new Line2NodeMaterial({ vertexColors: true, linewidth: 2, transparent: true, depthWrite: false })
+      // 1 을 넘는 몫(테두리 선의 밝기 배수)만 블룸 원천으로 쓴다
+      m.mrtNode = mrt({ glow: vec4(output.rgb.sub(1).max(0), output.a) })
+      return tagged(m, 1, true)
     },
 
     /*
      * 메시들의 불투명도를 op 로 맞춘다. 재질의 기본 불투명도에 곱하고, 1 보다 낮으면 투명하게, 깊이를 쓰지 않고 그린다.
-     * 흐린 판(op < 0.9)은 그림자를 드리우지 않는다
+     * 흐린 판(op < 0.9)은 그림자를 드리우지 않고, op < INK_MIN 이면 글자를 싣는 메시(userData.ink)를 숨긴다
      */
     fade(meshes, op) {
       for (const mesh of meshes) {
@@ -217,6 +223,7 @@ export function createLook() {
           if (m.transparent !== tr || m.depthWrite !== dw) { m.transparent = tr; m.depthWrite = dw; m.needsUpdate = true }
         }
         if (mesh.userData.caster) mesh.castShadow = op >= 0.9
+        if (mesh.userData.ink) mesh.visible = op >= INK_MIN
       }
     },
 
@@ -248,7 +255,7 @@ export function createLook() {
     },
 
     /*
-     * 무대에 광원, 바닥면, 그림자, 톤 매핑(ACES), 블룸을 붙인다. 블룸은 톤 매핑 전의 밝기가 문턱을 넘는 곳(발광 면, 밝은 테두리 선)에서 번진다.
+     * 무대에 광원, 바닥면, 그림자, 톤 매핑(ACES), 블룸을 붙인다. 블룸은 장면 패스의 glow 출력(옆면 발광, 테두리 선의 1 을 넘는 몫)에서만 번진다.
      * WebGPURenderer 일 때만 후처리를 붙인다. WebGLRenderer(backend 'webgl')이면 광원과 그림자만 붙인다
      */
     attach(s) {
@@ -274,8 +281,9 @@ export function createLook() {
 
       if (renderer.isWebGPURenderer) {
         post = new PostProcessing(renderer)
-        const color = pass(scene, camera)
-        post.outputNode = color.add(bloom(color, BLOOM.strength, BLOOM.radius, BLOOM.threshold))
+        const scenePass = pass(scene, camera)
+        scenePass.setMRT(mrt({ output, glow: vec4(0, 0, 0, 0) }))
+        post.outputNode = scenePass.getTextureNode('output').add(bloom(scenePass.getTextureNode('glow'), BLOOM.strength, BLOOM.radius, 0))
         stage.setRender(() => { prepare(); post.render() })
       } else stage.setRender(() => { prepare(); renderer.render(scene, camera) })
       shadowDirty = true
