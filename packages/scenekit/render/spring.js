@@ -22,6 +22,25 @@ export const SPREAD_SPEED = 950, SPREAD_MAX = 0.35
 const REST = 0.05
 const STEP = SPRING_STEP
 
+// 멈춘 노드의 높이가 이만큼(px) 이하로만 바뀌면 스프링 없이 바로 옮긴다
+export const LIFT_NUDGE = 1
+// 거의 멈춘 것으로 보는 높이 속력의 상한(px/초)
+const NEAR_REST_SPEED = 5
+
+// 스프링이 움직이거나 발광·세기를 시작하는 필드. 이 밖의 필드(색, tag 등)는 바뀌어도 출력만 다시 만들면 된다
+const MOTION = [...PLACE, 'kind', 'opacity', 'text']
+
+/*
+ * 스프링을 깨울 필요가 없는 변화인지: MOTION 필드와 points, lifts 가 같고 높이 필드(lift, lift1, lift2)의 차가 모두 LIFT_NUDGE 이하.
+ * 색이나 tag 처럼 스프링이 다루지 않는 필드는 달라도 된다
+ */
+export function liftNudge(a, b) {
+  for (const k of MOTION) if (a[k] !== b[k]) return false
+  if (JSON.stringify(a.points) !== JSON.stringify(b.points) || JSON.stringify(a.lifts) !== JSON.stringify(b.lifts)) return false
+  for (const k of DEPTH) if (Math.abs((a[k] || 0) - (b[k] || 0)) > LIFT_NUDGE) return false
+  return true
+}
+
 /* 두 장면 노드의 필드가 모두 같은지(배열과 객체 필드는 내용으로 비교한다) */
 export function sameNode(a, b) {
   if (a === b) return true
@@ -87,7 +106,7 @@ function findMoves(prev, next) {
 export function createSprings() {
   const items = new Map()
   let lastId, lastHead = null, lastNow = 0, moving = false, started = false
-  let prevScene = [], lastOut = [], awake = 0
+  let prevScene = [], lastOut = [], awake = 0, lastLive = 0, lastSteps = 0
 
   // 멈춘 노드(sleep)는 적분하지 않고 마지막 출력(out)을 다시 쓴다. 목표 값이 바뀌거나 등장, 퇴장, 지연이 생기면 깨운다
   function enter(n, now, wave) {
@@ -98,12 +117,27 @@ export function createSprings() {
     return { target: n, val, vel, pts, lifts: pts ? pts.map(() => 0) : null, liftsVel: pts ? pts.map(() => 0) : null, opacity: 0, flash: 0, hop: 0, wake: now + wave * 1000, gone: false, pending: null, count: null, outKey: null, sleep: false, busy: true, out: null }
   }
 
-  function rouse(it) { it.sleep = false; it.busy = true; it.out = null }
+  function rouse(it) { it.sleep = false; it.busy = true; it.springing = true; it.out = null }
+
+  /* 높이가 지금 목표에서 LIFT_NUDGE 안이고 높이 속력이 NEAR_REST_SPEED(px/초) 이하인지. 멈춘 노드는 늘 참이다 */
+  function nearRest(it) {
+    if (it.sleep) return true
+    if (it.pending || it.count || it.hop > REST) return false
+    for (const f of DEPTH) if (Math.abs((it.val[f] || 0) - (it.target[f] || 0)) > LIFT_NUDGE || Math.abs(it.vel[f] || 0) > NEAR_REST_SPEED) return false
+    return true
+  }
 
   /* 새 목표를 넣는다. 값이 같은 노드면 깨우지 않는다. 글자가 바뀌면 발광을 켜고, 두 값이 수이면 세기를 시작한다 */
   function retarget(it, n, now, quiet, reduced) {
     if (it.target === n && !it.gone) return
     if (!it.gone && sameNode(it.target, n)) { it.target = n; return }
+    // 거의 멈춘 노드의 높이만 조금(LIFT_NUDGE 이하) 바뀌면 스프링 없이 바로 옮기고 깨우지 않는다(높이 축척이 바뀔 때 모든 칸이 깨지 않게)
+    if (!it.gone && !quiet && nearRest(it) && liftNudge(it.target, n)) {
+      for (const f of DEPTH) { it.val[f] = n[f] || 0; it.vel[f] = 0 }
+      it.target = n
+      it.out = null
+      return
+    }
     const a = it.target.text ?? '', b = n.text ?? ''
     if (a !== b && !quiet) {
       it.flash = reduced ? 0 : 1
@@ -115,21 +149,29 @@ export function createSprings() {
     rouse(it)
   }
 
+  /* 필드 하나를 한 하위 단계 움직인다(gfx/springs.js 의 stepSpring 과 같은 식, 객체를 만들지 않는다). 이미 목표에 멈춰 있으면 건너뛴다 */
   function spring(it, f, goal, dt, w, zeta) {
-    const s = { x: it.val[f], v: it.vel[f] }
-    stepSpring(s, goal, dt, w, zeta)
-    it.val[f] = s.x; it.vel[f] = s.v
-    if (Math.abs(goal - s.x) > REST || Math.abs(s.v) > REST * 20) return true
+    const x = it.val[f], v = it.vel[f]
+    if (v === 0 && x === goal) return false
+    const nv = v + (w * w * (goal - x) - 2 * zeta * w * v) * dt
+    const nx = x + nv * dt
+    if (Math.abs(goal - nx) > REST || Math.abs(nv) > REST * 20) { it.val[f] = nx; it.vel[f] = nv; return true }
     it.val[f] = goal; it.vel[f] = 0
     return false
   }
 
+  /* 목표 노드가 가진 자리 필드(PLACE 중 수인 것). 목표 객체마다 한 번 센다 */
+  function fieldsOf(it) {
+    if (it.fieldsFor !== it.target) { it.fieldsFor = it.target; it.fields = PLACE.filter((f) => typeof it.target[f] === 'number') }
+    return it.fields
+  }
+
+  /* 스프링 필드(자리, 높이, 점, 떠오름)를 한 하위 단계 움직인다. 아직 움직이면 true */
   function integrate(it, dt) {
     const t = it.target
     let busy = false
     let vx = 0, vy = 0
-    for (const f of PLACE) {
-      if (typeof t[f] !== 'number') continue
+    for (const f of fieldsOf(it)) {
       if (typeof it.val[f] !== 'number') { it.val[f] = t[f]; it.vel[f] = 0 }
       if (spring(it, f, t[f], dt, PLACE_W, PLACE_ZETA)) busy = true
       if (f === 'x' || f === 'cx') vx += it.vel[f]
@@ -161,8 +203,15 @@ export function createSprings() {
     const hopGoal = Math.min(HOP_MAX, speed * HOP_GAIN) * (vx + vy >= 0 ? 1 : HOP_BACK)
     it.hop += (hopGoal - it.hop) * Math.min(1, dt * 18)
     if (it.hop > REST) busy = true
-    const fade = it.gone ? 0 : t.opacity ?? 1
-    if (Math.abs(fade - it.opacity) > 0.01) { it.opacity += (fade - it.opacity) * Math.min(1, dt * FADE_RATE); busy = true } else it.opacity = fade
+    else it.hop = 0
+    return busy
+  }
+
+  /* 불투명도와 발광을 dt 초 동안 지수로 줄인다(하위 단계 없이 한 번에). 아직 바뀌면 true */
+  function decay(it, dt) {
+    let busy = false
+    const fade = it.gone ? 0 : it.target.opacity ?? 1
+    if (Math.abs(fade - it.opacity) > 0.01) { it.opacity = fade + (it.opacity - fade) * Math.exp(-FADE_RATE * dt); busy = true } else it.opacity = fade
     if (it.flash > 0.01) { it.flash *= Math.exp(-dt * FLASH_RATE); busy = true } else it.flash = 0
     return busy
   }
@@ -301,11 +350,17 @@ export function createSprings() {
           if (it.pending && now >= it.pending.at) { const n = it.pending.n; it.pending = null; retarget(it, n, now, false, reduced); rouse(it) }
           live.push(it)
         }
+        lastLive = live.length; lastSteps = 0
+        // 스프링 필드가 움직이는 노드만 하위 단계로 적분하고, 불투명도와 발광은 프레임마다 한 번 줄인다
+        const total = left
+        const moving2 = live.filter((it) => now >= it.wake && it.springing !== false)
         while (left > 1e-6) {
           const dt = Math.min(STEP, left)
           left -= dt
-          for (const it of live) { if (now >= it.wake) it.busy = integrate(it, dt) }
+          lastSteps++
+          for (const it of moving2) it.springing = integrate(it, dt)
         }
+        for (const it of live) { if (now >= it.wake) it.busy = decay(it, total) || it.springing !== false }
         // 다 다가온 노드는 재운다. 출력은 이번 프레임에 한 번 더 만든다
         for (const it of live) {
           it.out = null
@@ -326,5 +381,11 @@ export function createSprings() {
       return out
     },
     moving() { return moving },
+    /* 확인용: 노드 수, 깨어 있는 노드 수, 그중 스프링 필드가 움직이는 노드 수, 지난 frame 에서 본 깨어 있는 노드 수와 하위 단계 수 */
+    stats() {
+      let springing = 0
+      for (const it of items.values()) if (!it.sleep && it.springing !== false) springing++
+      return { items: items.size, awake, springing, live: lastLive, steps: lastSteps }
+    },
   }
 }

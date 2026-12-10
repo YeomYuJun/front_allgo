@@ -653,6 +653,7 @@ export function createStageRenderer(opts = {}) {
         sheets: list.filter((e) => e.view.sheet !== null).length,
         solids: solids.count(),
         labels: labelCount,
+        springs: springs.stats(),
         peek: [...peek],
         labelFade: Math.round(labelFade * 100) / 100,
         depth: r2(shownDepth.x),
