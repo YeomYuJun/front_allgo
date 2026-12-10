@@ -9,7 +9,10 @@ import { COMMON_OPTIONS, DEPTH_OPTIONS, asBindResult, need, resolveCommon, resol
 const PTR_H = 16
 // 깊이를 주는 칸 수의 상한과 가장 높은 칸이 떠오르는 높이(칸 폭에 대한 비율, px 범위)
 const DEPTH_CELLS = 512
-const LIFT_RATIO = 1.6, LIFT_MIN = 18, LIFT_MAX = 84
+// 가장 높은 칸의 높이: 칸 폭의 LIFT_RATIO 배, LIFT_MIN~LIFT_MAX px.
+// 기본 카메라(yaw -0.4)에서 높이 h 인 상자 윗면은 판 위로 왼쪽 tan(0.4)h = 0.42h 만큼 밀려 보인다.
+// 왼쪽 칸 글자(13px 고정폭 두세 자, 칸 폭의 0.4배 안팎)를 가리지 않으려면 h <= (cw - 0.4cw) / (2 x 0.42) = 0.71cw
+const LIFT_RATIO = 0.7, LIFT_MIN = 8, LIFT_MAX = 42
 
 export default {
   name: 'array',

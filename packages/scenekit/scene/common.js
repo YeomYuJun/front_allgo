@@ -129,21 +129,42 @@ export function resolveCommon(read, opts, shape) {
   }
 }
 
-/* 수 배열을 0..1 로. 유한한 수가 아닌 칸은 null. 최솟값과 최댓값이 같으면 1 */
-export function rampOf(values) {
-  const fin = values.filter((v) => typeof v === 'number' && Number.isFinite(v))
-  if (!fin.length) return values.map(() => null)
-  const lo = Math.min(...fin), hi = Math.max(...fin)
-  return values.map((v) => (typeof v === 'number' && Number.isFinite(v) ? (hi > lo ? (v - lo) / (hi - lo) : 1) : null))
+// 보초 값 판정: 절댓값이 SENTINEL_MIN 이상이고 바로 아래 절댓값(1 미만이면 1)의 SENTINEL_RATIO 배 이상인 값과 그보다 큰 값
+export const SENTINEL_MIN = 1e5
+export const SENTINEL_RATIO = 100
+
+/* 보초 값으로 볼 절댓값의 하한. 없으면 null. 예: [1e9, 0, 3, 1e9] 는 1e9 */
+export function sentinelFloor(values) {
+  const mags = [...new Set(values.filter((v) => typeof v === 'number' && Number.isFinite(v)).map((v) => Math.abs(v)))].sort((a, b) => a - b)
+  for (let k = 1; k < mags.length; k++) if (mags[k] >= SENTINEL_MIN && mags[k] >= SENTINEL_RATIO * Math.max(1, mags[k - 1])) return mags[k]
+  return null
 }
 
-/* 수 배열을 높이 0..1 로. 유한한 수가 둘 이상의 서로 다른 값이 아니면 null(높이 없음). 수가 아닌 칸은 0 */
+/* 축척에 쓰는 값인지: 유한한 수이고 보초 값이 아니다 */
+function scaled(v, floor) {
+  return typeof v === 'number' && Number.isFinite(v) && (floor === null || Math.abs(v) < floor)
+}
+
+/* 수 배열을 0..1 로. 유한한 수가 아니거나 보초 값인 칸은 null. 최솟값과 최댓값이 같으면 1 */
+export function rampOf(values) {
+  const floor = sentinelFloor(values)
+  const fin = values.filter((v) => scaled(v, floor))
+  if (!fin.length) return values.map(() => null)
+  const lo = Math.min(...fin), hi = Math.max(...fin)
+  return values.map((v) => (scaled(v, floor) ? (hi > lo ? (v - lo) / (hi - lo) : 1) : null))
+}
+
+/*
+ * 수 배열을 높이 0..1 로. 보초 값을 뺀 유한한 수가 둘 이상의 서로 다른 값이 아니면 null(높이 없음).
+ * 수가 아닌 칸과 보초 값인 칸은 0
+ */
 export function heightsOf(values) {
-  const fin = values.filter((v) => typeof v === 'number' && Number.isFinite(v))
+  const floor = sentinelFloor(values)
+  const fin = values.filter((v) => scaled(v, floor))
   if (fin.length < 2) return null
   const lo = Math.min(...fin), hi = Math.max(...fin)
   if (!(hi > lo)) return null
-  return values.map((v) => (typeof v === 'number' && Number.isFinite(v) ? (v - lo) / (hi - lo) : 0))
+  return values.map((v) => (scaled(v, floor) ? (v - lo) / (hi - lo) : 0))
 }
 
 /*
