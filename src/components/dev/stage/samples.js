@@ -308,4 +308,127 @@ const GRAPH3D = {
   ],
 }
 
-export const SAMPLES = [MAZE, FLOOR, TOWER, SORT, LCS3, DIJKSTRA, SPACE, FIB, MAGIC, GRAPH3D].map((s) => ({ ...s, code: src(s.code) }))
+// 성능 측정용 큰 장면. 입력은 시드를 둔 정수 난수로 만든다(같은 시드면 같은 입력)
+function rng(seed) {
+  let s = seed >>> 0
+  return () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296 }
+}
+
+// n x n 미로. 벽 비율 wallRate, 시작 칸과 끝 칸은 비운다
+function gridInput(n, seed, wallRate = 0.27) {
+  const r = rng(seed)
+  const rows = []
+  for (let i = 0; i < n; i++) {
+    let row = ''
+    for (let j = 0; j < n; j++) row += (i === 0 && j === 0) || (i === n - 1 && j === n - 1) || r() >= wallRate ? '.' : '#'
+    rows.push(row)
+  }
+  return `${n} ${n}\n${rows.join('\n')}\n`
+}
+
+// BFS 거리. 거리 층이 바뀔 때만 기록해 프레임 수를 층 수로 줄인다
+function bigGrid(n) {
+  return {
+    id: `grid${n}`,
+    title: `큰 격자 ${n}x${n} BFS(성능 측정)`,
+    note: `${n * n}칸 격자의 BFS 거리입니다. 거리 층이 바뀔 때마다 한 번 기록합니다.`,
+    input: gridInput(n, 7 + n),
+    code: [
+      "const L = require('fs').readFileSync(0, 'utf8').trim().split('\\n')",
+      "const [R, C] = L[0].split(' ').map(Number)",
+      'const board = L.slice(1, R + 1)',
+      'const dist = Array.from({ length: R }, () => new Array(C).fill(-1))',
+      'const q = [[0, 0]]',
+      'dist[0][0] = 0',
+      'let head = 0, layer = -1',
+      'while (head < q.length) {',
+      '  const [r, c] = q[head++]',
+      '  if (dist[r][c] !== layer) {',
+      '    layer = dist[r][c]',
+      '  }',
+      '  for (const [dr, dc] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {',
+      '    const nr = r + dr, nc = c + dc',
+      "    if (nr < 0 || nc < 0 || nr >= R || nc >= C || board[nr][nc] === '#' || dist[nr][nc] >= 0) continue",
+      '    dist[nr][nc] = dist[r][c] + 1',
+      '    q.push([nr, nc])',
+      '  }',
+      '}',
+      'console.log(dist[R - 1][C - 1])',
+    ],
+    insertions: [
+      { afterLine: 6, call: "__t.rec({ wall: board.map((row) => row.split('').map((ch) => ch === '#')), dist })" },
+      { afterLine: 11, call: '__t.rec({ dist, layer })' },
+    ],
+    scene: [
+      "kit.grid('dist', { title: '거리', walls: 'wall', ramp: 'dist' })",
+      "kit.vars(['layer'])",
+    ],
+  }
+}
+
+// 공간의 점 n 개. 간선은 앞 점 가운데 가장 가까운 점(신장 트리)과, 짝수 번 점의 가장 가까운 다른 점. 가중치는 반올림한 거리
+function graphInput(n, seed) {
+  const r = rng(seed)
+  const pts = Array.from({ length: n }, () => [Math.floor(r() * 100), Math.floor(r() * 100), Math.floor(r() * 40)])
+  const d = (a, b) => Math.hypot(pts[a][0] - pts[b][0], pts[a][1] - pts[b][1], pts[a][2] - pts[b][2])
+  const seen = new Set()
+  const edges = []
+  const add = (u, v) => {
+    const k = u < v ? `${u},${v}` : `${v},${u}`
+    if (u === v || seen.has(k)) return
+    seen.add(k)
+    edges.push([u, v, Math.max(1, Math.round(d(u, v)))])
+  }
+  for (let i = 1; i < n; i++) {
+    let best = 0
+    for (let j = 1; j < i; j++) if (d(i, j) < d(i, best)) best = j
+    add(i, best)
+  }
+  for (let i = 0; i < n; i += 2) {
+    let best = i === 0 ? 1 : 0
+    for (let j = 0; j < n; j++) if (j !== i && d(i, j) < d(i, best)) best = j
+    add(i, best)
+  }
+  return `${n} ${edges.length}\n${pts.map((p) => p.join(' ')).join('\n')}\n${edges.map((e) => e.join(' ')).join('\n')}\n`
+}
+
+// 다익스트라. 노드를 확정할 때마다 기록한다
+function bigGraph(n) {
+  return {
+    id: `graph${n}`,
+    title: `큰 그래프 ${n}노드 다익스트라(성능 측정)`,
+    note: `공간의 점 ${n}개를 공으로 놓고 0번 점에서의 최단 거리를 구합니다. 노드를 확정할 때마다 한 번 기록합니다.`,
+    input: graphInput(n, 11 + n),
+    code: [
+      "const L = require('fs').readFileSync(0, 'utf8').trim().split('\\n')",
+      "const [n, m] = L[0].split(' ').map(Number)",
+      "const pts = L.slice(1, n + 1).map((s) => s.split(' ').map(Number))",
+      "const edges = L.slice(n + 1, n + 1 + m).map((s) => s.split(' ').map(Number))",
+      'const adj = Array.from({ length: n }, () => [])',
+      'for (const [u, v, w] of edges) { adj[u].push([v, w]); adj[v].push([u, w]) }',
+      'const INF = 1e9',
+      'const dist = new Array(n).fill(INF)',
+      'const done = new Array(n).fill(false)',
+      'dist[0] = 0',
+      'for (let step = 0; step < n; step++) {',
+      '  let u = -1',
+      '  for (let i = 0; i < n; i++) if (!done[i] && (u < 0 || dist[i] < dist[u])) u = i',
+      '  if (u < 0 || dist[u] === INF) break',
+      '  done[u] = true',
+      '  for (const [v, w] of adj[u]) if (dist[u] + w < dist[v]) dist[v] = dist[u] + w',
+      '}',
+      "console.log(dist.reduce((a, b) => a + (b === INF ? 0 : b), 0))",
+    ],
+    insertions: [
+      { afterLine: 10, call: '__t.rec({ pts, edges, done, shown: dist.map((d) => (d === INF ? null : d)) })' },
+      { afterLine: 16, call: '__t.rec({ u, done, shown: dist.map((d) => (d === INF ? null : d)) })' },
+    ],
+    scene: [
+      "kit.graph('shown', { title: '거리', coords: 'pts', edges: 'edges', floor: true, marks: [{ tag: 'done', mask: 'done' }, { tag: 'active', at: 'u' }] })",
+      "kit.array('shown', { title: 'dist', flat: true, marks: [{ tag: 'active', at: 'u' }] })",
+    ],
+  }
+}
+
+export const SAMPLES = [MAZE, FLOOR, TOWER, SORT, LCS3, DIJKSTRA, SPACE, FIB, MAGIC, GRAPH3D, bigGrid(30), bigGrid(50), bigGraph(100), bigGraph(300)]
+  .map((s) => ({ ...s, code: src(s.code) }))
