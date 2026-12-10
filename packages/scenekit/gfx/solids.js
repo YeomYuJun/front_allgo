@@ -94,6 +94,99 @@ export function solidGeometry(d, { color = false } = {}) {
   return g
 }
 
+/* 위치 목록(점마다 x, y, z)의 앞 n 점을 담는 경계 구 */
+export function boundingSphereOf(position, n) {
+  if (!n) return new THREE.Sphere(new THREE.Vector3(), 0)
+  let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity
+  for (let i = 0; i < n * 3; i += 3) {
+    const x = position[i], y = position[i + 1], z = position[i + 2]
+    if (x < x0) x0 = x; if (x > x1) x1 = x
+    if (y < y0) y0 = y; if (y > y1) y1 = y
+    if (z < z0) z0 = z; if (z > z1) z1 = z
+  }
+  const c = new THREE.Vector3((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2)
+  let r2 = 0
+  for (let i = 0; i < n * 3; i += 3) {
+    const dx = position[i] - c.x, dy = position[i + 1] - c.y, dz = position[i + 2] - c.z
+    const d = dx * dx + dy * dy + dz * dz
+    if (d > r2) r2 = d
+  }
+  return new THREE.Sphere(c, Math.sqrt(r2))
+}
+
+/*
+ * 내용을 바꿔 쓰는 도형 하나. layout 은 속성 이름과 성분 수({ position: 3, normal: 3, uv: 2, ... }), index 는 인덱스를 쓰는지.
+ * set(d): d 는 속성 이름별 수 배열과 index, groups. color 속성은 sRGB 로 받아 선형 색으로 바꾼다.
+ *   용량 안이면 버퍼에 제자리로 쓰고 drawRange, groups, 경계 구를 고친다. 모자라면 두 배 이상의 용량으로 도형을 새로 만들고 true 를 돌려준다
+ *   (그때 부르는 쪽은 메시의 geometry 를 이 객체의 geometry 로 바꾼다).
+ * clear(): 그릴 범위를 0 으로 둔다(버퍼와 용량은 그대로).
+ * 반환 { geometry, set(d), clear(), capacity(), dispose() }
+ */
+export function createDynamicGeometry(layout, { index = true, vertices = 64, indices = 192 } = {}) {
+  let geometry = null, capV = 0, capI = 0
+  function alloc(v, i) {
+    capV = v; capI = i
+    const g = new THREE.BufferGeometry()
+    for (const [name, k] of Object.entries(layout)) {
+      const a = new THREE.BufferAttribute(new Float32Array(capV * k), k)
+      a.setUsage(THREE.DynamicDrawUsage)
+      g.setAttribute(name, a)
+    }
+    if (index) {
+      const ix = new THREE.BufferAttribute(new Uint32Array(capI), 1)
+      ix.setUsage(THREE.DynamicDrawUsage)
+      g.setIndex(ix)
+    }
+    g.setDrawRange(0, 0)
+    if (geometry) geometry.dispose()
+    geometry = g
+  }
+  alloc(vertices, index ? indices : 0)
+  return {
+    get geometry() { return geometry },
+    set(d) {
+      const nv = d.position.length / 3, ni = index ? d.index.length : 0
+      let grown = false
+      if (nv > capV || ni > capI) {
+        let v = capV, i = Math.max(1, capI)
+        while (v < nv) v *= 2
+        while (index && i < ni) i *= 2
+        alloc(v, index ? i : 0)
+        grown = true
+      }
+      for (const [name, k] of Object.entries(layout)) {
+        const a = geometry.getAttribute(name)
+        const src = name === 'color' ? linearRgb(d.color) : d[name]
+        if (!src) continue
+        a.array.set(src)
+        a.clearUpdateRanges()
+        a.addUpdateRange(0, nv * k)
+        a.needsUpdate = true
+      }
+      if (index) {
+        const ix = geometry.getIndex()
+        ix.array.set(d.index)
+        ix.clearUpdateRanges()
+        ix.addUpdateRange(0, ni)
+        ix.needsUpdate = true
+      }
+      geometry.setDrawRange(0, index ? ni : nv)
+      geometry.clearGroups()
+      for (const gr of d.groups || []) geometry.addGroup(gr.start, gr.count, gr.materialIndex)
+      geometry.boundingSphere = boundingSphereOf(d.position, nv)
+      geometry.boundingBox = null
+      return grown
+    },
+    clear() {
+      geometry.setDrawRange(0, 0)
+      geometry.clearGroups()
+      geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 0)
+    },
+    capacity() { return { vertices: capV, indices: capI } },
+    dispose() { geometry.dispose() },
+  }
+}
+
 /*
  * 여러 입체가 함께 쓰는 단위 도형과 그 도형으로 만드는 메시. 재질은 부르는 쪽이 준다.
  * 반환 { ball(material, center, r), box(material, center, [w, h, d]), foot(material, center, r), stem(material, from, to), dispose() }.
@@ -151,22 +244,20 @@ export function stemPositions(pairs) {
 
 /*
  * 여러 기둥을 한 줄 선 묶음(LineSegments) 하나로 그린다. 반환 { object, set(pairs), count(), dispose() }.
- * set 은 도형만 바꾼다. dispose 는 도형만 지운다(재질은 부르는 쪽 것)
+ * set 은 정점 버퍼에 제자리로 쓰고 drawRange 로 그릴 범위를 정한다. 용량이 모자랄 때만 두 배 크기의 도형으로 바꾼다.
+ * dispose 는 도형만 지운다(재질은 부르는 쪽 것)
  */
 export function createStems(material) {
-  const object = new THREE.LineSegments(new THREE.BufferGeometry(), material)
+  const geo = createDynamicGeometry({ position: 3 }, { index: false })
+  const object = new THREE.LineSegments(geo.geometry, material)
   let n = 0
   return {
     object,
     set(pairs) {
-      const old = object.geometry
-      const g = new THREE.BufferGeometry()
-      g.setAttribute('position', new THREE.Float32BufferAttribute(stemPositions(pairs), 3))
-      object.geometry = g
-      old.dispose()
+      if (geo.set({ position: stemPositions(pairs) })) object.geometry = geo.geometry
       n = pairs.length
     },
     count() { return n },
-    dispose() { object.geometry.dispose() },
+    dispose() { geo.dispose() },
   }
 }

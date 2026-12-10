@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import * as THREE from 'three'
 import { srgbToLinear, linearRgb } from '../vertexColor.js'
 import { createSegments, headPoints, segmentColors, lineMesh, createLines, pointOnEdge, HEAD_SPREAD } from '../lines.js'
-import { roundedRect, band, joinGroups, blockCap, blockWall, solidGeometry, createShapes, stemPositions, createStems, ARC_STEPS, BEVEL_STEPS } from '../solids.js'
+import { roundedRect, band, joinGroups, blockCap, blockWall, solidGeometry, createShapes, stemPositions, createStems, createDynamicGeometry, boundingSphereOf, ARC_STEPS, BEVEL_STEPS } from '../solids.js'
 import { pointMatrices, pointColors, createPoints, emptyMatrices } from '../points.js'
 import { createPicker } from '../pick.js'
 
@@ -53,9 +53,19 @@ describe('lines', () => {
     const mat = new THREE.MeshBasicMaterial()
     const d = { position: [0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 1, 1], color: new Array(12).fill(0.5), glow: [1, 1, 1, 1] }
     expect(lineMesh(d, mat).geometry.getAttribute('instanceStart').count).toBe(2)
-    const l = createLines(mat)
+    const l = createLines(mat, 2)
+    const g0 = l.object.geometry
     l.set(d)
-    expect(l.object.geometry.getAttribute('instanceStart').count).toBe(2)
+    expect(l.object.geometry.instanceCount).toBe(2)
+    // 용량 안이면 도형을 바꾸지 않고 제자리로 쓴다
+    l.set({ position: d.position.slice(0, 6), color: d.color.slice(0, 6), glow: [1, 1] })
+    expect(l.object.geometry).toBe(g0)
+    expect(l.object.geometry.instanceCount).toBe(1)
+    // 모자라면 두 배 크기의 도형으로 바꾼다
+    l.set({ position: [...d.position, ...d.position], color: [...d.color, ...d.color], glow: [1, 1, 1, 1, 1, 1, 1, 1] })
+    expect(l.object.geometry).not.toBe(g0)
+    expect(l.object.geometry.instanceCount).toBe(4)
+    expect(l.object.geometry.getAttribute('instanceStart').count).toBe(4)
     l.dispose()
   })
 
@@ -127,14 +137,56 @@ describe('solids', () => {
   })
 })
 
+describe('createDynamicGeometry', () => {
+  const tri = (k) => ({
+    position: [0, 0, 0, k, 0, 0, 0, k, 0], normal: [0, 0, 1, 0, 0, 1, 0, 0, 1], uv: [0, 0, 1, 0, 0, 1],
+    color: [1, 1, 1, 0.5, 0.5, 0.5, 0, 0, 0], index: [0, 1, 2], groups: [{ start: 0, count: 3, materialIndex: 1 }],
+  })
+
+  it('writes in place, sets the draw range, groups, linear colors and bounds', () => {
+    const geo = createDynamicGeometry({ position: 3, normal: 3, uv: 2, color: 3 }, { vertices: 4, indices: 6 })
+    const g0 = geo.geometry
+    expect(geo.set(tri(2))).toBe(false)
+    expect(geo.geometry).toBe(g0)
+    expect(g0.drawRange.count).toBe(3)
+    expect(g0.groups).toEqual([{ start: 0, count: 3, materialIndex: 1 }])
+    expect(g0.getAttribute('color').array[3]).toBeCloseTo(srgbToLinear(0.5))
+    expect(g0.boundingSphere.radius).toBeCloseTo(Math.hypot(1, 1))
+    const v0 = g0.getAttribute('position').version
+    geo.set(tri(4))
+    expect(g0.getAttribute('position').version).toBeGreaterThan(v0)
+    expect(g0.getAttribute('position').array[3]).toBe(4)
+    geo.dispose()
+  })
+
+  it('grows to a new geometry with at least twice the capacity when the data does not fit', () => {
+    const geo = createDynamicGeometry({ position: 3 }, { vertices: 2, indices: 3 })
+    const g0 = geo.geometry
+    expect(geo.set({ position: new Array(15).fill(1), index: [0, 1, 2, 2, 3, 4] })).toBe(true)
+    expect(geo.geometry).not.toBe(g0)
+    expect(geo.capacity()).toEqual({ vertices: 8, indices: 6 })
+    expect(geo.geometry.drawRange.count).toBe(6)
+    geo.dispose()
+  })
+
+  it('boundingSphereOf uses only the first n points', () => {
+    const b = boundingSphereOf([0, 0, 0, 2, 0, 0, 100, 0, 0], 2)
+    expect(b.center.x).toBeCloseTo(1)
+    expect(b.radius).toBeCloseTo(1)
+  })
+})
+
 describe('stems', () => {
   it('stemPositions and createStems put one segment per pair', () => {
     const pairs = [[[0, 0, 0], [0, 0, 2]], [[1, 1, 0], [1, 1, 3]]]
     expect(Array.from(stemPositions(pairs))).toEqual([0, 0, 0, 0, 0, 2, 1, 1, 0, 1, 1, 3])
     const s = createStems(new THREE.LineBasicMaterial())
+    const g0 = s.object.geometry
     s.set(pairs)
     expect(s.count()).toBe(2)
-    expect(s.object.geometry.getAttribute('position').count).toBe(4)
+    expect(s.object.geometry).toBe(g0)
+    expect(s.object.geometry.drawRange.count).toBe(4)
+    expect(Array.from(s.object.geometry.getAttribute('position').array.slice(0, 12))).toEqual(Array.from(stemPositions(pairs)))
     s.dispose()
   })
 })

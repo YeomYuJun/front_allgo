@@ -4,8 +4,8 @@
 import * as THREE from 'three'
 import { drawNode, zOrder } from '../draw.js'
 import { partition, buildTops, buildWalls, buildLines } from './plateGeometry.js'
-import { solidGeometry } from '../../gfx/solids.js'
-import { lineMesh } from '../../gfx/lines.js'
+import { createDynamicGeometry } from '../../gfx/solids.js'
+import { createLines } from '../../gfx/lines.js'
 import { SLAB_PX } from './look.js'
 
 // 판 그림의 해상도 배수와 텍스처 한 변의 상한
@@ -95,6 +95,8 @@ export function createPlateView(ctx, { id, line, sheet, face, box }) {
   let topSurface = null
   const group = new THREE.Group()
   const meshes = { base: null, top: null, labels: null, walls: null, lines: null }
+  // 떠오른 도형 칸마다 바꿔 쓰는 도형({ geometry, set(d), dispose() })
+  const geos = { top: null, labels: null, walls: null, lines: null }
   const lineRes = new THREE.Vector2(1, 1)
   let order = 0
   let opacity = 1
@@ -153,11 +155,22 @@ export function createPlateView(ctx, { id, line, sheet, face, box }) {
   }
 
   /* 칸 하나의 메시를 새 도형으로 바꾼다. 재질은 다시 쓴다. ok 가 아니면 메시를 지운다 */
+  /*
+   * 떠오른 도형 칸 하나의 도형을 data 로 고친다. 메시와 재질은 처음 한 번 만들고 그 뒤에는 도형 버퍼만 바꾼다.
+   * ok 가 아니면 메시를 지우지 않고 그릴 범위를 0 으로 둔다(다시 나타날 때 렌더러가 셰이더를 새로 만들지 않게 한다)
+   */
   function setMesh(slot, make, data, ok) {
     const old = meshes[slot]
-    if (old) { group.remove(old); old.geometry.dispose(); if (!ok) { for (const m of Array.isArray(old.material) ? old.material : [old.material]) m.dispose(); meshes[slot] = null } }
-    if (!ok) return null
-    const mesh = make(old ? old.material : null, data)
+    if (!ok) {
+      if (old) geos[slot].clear()
+      return old
+    }
+    if (old) {
+      if (geos[slot].set(data)) old.geometry = geos[slot].geometry
+      return old
+    }
+    const { mesh, geo } = make(data)
+    geos[slot] = geo
     mesh.userData.view = view
     mesh.userData.part = slot === 'labels' ? 'top' : slot
     mesh.userData.ink = true
@@ -182,33 +195,42 @@ export function createPlateView(ctx, { id, line, sheet, face, box }) {
       if (!topSurface) topSurface = createSurface(b.w, b.h, surface.texture.anisotropy)
       paint(topSurface, topData.order, false)
     }
-    setMesh('top', (mat, d) => {
-      const mesh = new THREE.Mesh(solidGeometry(d), mat || look.capMaterials(topSurface.texture))
+    setMesh('top', (d) => {
+      const geo = createDynamicGeometry({ position: 3, normal: 3, uv: 2, flash: 1 })
+      geo.set(d)
+      const mesh = new THREE.Mesh(geo.geometry, look.capMaterials(topSurface.texture))
       mesh.castShadow = true
       mesh.receiveShadow = true
       mesh.userData.caster = true
-      return mesh
+      return { mesh, geo }
     }, topData && topData.caps, !!(topData && topData.caps.index.length))
-    setMesh('labels', (mat, d) => {
-      const mesh = new THREE.Mesh(solidGeometry(d), mat || look.labelMaterial(topSurface.texture))
+    setMesh('labels', (d) => {
+      const geo = createDynamicGeometry({ position: 3, normal: 3, uv: 2 })
+      geo.set(d)
+      const mesh = new THREE.Mesh(geo.geometry, look.labelMaterial(topSurface.texture))
       mesh.receiveShadow = true
-      return mesh
+      return { mesh, geo }
     }, topData && topData.labels, !!(topData && topData.labels.index.length))
 
     const wallData = !flat && tops.length ? buildWalls(tops, b, unit, depth) : null
-    setMesh('walls', (mat, d) => {
-      const mesh = new THREE.Mesh(solidGeometry(d, { color: true }), mat || look.wallMaterials())
+    setMesh('walls', (d) => {
+      const geo = createDynamicGeometry({ position: 3, normal: 3, uv: 2, flash: 1, color: 3 })
+      geo.set(d)
+      const mesh = new THREE.Mesh(geo.geometry, look.wallMaterials())
       mesh.castShadow = true
       mesh.receiveShadow = true
       mesh.userData.caster = true
-      return mesh
+      return { mesh, geo }
     }, wallData, !!(wallData && wallData.index.length))
 
     const lineData = lines.length || tops.length ? buildLines(lines, flat ? [] : tops, b, unit, depth) : null
-    setMesh('lines', (mat, d) => {
-      const m = mat || look.lineMaterial()
+    setMesh('lines', (d) => {
+      const m = look.lineMaterial()
       if (m.resolution) m.resolution.copy(lineRes)
-      return lineMesh(d, m)
+      const lines = createLines(m)
+      lines.set(d)
+      // 선 묶음은 도형을 스스로 바꿔 끼우므로 메시의 geometry 를 바꿀 일이 없다
+      return { mesh: lines.object, geo: { get geometry() { return lines.object.geometry }, set(x) { lines.set(x); return false }, clear: () => lines.set({ position: [], color: [], glow: [] }), dispose: () => lines.dispose() } }
     }, lineData, !!(lineData && lineData.position.length))
     look.fade([meshes.top, meshes.labels, meshes.walls], opacity)
     look.touch()

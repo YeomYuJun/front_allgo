@@ -71,6 +71,50 @@ function isBlock(n) {
   return n.kind === 'rect' && n.lift > 0 && (n.opacity ?? 1) >= WALL_MIN_OPACITY && !!n.fill
 }
 
+// 상자 도형 조각의 캐시 상한(조각 수). 넘으면 비운다
+const PIECE_MAX = 20000
+const capPieces = new Map(), wallPieces = new Map()
+
+/* 상자 모양의 캐시 키: 가로, 세로, 모서리 반경, 위 모서리 반경(자리와 높이는 조각을 붙일 때 더한다) */
+// 같은 크기 칸의 가로·세로가 자리에 따라 부동소수 오차만큼 달라도 같은 조각을 쓰게 1e-7 로 반올림한다
+const q = (v) => Math.round(v * 1e7)
+const shapeKey = (b) => `${q(b.x1 - b.x0)},${q(b.y1 - b.y0)},${q(b.r)},${q(b.rb)}`
+
+/* 상자 b 를 원점(왼쪽 아래 모서리, 윗면 높이 0)으로 옮긴 치수 */
+const atOrigin = (b) => ({ x0: 0, y0: 0, x1: b.x1 - b.x0, y1: b.y1 - b.y0, z: 0, r: b.r, rb: b.rb })
+
+/* 캐시에서 조각을 찾거나 make() 로 만들어 넣는다 */
+function piece(cache, key, make) {
+  let p = cache.get(key)
+  if (!p) {
+    if (cache.size >= PIECE_MAX) cache.clear()
+    p = make()
+    cache.set(key, p)
+  }
+  return p
+}
+
+/* vert 콜백으로 정점을 모으는 조각 하나: { position, normal, index }(index 는 조각 안 번호) */
+function collect(fill) {
+  const position = [], normal = [], index = []
+  fill((x, y, z, nx, ny, nz) => { position.push(x, y, z); normal.push(nx, ny, nz); return position.length / 3 - 1 }, index)
+  return { position, normal, index }
+}
+
+/* 조각을 목록 끝에 붙인다. 정점 위치에 off([x, y, z])를 더해 복사하고 번호에 앞 정점 수를 더한다. 반환: 붙인 정점 수 */
+function appendPiece(d, list, p, off) {
+  const base = d.position.length / 3
+  for (let i = 0; i < p.position.length; i += 3) {
+    d.position.push(p.position[i] + off[0], p.position[i + 1] + off[1], p.position[i + 2] + off[2])
+    d.normal.push(p.normal[i], p.normal[i + 1], p.normal[i + 2])
+  }
+  for (let i = 0; i < p.index.length; i++) list.push(p.index[i] + base)
+  return p.position.length / 3
+}
+
+/* 캐시 비우기(테스트용) */
+export function clearPieceCache() { capPieces.clear(); wallPieces.clear() }
+
 /* rect 하나의 둥근 상자 치수(판 좌표). r: 모서리 반경, rb: 위 모서리를 깎는 반경, z: 윗면 높이 */
 function blockOf(n, box, unit, depth) {
   const x0 = (n.x - box.x - box.w / 2) * unit, x1 = (n.x + n.w - box.x - box.w / 2) * unit
@@ -96,14 +140,17 @@ export function buildTops(tops, box, unit, depth) {
     d.position.push(x, y, z); d.normal.push(nx, ny, nz); d.uv.push(x / W + 0.5, y / H + 0.5)
     return d.position.length / 3 - 1
   }
-  let glow = 0
-  const cvert = vertIn(caps), lvert = vertIn(labels)
-  const vert = (...a) => { caps.flash.push(glow); return cvert(...a) }
+  const lvert = vertIn(labels)
   for (const n of order) {
     if (isBlock(n)) {
-      glow = n.flash || 0
+      // 같은 모양의 상자는 원점에서 계산해 둔 윗면 조각을 자리와 높이만큼 옮겨 쓴다
       const b = blockOf(n, box, unit, depth)
-      blockCap(b, roundedRect(b), vert, lists[LOOK_KEYS.indexOf(lookKey(n))])
+      const p = piece(capPieces, shapeKey(b), () => { const o = atOrigin(b); return collect((vert, list) => blockCap(o, roundedRect(o), vert, list)) })
+      const from = caps.position.length
+      const k = appendPiece(caps, lists[LOOK_KEYS.indexOf(lookKey(n))], p, [b.x0, b.y0, b.z])
+      for (let i = from; i < caps.position.length; i += 3) caps.uv.push(caps.position[i] / W + 0.5, caps.position[i + 1] / H + 0.5)
+      const glow = n.flash || 0
+      for (let i = 0; i < k; i++) caps.flash.push(glow)
       kept.push(n)
       continue
     }
@@ -133,11 +180,20 @@ export function buildWalls(tops, box, unit, depth) {
     const b = blockOf(n, box, unit, depth)
     const rgb = fillRgb(n)
     const cu = (n.x + n.w / 2 - box.x) / box.w, cv = 1 - (n.y + n.h / 2 - box.y) / box.h
-    const vert = (x, y, z, nx, ny, nz) => {
-      position.push(x, y, z); normal.push(nx, ny, nz); color.push(rgb[0], rgb[1], rgb[2]); uv.push(cu, cv); flash.push(n.flash || 0)
-      return position.length / 3 - 1
+    // 같은 모양의 상자는 원점에서 계산해 둔 윤곽과 번호를 쓰고 두 고리의 높이(0, z - rb)만 넣는다
+    const p = piece(wallPieces, shapeKey(b), () => { const o = atOrigin(b); return collect((vert, list) => blockWall({ ...o, z: 1, rb: 0 }, roundedRect(o), vert, list)) })
+    const m = p.position.length / 6
+    const top = b.z - b.rb
+    const base = position.length / 3
+    for (let i = 0; i < p.position.length; i += 3) {
+      position.push(p.position[i] + b.x0, p.position[i + 1] + b.y0, i / 3 < m ? 0 : top)
+      normal.push(p.normal[i], p.normal[i + 1], p.normal[i + 2])
     }
-    blockWall(b, roundedRect(b), vert, lists[LOOK_KEYS.indexOf(lookKey(n))])
+    const list = lists[LOOK_KEYS.indexOf(lookKey(n))]
+    for (let i = 0; i < p.index.length; i++) list.push(p.index[i] + base)
+    const k = 2 * m
+    const glow = n.flash || 0
+    for (let i = 0; i < k; i++) { color.push(rgb[0], rgb[1], rgb[2]); uv.push(cu, cv); flash.push(glow) }
   }
   return { position, normal, color, uv, flash, ...joinGroups(lists) }
 }

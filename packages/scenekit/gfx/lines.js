@@ -44,21 +44,42 @@ export function lineMesh(d, material) {
   return new LineSegments2(g, material)
 }
 
+/* 선분 capacity 개를 담는 빈 도형(인스턴스 버퍼는 제자리로 바꿔 쓴다) */
+function emptyLineGeometry(capacity) {
+  const g = new LineSegmentsGeometry()
+  g.setPositions(new Float32Array(capacity * 6))
+  g.setColors(new Float32Array(capacity * 6))
+  g.instanceCount = 0
+  return g
+}
+
 /*
  * 내용을 바꿔 쓰는 선 묶음 하나. 반환 { object(LineSegments2), set(d), dispose() }.
- * set 은 도형만 바꾸고 재질과 메시는 그대로 둔다. dispose 는 도형만 지운다(재질은 부르는 쪽 것)
+ * set 은 인스턴스 버퍼에 제자리로 쓰고 instanceCount 로 그릴 선분 수를 정한다. 용량이 모자랄 때만 두 배 크기의 도형으로 바꾼다.
+ * 재질과 메시는 그대로 둔다. dispose 는 도형만 지운다(재질은 부르는 쪽 것)
  */
-export function createLines(material) {
-  const object = lineMesh({ position: [], color: [], glow: [] }, material)
+export function createLines(material, capacity = 64) {
+  let cap = capacity
+  const object = new LineSegments2(emptyLineGeometry(cap), material)
   return {
     object,
     set(d) {
-      const old = object.geometry
-      const g = new LineSegmentsGeometry()
-      g.setPositions(d.position)
-      g.setColors(segmentColors(d))
-      object.geometry = g
-      old.dispose()
+      const n = d.position.length / 6
+      if (n > cap) {
+        while (cap < n) cap *= 2
+        const old = object.geometry
+        object.geometry = emptyLineGeometry(cap)
+        old.dispose()
+      }
+      const g = object.geometry
+      const pos = g.getAttribute('instanceStart').data, col = g.getAttribute('instanceColorStart').data
+      pos.array.set(d.position)
+      col.array.set(segmentColors(d))
+      for (const b of [pos, col]) { b.clearUpdateRanges(); b.addUpdateRange(0, n * 6); b.needsUpdate = true }
+      g.instanceCount = n
+      g.boundingBox = null
+      g.boundingSphere = null
+      if (n) { g.computeBoundingBox(); g.computeBoundingSphere() }
     },
     dispose() { object.geometry.dispose() },
   }

@@ -18,8 +18,22 @@ const TINT_FLOOR = 0.22
 const LABEL_PX = 13
 // 포인터로 가리킬 수 있는 판의 불투명도 하한(stageRenderer 와 같은 값)
 const PICK_OPACITY = 0.35
-// 공과 발자국 인스턴스 묶음의 처음 크기. 넘치면 두 배씩 늘려 다시 만든다
+// 공과 발자국 인스턴스 묶음의 처음 크기. 넘치면 필요한 수의 두 배 이상인 2 의 거듭제곱으로 다시 만든다
 const INSTANCE_START = 64
+
+/* 공 n 개를 담을 묶음 크기: n 의 두 배 이상인 2 의 거듭제곱(INSTANCE_START 이상) */
+export function instanceCapacity(n) {
+  let cap = INSTANCE_START
+  while (cap < 2 * n) cap *= 2
+  return cap
+}
+// 흐려지는 공의 불투명도 단계 수. 단계마다 재질 하나를 함께 쓰는 인스턴스 묶음 하나로 그린다
+export const FADE_LEVELS = 8
+
+/* 흐려지는 공의 불투명도 단계(1..FADE_LEVELS-1). 0 이면 보이지 않으므로 그리지 않는다 */
+export function fadeLevel(opacity) {
+  return Math.max(0, Math.min(FADE_LEVELS - 1, Math.round(opacity * FADE_LEVELS)))
+}
 
 /* 입체 색에 밝기 하한을 적용한 sRGB 색 */
 export function tintRgb(rgb) {
@@ -134,7 +148,7 @@ export function labelInk(rgb, on = null) {
  *   self 는 그 글자가 붙은 입체: 메시, 또는 인스턴스 묶음의 공이면 { object, instanceId }.
  * meshes(): 가려짐 판정에 쓸 입체 메시(공 인스턴스 묶음 포함).
  * 불투명한 공, 그 기둥과 발자국은 판마다 인스턴스 묶음 하나씩으로 그리고 기록이 바뀌면 인스턴스 속성만 고친다.
- * 흐려지는 공(opacity < 1)과 상자는 하나씩 메시로 그린다.
+ * 흐려지는 공(opacity < 1)은 불투명도를 FADE_LEVELS 단계로 반올림해 단계마다 인스턴스 묶음 하나로 그린다. 상자는 하나씩 메시로 그린다.
  */
 export function createSolids() {
   let look = null
@@ -142,6 +156,8 @@ export function createSolids() {
   let split = new Map(), splitFor = null
   // 판 id -> { view, group, sig, opacity, items: [{ mesh, materials, textures, geometries }], labels, inst, ballNodes }
   const groups = new Map()
+  // 판이 다시 만들어질 때 쓸 인스턴스 묶음(판 id -> inst). 렌더러가 셰이더를 새로 만들지 않게 묶음을 지우지 않고 둔다
+  const pool = new Map()
   const shapes = createShapes()
   const picker = createPicker()
 
@@ -170,20 +186,44 @@ export function createSolids() {
     g.items = []
     g.labels = []
     // 인스턴스 묶음은 지우지 않고 다시 붙인다
-    if (g.inst) for (const o of [g.inst.balls.object, g.inst.feet.object, g.inst.stems.object]) g.group.add(o)
+    if (g.inst) {
+      for (const o of [g.inst.balls.object, g.inst.feet.object, g.inst.stems.object]) g.group.add(o)
+      for (const b of g.inst.fade.values()) if (b.points) g.group.add(b.points.object)
+    }
+  }
+
+  /* 불투명도 단계 하나의 공 묶음. 공이 capacity 를 넘으면 두 배 크기로 다시 만든다 */
+  function fadeBatch(g, level, n) {
+    let b = g.inst.fade.get(level)
+    if (!b) {
+      const mat = look.solid([1, 1, 1])
+      mat.transparent = true
+      mat.opacity = level / FADE_LEVELS
+      mat.userData.base = mat.opacity
+      b = { mat, capacity: 0, points: null, nodes: [] }
+      g.inst.fade.set(level, b)
+    }
+    // 단계 묶음의 크기는 불투명한 공 묶음과 같게 둔다(같은 크기면 렌더러가 셰이더를 함께 쓴다)
+    if (n > b.capacity || b.capacity < g.inst.capacity) {
+      const cap = Math.max(instanceCapacity(n), g.inst.capacity)
+      if (b.points) { g.group.remove(b.points.object); b.points.dispose() }
+      b.points = createPoints({ shape: 'sphere', material: b.mat, capacity: cap, segments: 28 })
+      g.group.add(b.points.object)
+      b.capacity = cap
+    }
+    return b
   }
 
   /* 판 하나의 인스턴스 묶음. 공이 capacity 를 넘으면 공과 발자국 묶음을 두 배 크기로 다시 만든다 */
   function instancesFor(g, n) {
     if (!g.inst) {
       const mats = { balls: look.solid([1, 1, 1]), feet: look.foot(), stems: look.stem() }
-      g.inst = { mats, capacity: 0, balls: null, feet: null, stems: createStems(mats.stems) }
+      g.inst = { mats, capacity: 0, balls: null, feet: null, stems: createStems(mats.stems), fade: new Map() }
       g.group.add(g.inst.stems.object)
     }
     const inst = g.inst
     if (n > inst.capacity) {
-      let cap = Math.max(INSTANCE_START, inst.capacity)
-      while (cap < n) cap *= 2
+      const cap = Math.max(instanceCapacity(n), inst.capacity)
       for (const k of ['balls', 'feet']) if (inst[k]) { g.group.remove(inst[k].object); inst[k].dispose() }
       inst.balls = createPoints({ shape: 'sphere', material: inst.mats.balls, capacity: cap, segments: 28 })
       inst.feet = createPoints({ shape: 'disc', material: inst.mats.feet, capacity: cap, segments: 28 })
@@ -199,14 +239,20 @@ export function createSolids() {
     g.inst.feet && g.inst.feet.dispose()
     g.inst.stems.dispose()
     for (const m of Object.values(g.inst.mats)) m.dispose()
+    for (const b of g.inst.fade.values()) { if (b.points) b.points.dispose(); b.mat.dispose() }
     g.inst = null
   }
 
-  function drop(id) {
+  /* 판 하나의 입체를 치운다. 인스턴스 묶음은 지우지 않고 pool 에 두어 같은 판 id 가 다시 오면 쓴다(keep 이 false 면 지운다) */
+  function drop(id, keep = true) {
     const g = groups.get(id)
     if (!g) return
     clear(g)
-    dropInstances(g)
+    if (g.inst && keep) {
+      for (const o of [...g.group.children]) g.group.remove(o)
+      pool.set(id, g.inst)
+      g.inst = null
+    } else dropInstances(g)
     if (g.group.parent) g.group.parent.remove(g.group)
     groups.delete(id)
   }
@@ -226,44 +272,45 @@ export function createSolids() {
   function build(g, nodes, box, unit, depth) {
     clear(g)
     const specs = solidSpecs(nodes, box, unit, depth)
-    const solidBall = (spec) => spec.kind === 'ball' && spec.opacity >= 0.999
-    const nBalls = specs.filter(solidBall).length
+    const isBall = (spec) => spec.kind === 'ball'
+    const solidBall = (spec) => isBall(spec) && spec.opacity >= 0.999
+    const nBalls = specs.filter(isBall).length
     const inst = nBalls || g.inst ? instancesFor(g, nBalls) : null
+    // 흐려지는 공: 단계별 개수를 먼저 세어 묶음을 마련한다
+    const fadeCount = new Map()
+    for (const spec of specs) if (isBall(spec) && !solidBall(spec)) { const k = fadeLevel(spec.opacity); if (k) fadeCount.set(k, (fadeCount.get(k) || 0) + 1) }
+    const fades = new Map()
+    if (inst) {
+      for (const [k, n] of fadeCount) fades.set(k, { batch: fadeBatch(g, k, n), balls: [], nodes: [] })
+      for (const [k, b] of inst.fade) if (!fades.has(k)) fades.set(k, { batch: b, balls: [], nodes: [] })
+    }
     const balls = [], feet = [], stems = [], ballNodes = []
     for (const spec of specs) {
       const it = { mesh: null, materials: [], textures: [], geometries: [] }
       if (spec.kind === 'text') { addText(g, spec); continue }
-      if (solidBall(spec)) {
+      if (isBall(spec)) {
         const [x, y, z] = spec.center, r = spec.size[0]
-        addLabel(g, spec, spec.center, { object: inst.balls.object, instanceId: balls.length }, r)
-        balls.push({ at: spec.center, size: r, rgb: tintRgb(spec.rgb) })
-        ballNodes.push(spec.node)
+        const solid = solidBall(spec)
+        const fade = solid ? null : fades.get(fadeLevel(spec.opacity))
+        if (!solid && !fade) continue
+        const list = solid ? balls : fade.balls
+        addLabel(g, spec, spec.center, { object: solid ? inst.balls.object : fade.batch.points.object, instanceId: list.length }, r)
+        list.push({ at: spec.center, size: r, rgb: tintRgb(spec.rgb) })
+        ;(solid ? ballNodes : fade.nodes).push(spec.node)
         // 판에서 떠 있으면 판까지 기둥을 내리고 판 위에 발자국을 남긴다
         if (z > r) { stems.push([[x, y, 0], [x, y, z - r]]); feet.push({ at: [x, y, 0.002], size: r * 0.85 }) }
         continue
       }
+      // 상자: 하나씩 메시로 그린다
       const mat = look.solid(spec.rgb)
-      const mesh = spec.kind === 'ball' ? shapes.ball(mat, spec.center, spec.size[0]) : shapes.box(mat, spec.center, spec.size)
+      const mesh = shapes.box(mat, spec.center, spec.size)
       mesh.userData.node = spec.node
       mesh.userData.opacity = spec.opacity
       g.group.add(mesh)
       it.mesh = mesh
       it.materials.push(mat)
       const [x, y, z] = spec.center
-      if (spec.kind === 'ball') {
-        const r = spec.size[0]
-        // 판에서 떠 있으면 판까지 기둥을 내리고 판 위에 발자국을 남긴다
-        if (z > r) {
-          const stem = look.stem()
-          const line = shapes.stem(stem, [x, y, 0], [x, y, z - r])
-          g.group.add(line.object)
-          it.geometries.push(line.geometry)
-          const foot = look.foot()
-          g.group.add(shapes.foot(foot, [x, y, 0.002], r * 0.85))
-          it.materials.push(stem, foot)
-        }
-        addLabel(g, spec, spec.center, mesh, r)
-      } else addLabel(g, spec, [x, y, z + spec.size[2] / 2 + (LABEL_PX * unit) / 2], mesh, 0)
+      addLabel(g, spec, [x, y, z + spec.size[2] / 2 + (LABEL_PX * unit) / 2], mesh, 0)
       g.items.push(it)
     }
     g.ballNodes = ballNodes
@@ -271,6 +318,7 @@ export function createSolids() {
       inst.balls.set(balls)
       inst.feet.set(feet)
       inst.stems.set(stems)
+      for (const f of fades.values()) { f.batch.points.set(f.balls); f.batch.nodes = f.nodes }
     }
   }
 
@@ -285,6 +333,7 @@ export function createSolids() {
           if (m.transparent !== t) { m.transparent = t; m.needsUpdate = true }
         }
       }
+      for (const b of g.inst.fade.values()) b.mat.opacity = b.mat.userData.base * op
     }
     for (const it of g.items) {
       const main = it.mesh ? it.mesh.material : null
@@ -315,7 +364,13 @@ export function createSolids() {
       if (!e) continue
       let g = groups.get(id)
       if (!g) {
-        g = { view: e.view, group: new THREE.Group(), sig: null, opacity: -1, items: [], labels: [], inst: null, ballNodes: [] }
+        g = { view: e.view, group: new THREE.Group(), sig: null, opacity: -1, items: [], labels: [], inst: pool.get(id) || null, ballNodes: [] }
+        pool.delete(id)
+        if (g.inst) {
+          g.group.add(g.inst.stems.object)
+          for (const o of [g.inst.balls, g.inst.feet]) if (o) g.group.add(o.object)
+          for (const b of g.inst.fade.values()) if (b.points) g.group.add(b.points.object)
+        }
         e.view.group.add(g.group)
         groups.set(id, g)
       }
@@ -336,6 +391,7 @@ export function createSolids() {
       if (g.opacity < PICK_OPACITY || !g.view.group.visible) continue
       for (const it of g.items) if (it.mesh) meshes.push(it.mesh)
       if (g.inst && g.ballNodes.length) { g.inst.balls.object.userData.nodes = g.ballNodes; meshes.push(g.inst.balls.object) }
+      if (g.inst) for (const b of g.inst.fade.values()) if (b.nodes.length) { b.points.object.userData.nodes = b.nodes; meshes.push(b.points.object) }
     }
     if (!meshes.length) return null
     for (const h of picker.cast(stage.camera, x, y, W, H, meshes)) {
@@ -366,6 +422,7 @@ export function createSolids() {
       if (!g.view.group.visible) continue
       for (const it of g.items) if (it.mesh) out.push(it.mesh)
       if (g.inst && g.ballNodes.length) out.push(g.inst.balls.object)
+      if (g.inst) for (const b of g.inst.fade.values()) if (b.nodes.length) out.push(b.points.object)
     }
     return out
   }
@@ -377,9 +434,19 @@ export function createSolids() {
     labels,
     meshes,
     /* 지금 만든 입체 수(공과 상자. billboard 글자는 세지 않는다) */
-    count() { let k = 0; for (const g of groups.values()) { k += g.ballNodes.length; for (const it of g.items) if (it.mesh) k++ } return k },
+    count() {
+      let k = 0
+      for (const g of groups.values()) {
+        k += g.ballNodes.length
+        if (g.inst) for (const b of g.inst.fade.values()) k += b.nodes.length
+        for (const it of g.items) if (it.mesh) k++
+      }
+      return k
+    },
     dispose() {
-      for (const id of [...groups.keys()]) drop(id)
+      for (const id of [...groups.keys()]) drop(id, false)
+      for (const inst of pool.values()) dropInstances({ inst })
+      pool.clear()
       shapes.dispose()
       if (look) look.dispose()
       look = null

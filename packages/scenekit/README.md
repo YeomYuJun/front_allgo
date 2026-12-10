@@ -93,7 +93,7 @@ import 규칙(`__tests__/boundary.spec.js` 가 검사한다):
 | `headPoints(tip, tail, len, spread = 0.45)` | 평면 좌표 `tail -> tip` 선의 화살촉 끝점 둘 |
 | `segmentColors(d)` | 선분 자료의 선형 정점 색(밝기 배수를 곱한 것) |
 | `lineMesh(d, material)` | 선분 자료로 만든 `LineSegments2` |
-| `createLines(material)` | `{ object, set(d), dispose() }`. `set` 은 도형만 바꾼다. `dispose` 는 도형만 지운다 |
+| `createLines(material, capacity = 64)` | `{ object, set(d), dispose() }`. `set` 은 인스턴스 버퍼에 제자리로 쓰고 `instanceCount` 로 그릴 선분 수를 정한다. 용량이 모자랄 때만 두 배 크기의 도형으로 바꾼다. 메시와 재질은 그대로다. `dispose` 는 도형만 지운다 |
 | `pointOnEdge(a, b, t)` | 선분 위 진행도 `t`(0..1 로 자른다)의 점 |
 | `createEdgeRunner(parent, radius, material)` | 간선 위를 가는 구 하나. `{ set(a, b, t), hide(), dispose() }` |
 
@@ -106,9 +106,11 @@ import 규칙(`__tests__/boundary.spec.js` 가 검사한다):
 | `blockWall(b, ring, vert, list)` | 옆면 띠(`z = 0` 에서 `z - rb` 까지) |
 | `band(index, a, b, m)`, `joinGroups(lists)` | 두 고리를 잇는 삼각형, 재질 칸별 번호 목록을 하나로 잇고 `groups` 를 만든 것 |
 | `solidGeometry(d, { color })` | `{ position, normal, uv, index, groups?, flash?, color? }` 로 만든 `BufferGeometry`. `color` 가 true 면 정점 색을 넣는다 |
+| `createDynamicGeometry(layout, { index = true, vertices = 64, indices = 192 })` | 내용을 바꿔 쓰는 도형 `{ geometry, set(d), capacity(), dispose() }`. `layout` 은 속성 이름과 성분 수(예: `{ position: 3, normal: 3, uv: 2 }`), `d` 는 속성별 수 배열과 `index`, `groups`(`color` 는 sRGB). 용량 안이면 버퍼에 제자리로 쓰고 `drawRange`, `groups`, 경계 구를 고친다. 모자라면 두 배 이상의 용량으로 새 도형을 만들고 `set` 이 true 를 돌려준다(부르는 쪽이 메시의 `geometry` 를 바꾼다) |
+| `boundingSphereOf(position, n)` | 위치 목록의 앞 `n` 점을 담는 경계 구 |
 | `createShapes()` | `{ ball(material, center, r), box(material, center, [w, h, d]), foot(material, center, r), stem(material, from, to), dispose() }`. 단위 구·상자·원판을 함께 쓴다. `stem` 은 `{ object, geometry }` 이고 그 도형은 부르는 쪽이 지운다 |
 | `createBallInstances(material, capacity)` | 구가 많을 때 인스턴스 하나로 그리는 경로(`createPoints` 의 구 모양) |
-| `stemPositions(pairs)`, `createStems(material)` | 기둥 목록 `[[from, to], ...]` 의 선분 정점, 그 목록을 `LineSegments` 하나로 그리는 `{ object, set(pairs), count(), dispose() }` |
+| `stemPositions(pairs)`, `createStems(material)` | 기둥 목록 `[[from, to], ...]` 의 선분 정점, 그 목록을 `LineSegments` 하나로 그리는 `{ object, set(pairs), count(), dispose() }`(정점 버퍼에 제자리로 쓰고 `drawRange` 로 범위를 정한다) |
 
 `gfx/points.js`(점 묶음, 인스턴스 메시 하나). 점 하나는 `{ at: [x, y, z], size(반지름), rgb }` 다.
 

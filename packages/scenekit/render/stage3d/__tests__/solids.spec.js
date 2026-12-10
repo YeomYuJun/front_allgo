@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { solidSpecs, createSolids } from '../solids.js'
+import { solidSpecs, createSolids, fadeLevel, FADE_LEVELS, instanceCapacity } from '../solids.js'
 
 const BOX = { x: 0, y: 0, w: 200, h: 100 }
 
@@ -42,5 +42,23 @@ describe('createSolids.take', () => {
     const rest = s.take(mixed)
     expect(rest.map((n) => n.key)).toEqual(['0:a'])
     expect(s.take(mixed)).toBe(rest)
+  })
+})
+
+describe('fadeLevel', () => {
+  it('rounds opacity to a level and gives 0 for nearly invisible balls', () => {
+    expect(FADE_LEVELS).toBe(8)
+    expect(fadeLevel(0.03)).toBe(0)
+    expect(fadeLevel(0.5)).toBe(4)
+    expect(fadeLevel(0.98)).toBe(7)
+  })
+})
+
+describe('instanceCapacity', () => {
+  it('is a power of two at least twice the count and at least 64', () => {
+    expect(instanceCapacity(0)).toBe(64)
+    expect(instanceCapacity(32)).toBe(64)
+    expect(instanceCapacity(33)).toBe(128)
+    expect(instanceCapacity(300)).toBe(1024)
   })
 })
