@@ -9,6 +9,12 @@ import { approach, uvToPx } from './layout3d.js'
 const EPS = 1e-3
 // 한 프레임에 dt 로 쓰는 시간의 상한(초). 탭이 가려졌다 돌아올 때 한 번에 뛰지 않게 한다
 const MAX_DT = 0.1
+// 해상도 단계(장치 픽셀 비에 곱한다). 연달아 그린 프레임의 간격이 SLOW_MS 를 넘는 일이 SLOW_COUNT 번 쌓이면 한 단계 내린다
+const PIXEL_STEPS = [1, 0.82, 0.68, 0.55]
+const SLOW_MS = 30
+const SLOW_COUNT = 12
+// 이 시간(ms) 동안 그리지 않으면 멈춘 것으로 보고 해상도를 원래대로 올려 한 번 더 그린다
+const IDLE_MS = 400
 
 /*
  * canvas: 그릴 캔버스(호스트 요소의 크기를 따른다). opts: { fov, fitAspect, distance, yaw, pitch, target, maxAzimuth, reducedMotion, backend }
@@ -70,6 +76,25 @@ export function createStage(canvas, opts = {}) {
   // 카메라가 다 담아야 하는 범위({ width, height, depth, yaw, pitch, margin }, 장면 단위). 있으면 화면 비율이 바뀔 때 거리를 다시 잡는다
   let frame = null
   const reduced = !!opts.reducedMotion
+  // 그리기 함수(없으면 renderer.render)와 해상도 단계 상태
+  let renderFn = null
+  let step = 0, slow = 0, lastDrawn = 0
+
+  function pixelRatio() { return Math.min(window.devicePixelRatio || 1, 2) * PIXEL_STEPS[step] }
+
+  function applyPixelRatio() {
+    renderer.setPixelRatio(pixelRatio())
+    renderer.setSize(W, H, false)
+  }
+
+  /* 연달아 그린 프레임의 간격으로 해상도 단계를 정한다 */
+  function trackFrame(now) {
+    if (lastDrawn && now - lastDrawn < IDLE_MS) {
+      if (now - lastDrawn > SLOW_MS) slow++
+      if (slow >= SLOW_COUNT && step < PIXEL_STEPS.length - 1) { step++; slow = 0; if (W && H) applyPixelRatio() }
+    } else slow = 0
+    lastDrawn = now
+  }
 
   /* frame 의 범위가 화면에 다 들어오는 거리로 카메라를 옮긴다. resetDir 이면 방향도 frame 의 yaw, pitch 로 되돌린다 */
   function applyFrame(resetDir) {
@@ -96,8 +121,7 @@ export function createStage(canvas, opts = {}) {
     const w = canvas.clientWidth, h = canvas.clientHeight
     if (!w || !h || (!force && w === W && h === H)) return
     W = w; H = h
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
-    renderer.setSize(w, h, false)
+    applyPixelRatio()
     camera.aspect = w / h
     if (frame) { applyFrame(false); return }
     // 가로가 좁으면 세로 화각을 넓혀 fitAspect 비율의 화면에서 보이던 가로 범위가 그대로 보이게 한다
@@ -175,7 +199,8 @@ export function createStage(canvas, opts = {}) {
   }
 
   function renderNow() {
-    renderer.render(scene, camera)
+    if (renderFn) renderFn()
+    else renderer.render(scene, camera)
     for (const fn of afterRender) fn()
   }
 
@@ -187,8 +212,14 @@ export function createStage(canvas, opts = {}) {
     last = now
     const moved = controls.update()
     const moving = advance(dt)
-    if (!ready || !(dirty || moved || moving)) return
+    if (!ready) return
+    if (!(dirty || moved || moving)) {
+      // 멈추면 해상도를 원래 단계로 올리고 한 번 더 그린다
+      if (step > 0 && now - lastDrawn > IDLE_MS) { step = 0; slow = 0; applyPixelRatio(); dirty = true }
+      return
+    }
     dirty = false
+    trackFrame(now)
     // 그리기를 대신 맡은 쪽(HTML-in-Canvas 의 paint 이벤트)이 있으면 요청만 하고, 없으면 바로 그린다
     if (driver) driver()
     else renderNow()
@@ -246,6 +277,10 @@ export function createStage(canvas, opts = {}) {
     onAfterRender(fn) { afterRender.push(fn); return () => { const i = afterRender.indexOf(fn); if (i >= 0) afterRender.splice(i, 1) } },
     /* 그리기를 맡을 함수. null 이면 무대가 직접 그린다 */
     setDriver(fn) { driver = fn || null; dirty = true },
+    /* renderer.render 대신 부를 그리기 함수(후처리 등). null 이면 renderer.render */
+    setRender(fn) { renderFn = fn || null; dirty = true },
+    /* 지금 해상도 단계(PIXEL_STEPS 의 값) */
+    pixelStep() { return PIXEL_STEPS[step] },
     dispose() {
       alive = false
       if (raf) cancelAnimationFrame(raf)

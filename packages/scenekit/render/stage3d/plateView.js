@@ -6,6 +6,7 @@ import { LineSegments2 } from 'three/addons/lines/webgpu/LineSegments2.js'
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js'
 import { drawNode, zOrder } from '../draw.js'
 import { partition, buildTops, buildWalls, buildLines } from './plateGeometry.js'
+import { SLAB_PX } from './look.js'
 
 // 판 그림의 해상도 배수와 텍스처 한 변의 상한
 const PIXEL_RATIO = 2
@@ -46,16 +47,27 @@ function createSurface(w, h, aniso) {
 function meshGeometry(d, withColor) {
   const g = new THREE.BufferGeometry()
   g.setAttribute('position', new THREE.Float32BufferAttribute(d.position, 3))
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(d.normal, 3))
   g.setAttribute('uv', new THREE.Float32BufferAttribute(d.uv, 2))
+  if (d.flash) g.setAttribute('flash', new THREE.Float32BufferAttribute(d.flash, 1))
   if (withColor) g.setAttribute('color', new THREE.BufferAttribute(srgb(d.color), 3))
   g.setIndex(d.index)
+  for (const gr of d.groups || []) g.addGroup(gr.start, gr.count, gr.materialIndex)
   return g
+}
+
+/* 선분 색(sRGB)을 선형 색으로 바꾸고 점마다 밝기 배수를 곱한다 */
+function lineColors(d) {
+  const c = srgb(d.color)
+  for (let i = 0; i < c.length; i++) c[i] *= d.glow ? d.glow[Math.floor(i / 3)] : 1
+  return Array.from(c)
 }
 
 /*
  * ctx: { stage(createStage 결과), look(createLook 결과), unit(장면 1px 의 세계 길이) }
  * 판: { id, line, sheet, face, box(판 그림이 덮는 장면 px 범위 { x, y, w, h }) }
  * 메시의 userData.view 는 이 판 보기, userData.part 는 'base' | 'top' | 'walls' | 'lines' 다.
+ * 떠오른 면은 메시 둘이다: 상자 윗면(top, 그림자를 드리운다)과 글자, 원의 평면 사각형(labels, part 는 'top').
  */
 export function createPlateView(ctx, { id, line, sheet, face, box }) {
   const { stage, look, unit } = ctx
@@ -63,10 +75,11 @@ export function createPlateView(ctx, { id, line, sheet, face, box }) {
   const surface = createSurface(box.w, box.h, aniso)
   let topSurface = null
   const group = new THREE.Group()
-  const meshes = { base: null, top: null, walls: null, lines: null }
+  const meshes = { base: null, top: null, labels: null, walls: null, lines: null }
   const lineRes = new THREE.Vector2(1, 1)
   let order = 0
   let opacity = 1
+  let poseKey = ''
 
   const view = {
     id, line, sheet, face, box, group,
@@ -75,7 +88,7 @@ export function createPlateView(ctx, { id, line, sheet, face, box }) {
     update,
     setPose,
     setRenderOrder,
-    meshes: () => [meshes.walls, meshes.top, meshes.base].filter(Boolean),
+    meshes: () => [meshes.walls, meshes.top, meshes.labels, meshes.base].filter(Boolean),
     setLineResolution,
     dispose,
   }
@@ -83,7 +96,17 @@ export function createPlateView(ctx, { id, line, sheet, face, box }) {
   meshes.base = new THREE.Mesh(new THREE.PlaneGeometry(box.w * unit, box.h * unit), look.plateMaterial(surface.texture))
   meshes.base.userData.view = view
   meshes.base.userData.part = 'base'
+  meshes.base.receiveShadow = true
   group.add(meshes.base)
+  // 판의 두께: 윗면이 판 그림과 같은 자리에 오는 상자. 포인터 판정에는 쓰지 않는다
+  const slabT = SLAB_PX * unit
+  const slab = new THREE.Mesh(new THREE.BoxGeometry(box.w * unit, box.h * unit, slabT), look.slabMaterial())
+  slab.position.z = -slabT / 2
+  slab.castShadow = true
+  slab.receiveShadow = true
+  slab.userData.caster = true
+  group.add(slab)
+  group.userData.plate = true
   stage.scene.add(group)
 
   function paint(s, nodes, backdrop) {
@@ -97,22 +120,23 @@ export function createPlateView(ctx, { id, line, sheet, face, box }) {
   }
 
   function applyOrder() {
-    const { base, walls, lines, top } = meshes
+    const { base, walls, lines, top, labels } = meshes
     base.renderOrder = order
     if (walls) walls.renderOrder = order + 1
     if (lines) lines.renderOrder = order + 2
     if (top) top.renderOrder = order + 3
+    if (labels) labels.renderOrder = order + 3
   }
 
   /* 칸 하나의 메시를 새 도형으로 바꾼다. 재질은 다시 쓴다. ok 가 아니면 메시를 지운다 */
   function setMesh(slot, make, data, ok) {
     const old = meshes[slot]
-    if (old) { group.remove(old); old.geometry.dispose(); if (!ok) { old.material.dispose(); meshes[slot] = null } }
+    if (old) { group.remove(old); old.geometry.dispose(); if (!ok) { for (const m of Array.isArray(old.material) ? old.material : [old.material]) m.dispose(); meshes[slot] = null } }
     if (!ok) return null
     const mesh = make(old ? old.material : null, data)
     mesh.userData.view = view
-    mesh.userData.part = slot
-    mesh.material.opacity = opacity
+    mesh.userData.part = slot === 'labels' ? 'top' : slot
+    look.fade([mesh], opacity)
     group.add(mesh)
     meshes[slot] = mesh
     applyOrder()
@@ -133,22 +157,39 @@ export function createPlateView(ctx, { id, line, sheet, face, box }) {
       if (!topSurface) topSurface = createSurface(b.w, b.h, surface.texture.anisotropy)
       paint(topSurface, topData.order, false)
     }
-    setMesh('top', (mat, d) => new THREE.Mesh(meshGeometry(d, false), mat || look.topMaterial(topSurface.texture)),
-      topData, !!(topData && topData.order.length))
+    setMesh('top', (mat, d) => {
+      const mesh = new THREE.Mesh(meshGeometry(d, false), mat || look.capMaterials(topSurface.texture))
+      mesh.castShadow = true
+      mesh.receiveShadow = true
+      mesh.userData.caster = true
+      return mesh
+    }, topData && topData.caps, !!(topData && topData.caps.index.length))
+    setMesh('labels', (mat, d) => {
+      const mesh = new THREE.Mesh(meshGeometry(d, false), mat || look.labelMaterial(topSurface.texture))
+      mesh.receiveShadow = true
+      return mesh
+    }, topData && topData.labels, !!(topData && topData.labels.index.length))
 
     const wallData = !flat && tops.length ? buildWalls(tops, b, unit, depth) : null
-    setMesh('walls', (mat, d) => new THREE.Mesh(meshGeometry(d, true), mat || look.wallMaterial()),
-      wallData, !!(wallData && wallData.index.length))
+    setMesh('walls', (mat, d) => {
+      const mesh = new THREE.Mesh(meshGeometry(d, true), mat || look.wallMaterials())
+      mesh.castShadow = true
+      mesh.receiveShadow = true
+      mesh.userData.caster = true
+      return mesh
+    }, wallData, !!(wallData && wallData.index.length))
 
-    const lineData = lines.length || tops.some((n) => n.kind === 'circle') ? buildLines(lines, flat ? [] : tops, b, unit, depth) : null
+    const lineData = lines.length || tops.length ? buildLines(lines, flat ? [] : tops, b, unit, depth) : null
     setMesh('lines', (mat, d) => {
       const g = new LineSegmentsGeometry()
       g.setPositions(d.position)
-      g.setColors(Array.from(srgb(d.color)))
+      g.setColors(lineColors(d))
       const m = mat || look.lineMaterial()
       if (m.resolution) m.resolution.copy(lineRes)
       return new LineSegments2(g, m)
     }, lineData, !!(lineData && lineData.position.length))
+    look.fade([meshes.top, meshes.labels, meshes.walls], opacity)
+    look.touch()
   }
 
   /*
@@ -162,8 +203,10 @@ export function createPlateView(ctx, { id, line, sheet, face, box }) {
     group.position.y = y + offset * Math.sin(a)
     group.position.z = offset * Math.cos(a)
     opacity = op
-    for (const m of Object.values(meshes)) if (m) m.material.opacity = op
+    look.fade([...Object.values(meshes), slab], op)
     group.visible = op > 0.01
+    const key = `${x},${y},${offset},${op},${up},${lay}`
+    if (key !== poseKey) { poseKey = key; look.touch() }
   }
 
   function setRenderOrder(n) { order = n; applyOrder() }
@@ -175,11 +218,12 @@ export function createPlateView(ctx, { id, line, sheet, face, box }) {
 
   function dispose() {
     stage.scene.remove(group)
-    for (const m of Object.values(meshes)) {
+    for (const m of [...Object.values(meshes), slab]) {
       if (!m) continue
       m.geometry.dispose()
-      m.material.dispose()
+      for (const mat of Array.isArray(m.material) ? m.material : [m.material]) mat.dispose()
     }
+    look.touch()
     surface.texture.dispose()
     if (topSurface) topSurface.texture.dispose()
   }

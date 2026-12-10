@@ -96,6 +96,7 @@ export function createStageRenderer(opts = {}) {
     // 휠은 높이 배수에 쓰고 확대는 Ctrl+휠로 직접 한다
     stage.controls.enableZoom = false
     cam = createCameraMotion(stage)
+    look.attach(stage)
     plateCtx = { stage, look, unit: UNIT }
     // 처음 열면 평면에서 목표 높이까지 한 번 벌어진다
     if (!prefersReducedMotion()) { shownDepth.x = 0; opening = true }
@@ -495,6 +496,7 @@ export function createStageRenderer(opts = {}) {
       for (const fn of detach.splice(0)) fn()
       solids.dispose()
       for (const id of [...views.keys()]) removeView(id)
+      look.detach()
       if (stage) stage.dispose()
       if (glCanvas && glCanvas.parentElement) glCanvas.parentElement.removeChild(glCanvas)
       stage = null; glCanvas = null; host = null; plateCtx = null; cam = null

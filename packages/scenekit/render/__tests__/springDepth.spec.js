@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { createSprings, WAVE_SPAN } from '../spring.js'
 import { emphasisLift, splitPlates, hasDepth, liftOf } from '../../scene/depth.js'
-import { partition, buildTops, buildWalls, buildLines, signature } from '../stage3d/plateGeometry.js'
+import { partition, buildTops, buildWalls, buildLines, signature, lookKey, LOOK_KEYS } from '../stage3d/plateGeometry.js'
 import { checkScene } from '../../scene/node.js'
 
 const cell = (i, over = {}) => ({ key: `0:cell:${i}`, kind: 'rect', x: i * 40, y: 0, w: 38, h: 38, fill: 'cell', text: String(i), ...over })
@@ -109,7 +109,7 @@ describe('depth', () => {
 
 describe('plate geometry', () => {
   const box = { x: 0, y: 0, w: 200, h: 100 }
-  it('builds one quad per raised node, four walls per raised rect and segments for raised lines', () => {
+  it('builds a rounded block per raised rect, a quad per raised label and segments for raised lines', () => {
     const nodes = [
       cell(0, { lift: 20 }),
       cell(1),
@@ -122,14 +122,39 @@ describe('plate geometry', () => {
     // 떠오른 원은 판에 자리 표시를 남긴다
     expect(floor.map((n) => n.key)).toEqual(['0:cell:1', '0:node:0:foot'])
     const t = buildTops(tops, box, 0.01, 1)
-    expect(t.index).toHaveLength(12)
-    expect(Math.max(...t.position.filter((_, i) => i % 3 === 2))).toBeCloseTo(0.3)
+    // 원은 평면 사각형 하나, rect 는 둥근 상자 윗면
+    expect(t.labels.index).toHaveLength(6)
+    expect(Math.max(...t.labels.position.filter((_, i) => i % 3 === 2))).toBeCloseTo(0.3)
+    expect(Math.max(...t.caps.position.filter((_, i) => i % 3 === 2))).toBeCloseTo(0.2)
+    expect(t.caps.normal).toHaveLength(t.caps.position.length)
+    expect(t.caps.groups).toEqual([{ start: 0, count: t.caps.index.length, materialIndex: 0 }])
+    // 윗면 텍스처 좌표는 rect 의 범위 안에 있다
+    const us = t.caps.uv.filter((_, i) => i % 2 === 0)
+    expect(Math.min(...us)).toBeGreaterThanOrEqual(0 - 1e-9)
+    expect(Math.max(...us)).toBeLessThanOrEqual(38 / 200 + 1e-9)
     const w = buildWalls(tops, box, 0.01, 1)
-    expect(w.index).toHaveLength(24)
+    expect(w.index.length).toBeGreaterThan(0)
+    expect(w.normal).toHaveLength(w.position.length)
+    expect(w.normal.filter((_, i) => i % 3 === 2).every((v) => v === 0)).toBe(true)
     const l = buildLines(lines, tops, box, 0.01, 1)
     // 화살 몸통 1 + 화살촉 2 + 원의 기둥 1
     expect(l.position).toHaveLength(4 * 6)
-    expect(buildWalls(tops, box, 0.01, 0).position.every((v, i) => i % 3 !== 2 || v === 0)).toBe(true)
+    expect(l.glow).toHaveLength(8)
+    // 높이 배수 0 이면 모서리가 둥글지 않은 평면이다
+    expect(buildTops(tops, box, 0.01, 0).caps.position.every((v, i) => i % 3 !== 2 || v === 0)).toBe(true)
+  })
+
+  it('picks a material slot from the tag and adds rims to path and glass blocks', () => {
+    expect(lookKey(cell(0))).toBe('base')
+    expect(lookKey(cell(0, { fill: 'st:active' }))).toBe('active')
+    expect(lookKey(cell(0, { tag: 'compare' }))).toBe('glass')
+    const box = { x: 0, y: 0, w: 200, h: 100 }
+    const tops = [cell(0, { lift: 20, fill: 'st:active' }), cell(1, { lift: 20, fill: 'st:candidate' }), cell(2, { lift: 20, fill: 'st:path' })]
+    const t = buildTops(tops, box, 0.01, 1)
+    expect(t.caps.groups.map((g) => LOOK_KEYS[g.materialIndex])).toEqual(['active', 'path', 'glass'])
+    const l = buildLines([], tops, box, 0.01, 1)
+    expect(Math.max(...l.glow)).toBeGreaterThan(1)
+    expect(l.position.length).toBeGreaterThan(0)
   })
 
   it('changes the signature when a node changes', () => {
