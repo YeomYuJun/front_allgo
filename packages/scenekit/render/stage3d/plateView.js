@@ -2,7 +2,7 @@
 // 판 그림은 2차원 캔버스에 그려 텍스처로 붙인다. 판의 자리와 불투명도는 부르는 쪽이 setPose 로 준다.
 
 import * as THREE from 'three'
-import { LineSegments2 } from 'three/addons/lines/LineSegments2.js'
+import { LineSegments2 } from 'three/addons/lines/webgpu/LineSegments2.js'
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js'
 import { drawNode, zOrder } from '../draw.js'
 import { partition, buildTops, buildWalls, buildLines } from './plateGeometry.js'
@@ -59,7 +59,7 @@ function meshGeometry(d, withColor) {
  */
 export function createPlateView(ctx, { id, line, sheet, face, box }) {
   const { stage, look, unit } = ctx
-  const aniso = Math.min(8, stage.renderer.capabilities.getMaxAnisotropy())
+  const aniso = Math.min(8, stage.maxAnisotropy())
   const surface = createSurface(box.w, box.h, aniso)
   let topSurface = null
   const group = new THREE.Group()
@@ -146,7 +146,7 @@ export function createPlateView(ctx, { id, line, sheet, face, box }) {
       g.setPositions(d.position)
       g.setColors(Array.from(srgb(d.color)))
       const m = mat || look.lineMaterial()
-      m.resolution.copy(lineRes)
+      if (m.resolution) m.resolution.copy(lineRes)
       return new LineSegments2(g, m)
     }, lineData, !!(lineData && lineData.position.length))
   }
@@ -169,7 +169,7 @@ export function createPlateView(ctx, { id, line, sheet, face, box }) {
 
   function setLineResolution(w, h) {
     lineRes.set(w, h)
-    if (meshes.lines) meshes.lines.material.resolution.copy(lineRes)
+    if (meshes.lines && meshes.lines.material.resolution) meshes.lines.material.resolution.copy(lineRes)
   }
 
   function dispose() {

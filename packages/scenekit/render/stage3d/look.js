@@ -2,8 +2,8 @@
 // 판 보기(plateView.js)는 재질을 여기서 받아 쓴다.
 
 import * as THREE from 'three'
-import { LineMaterial } from 'three/addons/lines/LineMaterial.js'
-import { bgA, line2 } from '../theme.js'
+import { Line2NodeMaterial } from 'three/webgpu'
+import { bg, bgA, line2 } from '../theme.js'
 
 // 판 바탕의 불투명도: 층 판과 그 밖의 판
 const BACKDROP_SHEET = 0.92
@@ -27,9 +27,23 @@ export function createLook() {
       return new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, transparent: true })
     },
 
-    /* 선의 재질. 화면 해상도는 판 보기가 넣는다 */
+    /* 선의 재질(굵기 px). 화면 해상도는 렌더러의 viewport 에서 읽는다 */
     lineMaterial() {
-      return new LineMaterial({ vertexColors: true, linewidth: 2, transparent: true, depthWrite: false })
+      return new Line2NodeMaterial({ vertexColors: true, linewidth: 2, transparent: true, depthWrite: false })
+    },
+
+    /*
+     * 무대를 불투명하게 지울 색: el 에서 위로 올라가며 처음 만나는 불투명 배경색. 없으면 테마의 --bg.
+     * 반투명 판은 이 색 위에 섞인다(WebGPURenderer 는 선형 공간에서 섞은 뒤 sRGB 로 바꾸므로 투명한 캔버스에서는 반투명 면이 밝아진다)
+     */
+    clearColor(el) {
+      for (let e = el; e && e.nodeType === 1; e = e.parentElement) {
+        const m = /rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)(?:[,\s/]+([\d.]+%?))?/.exec(getComputedStyle(e).backgroundColor || '')
+        if (!m) continue
+        const a = m[4] === undefined ? 1 : m[4].endsWith('%') ? parseFloat(m[4]) / 100 : parseFloat(m[4])
+        if (a >= 0.99) return `rgb(${m[1]}, ${m[2]}, ${m[3]})`
+      }
+      return bg()
     },
 
     /* 판 그림의 바탕과 테두리를 칠한다. sheet 이면 층 판이다 */

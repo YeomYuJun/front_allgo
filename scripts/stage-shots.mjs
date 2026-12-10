@@ -19,7 +19,7 @@ for (const job of jobs) {
   const info = await page.evaluate(() => ({ stat: window.__stageLab.stat().frame + '/' + window.__stageLab.stat().total, cur: window.__stageLab.renderer.current(), info: window.__stageLab.renderer.info(), status: document.querySelector('.sl-status').textContent }))
   const file = path.join(outDir, `${sample}-${head}-${mode}-${depth}.png`)
   await page.locator('.sl-canvas').screenshot({ path: file })
-  console.log(job, JSON.stringify({ stat: info.stat, cur: info.cur, status: info.status, cam: info.info && info.info.camera, plates: info.info && info.info.plates }))
+  console.log(job, JSON.stringify({ stat: info.stat, cur: info.cur, status: info.status, cam: info.info && info.info.camera, plates: info.info && info.info.plates, backend: info.info && info.info.backend }))
 }
 if (errors.length) console.log('ERRORS', errors.slice(0, 10))
 await browser.close()

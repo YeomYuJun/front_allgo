@@ -217,6 +217,8 @@ export function createStageRenderer(opts = {}) {
 
     draw(ctx, view) {
       if (!stage) mount(ctx.canvas)
+      // 렌더러 초기화가 끝나기 전에는 판을 만들지 않는다. 끝난 뒤 첫 draw 가 처음 그리는 것처럼 배치한다
+      if (!stage.isReady()) return
       const prev = c
       c = model.prepare(view)
       c.W = view.W; c.H = view.H
@@ -238,6 +240,7 @@ export function createStageRenderer(opts = {}) {
         const probe = probeScene(model, c.replay.total, view.W, view.H, depth)
         origin = frameBoxes(stage, model.lineBoxes(view.W, view.H).filter(Boolean), view.W, view.H, { ...probe, depth, pad: PLATE_PAD, unit: UNIT })
         for (const e of views.values()) e.sig = null
+        stage.renderer.setClearColor(look.clearColor(glCanvas.parentElement), 1)
       }
       const { W, H } = stage.size()
       if (W && H && (lineRes.x !== W || lineRes.y !== H)) {
@@ -278,6 +281,7 @@ export function createStageRenderer(opts = {}) {
     info() {
       const list = [...views.values()]
       return {
+        backend: stage ? stage.backend() : null,
         camera: stage ? stage.camera.position.toArray().map((v) => Math.round(v * 100) / 100) : null,
         target: stage ? stage.controls.target.toArray() : null,
         size: stage ? stage.size() : null,

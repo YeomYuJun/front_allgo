@@ -2,6 +2,7 @@
 // 패널의 위치와 불투명도는 목표값으로 주고 무대가 매 프레임 다가가게 한다. 바뀐 것이 있을 때만 그린다.
 
 import * as THREE from 'three'
+import { WebGPURenderer } from 'three/webgpu'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { approach, uvToPx } from './layout3d.js'
 
@@ -10,12 +11,22 @@ const EPS = 1e-3
 const MAX_DT = 0.1
 
 /*
- * canvas: 그릴 캔버스(호스트 요소의 크기를 따른다). opts: { fov, fitAspect, distance, yaw, pitch, target, maxAzimuth, reducedMotion }
+ * canvas: 그릴 캔버스(호스트 요소의 크기를 따른다). opts: { fov, fitAspect, distance, yaw, pitch, target, maxAzimuth, reducedMotion, backend }
  * yaw, pitch 는 처음 카메라 방향(라디안). reducedMotion 이면 패널을 보간 없이 바로 옮긴다.
+ * backend: 'webgpu'(기본, WebGPURenderer. WebGPU 가 없으면 WebGL2 백엔드로 그린다) | 'webgl'(WebGLRenderer. GL 컨텍스트를 직접 쓰는 htmlPanel 용)
+ * WebGPURenderer 는 초기화가 비동기라 끝나기 전에는 그리지 않는다(ready, isReady).
  */
 export function createStage(canvas, opts = {}) {
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true })
+  const legacy = opts.backend === 'webgl'
+  const renderer = legacy
+    ? new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true })
+    : new WebGPURenderer({ canvas, antialias: true, alpha: true })
   renderer.setClearColor(0x000000, 0)
+  let ready = legacy
+  const whenReady = legacy ? Promise.resolve(true) : renderer.init().then(
+    () => { ready = true; dirty = true; return true },
+    (e) => { console.error('stage: renderer init failed', e); return false },
+  )
   const scene = new THREE.Scene()
   const baseFov = opts.fov ?? 32
   let fitAspect = opts.fitAspect ?? 1.5
@@ -48,7 +59,11 @@ export function createStage(canvas, opts = {}) {
   const panels = []
   const afterRender = []
   const raycaster = new THREE.Raycaster()
-  const maxAniso = renderer.capabilities.getMaxAnisotropy()
+  /* 텍스처 이방성 필터의 상한. 초기화 전에는 1 */
+  function maxAnisotropy() {
+    if (!ready) return 1
+    return legacy ? renderer.capabilities.getMaxAnisotropy() : renderer.getMaxAnisotropy()
+  }
   let W = 0, H = 0
   let dirty = true, alive = true, raf = null, last = 0
   let driver = null
@@ -97,7 +112,7 @@ export function createStage(canvas, opts = {}) {
    * 반환 패널: { mesh, width, height, data, setTarget({ position, rotation, opacity }, immediate) }
    */
   function addPanel({ texture, width, height, flipV = false, data = null }) {
-    if (texture.anisotropy !== undefined) texture.anisotropy = Math.min(8, maxAniso)
+    if (texture.anisotropy !== undefined) texture.anisotropy = Math.min(8, maxAnisotropy())
     const geometry = new THREE.PlaneGeometry(width, height)
     if (flipV) {
       const uv = geometry.attributes.uv
@@ -172,7 +187,7 @@ export function createStage(canvas, opts = {}) {
     last = now
     const moved = controls.update()
     const moving = advance(dt)
-    if (!(dirty || moved || moving)) return
+    if (!ready || !(dirty || moved || moving)) return
     dirty = false
     // 그리기를 대신 맡은 쪽(HTML-in-Canvas 의 paint 이벤트)이 있으면 요청만 하고, 없으면 바로 그린다
     if (driver) driver()
@@ -209,6 +224,12 @@ export function createStage(canvas, opts = {}) {
     canvas, renderer, scene, camera, controls, panels,
     addPanel, removePanel, pick, renderNow,
     invalidate() { dirty = true },
+    /* 렌더러 초기화가 끝나면 true(실패하면 false)로 풀리는 Promise 와 지금 끝났는지 */
+    ready: whenReady,
+    isReady() { return ready },
+    maxAnisotropy,
+    /* 실제로 그리는 백엔드: 'webgpu' | 'webgl2'(WebGPURenderer 가 내려간 경우) | 'webgl'(WebGLRenderer) */
+    backend() { return legacy ? 'webgl' : !ready ? null : renderer.backend.isWebGPUBackend ? 'webgpu' : 'webgl2' },
     /* 장면의 가로 범위가 다 보이는 화면 비율을 바꾼다(내용의 가로세로 비에 맞춘다) */
     setFitAspect(v) { if (v > 0 && v !== fitAspect) { fitAspect = v; resize(true) } },
     /* 카메라가 바라보는 점을 옮긴다. 카메라도 같은 만큼 옮겨 보는 방향과 거리는 그대로 둔다 */

@@ -136,7 +136,7 @@ async function setEmbed(on) {
 }
 
 onMounted(() => {
-  stage = createStage(canvasRef.value, { distance: 5.7, yaw: -0.46, pitch: 0.22, target: TARGET_PLAIN, fitAspect: FIT_PLAIN, reducedMotion: prefersReducedMotion() })
+  stage = createStage(canvasRef.value, { distance: 5.7, yaw: -0.46, pitch: 0.22, target: TARGET_PLAIN, fitAspect: FIT_PLAIN, reducedMotion: prefersReducedMotion(), backend: 'webgl' })
   layers = Array.from({ length: demo.layers }, (_, l) => {
     const surface = createKitSurface({ width: LAYER_PX, height: LAYER_PX, lines: demo.linesOf(l) })
     const panel = stage.addPanel({
