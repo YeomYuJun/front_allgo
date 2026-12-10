@@ -1,6 +1,8 @@
 // 개발용 무대 확인 예시. 직접 쓴 풀이와 입력, 삽입 목록, 구성 줄이다. 실제 게이트(runKitGate)로 기록을 만든다.
 // afterLine 은 code 배열의 1부터 센 줄 번호다.
 
+import { MAZE_EDIT } from '../../../lib/whatIf.js'
+
 const src = (lines) => lines.join('\n')
 
 const MAZE = {
@@ -35,6 +37,8 @@ const MAZE = {
     "kit.grid('dist', { title: '거리', walls: 'wall', ramp: 'dist', marks: [{ tag: 'active', at: 'cur' }, { tag: 'candidate', each: 'q' }] })",
     "kit.queue('q', { title: '큐' })",
   ],
+  // 장면 안에서 입력 고치기: 거리 판의 칸을 누르면 그 칸의 벽을 바꾸고 풀이를 다시 돌린다
+  edit: MAZE_EDIT,
 }
 
 const SORT = {

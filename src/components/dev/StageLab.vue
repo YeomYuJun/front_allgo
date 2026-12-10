@@ -21,12 +21,42 @@ const speed = ref(4)
 const mode = ref(q.get('mode') === '2d' ? '2d' : '3d')
 const depth = ref(q.get('depth') !== null ? Number(q.get('depth')) : 1)
 const current = ref('')
+// 장면 안에서 입력 고치기: 대응(edit), 실행 대기 중인 입력, 지금 장면을 만든 입력, 상태
+const edit = computed(() => sample.value.edit || null)
+const editText = ref('')
+const goodText = ref('')
+const whatIf = ref({ state: 'idle', message: '' })
+const WHATIF_FAILED = new Set(['bad-format', 'timeout', 'error', 'gate', 'locked', 'outside'])
+const whatIfFailed = computed(() => WHATIF_FAILED.has(whatIf.value.state))
+const runFailed = computed(() => whatIfFailed.value && whatIf.value.state !== 'locked' && whatIf.value.state !== 'outside')
+const limitMs = Number(q.get('limit')) > 0 ? Number(q.get('limit')) : 5000
+// 확인용: 다시 실행할 때 풀이 앞에 넣는 빈 반복 횟수(백만 단위). 도는 동안과 시간 초과 화면을 보는 데 쓴다
+// sandbox 는 시계를 고정하므로 시간이 아니라 반복 횟수로 늦춘다
+const spinM = Number(q.get('spin')) > 0 ? Number(q.get('spin')) : 0
 
 let runner = null
 let lab = null
 let renderer = null
 let input = null
+let lastEnv = null
 let token = 0
+
+// 예시의 풀이를 입력 text 로 돌리고 게이트로 기록을 만든다.
+// 결과: { ok: true, env, input } | { ok: false, kind: 'timeout' | 'error' | 'gate', message, detail }
+async function record(s, text, timeoutMs, spin = 0) {
+  const wait = spin > 0 ? `{ let k = 0; for (let i = 0; i < ${Math.round(spin * 1e6)}; i++) k ^= i; if (k === 0.5) console.log(k) }\n` : ''
+  const plain = await runner.run('js', { code: wait + s.code, stdin: text, timeoutMs })
+  if (plain.status === 'timeout') return { ok: false, kind: 'timeout', message: `풀이가 ${timeoutMs}ms 안에 끝나지 않았습니다`, detail: plain.error }
+  if (plain.status !== 'ok') return { ok: false, kind: 'error', message: `풀이 실행 실패(${plain.status})`, detail: plain.error }
+  const composition = { insertions: s.insertions, notes: [], scene: s.scene, notShown: [], claims: [] }
+  const g = await runKitGate({
+    solutionCode: s.code, plan: { focusSample: 0 }, composition, required: [],
+    examples: [{ input: text, output: plain.stdout }], run: runner.run, custom: false,
+  })
+  if (!g.ok) return { ok: false, kind: 'gate', message: `게이트 실패: ${g.failed}`, detail: g.repair }
+  const env = g.envelopes.find((e) => e.frames.length > 0) || g.envelopes[0]
+  return { ok: true, env, input: { record: 'kit', composition: { ...composition, scene: g.scene } }, stdout: plain.stdout }
+}
 
 async function load() {
   const s = sample.value
@@ -34,22 +64,63 @@ async function load() {
   status.value = '실행 중'
   failure.value = null
   hover.value = null
+  editText.value = s.input
+  goodText.value = s.input
+  whatIf.value = { state: 'idle', message: '' }
   if (lab) lab.clearTrace()
-  const plain = await runner.run('js', { code: s.code, stdin: s.input, timeoutMs: 5000 })
+  const r = await record(s, s.input, 5000)
   if (mine !== token) return
-  if (plain.status !== 'ok') { status.value = '풀이 실행 실패'; failure.value = plain.error; return }
-  const composition = { insertions: s.insertions, notes: [], scene: s.scene, notShown: [], claims: [] }
-  const g = await runKitGate({
-    solutionCode: s.code, plan: { focusSample: 0 }, composition, required: [],
-    examples: [{ input: s.input, output: plain.stdout }], run: runner.run, custom: false,
-  })
-  if (mine !== token) return
-  if (!g.ok) { status.value = `게이트 실패: ${g.failed}`; failure.value = g.repair; return }
-  input = { record: 'kit', composition: { ...composition, scene: g.scene } }
-  const env = g.envelopes.find((e) => e.frames.length > 0) || g.envelopes[0]
-  lab.setTrace(env)
+  if (!r.ok) { status.value = r.kind === 'gate' ? r.message : '풀이 실행 실패'; failure.value = r.detail; return }
+  input = r.input
+  lastEnv = r.env
+  lab.setTrace(r.env)
   lab.seek(Number(q.get('head')) || 0)
-  status.value = `프레임 ${env.frames.length}개`
+  status.value = `프레임 ${r.env.frames.length}개`
+}
+
+// 고친 입력 text 로 다시 기록한다. 도는 동안과 실패하면 이전 기록을 그대로 보여 주고 상태만 바꾼다
+async function rerun(text, opts = {}) {
+  const ed = edit.value
+  if (!ed || !runner) return
+  editText.value = text
+  const v = ed.check(text)
+  if (!v.ok) { token++; whatIf.value = { state: 'bad-format', message: `입력이 형식에 맞지 않습니다. ${v.message}` }; return }
+  const mine = ++token
+  const c = opts.change
+  const what = c ? `[${c.at.join('][')}] 칸을 '${c.from}' 에서 '${c.to}' 로 바꿈(${ed.where(c.at)})` : '입력을 고침'
+  whatIf.value = { state: 'running', message: `${what}. 풀이를 다시 돌리는 중` }
+  const before = stat.value
+  const wasEnd = before.total > 0 && before.frame >= before.total
+  const r = await record(sample.value, text, opts.timeoutMs || limitMs, spinM)
+  if (mine !== token) return
+  if (!r.ok) { whatIf.value = { state: r.kind, message: `${what}. ${r.message}. 이전 기록을 보여 줍니다`, detail: r.detail }; return }
+  input = r.input
+  lastEnv = r.env
+  goodText.value = text
+  failure.value = null
+  lab.setTrace(r.env)
+  const n = r.env.frames.length
+  lab.seek(wasEnd ? n : Math.min(before.frame, n))
+  status.value = `프레임 ${n}개`
+  whatIf.value = { state: 'ok', message: `${what}. 새 기록 프레임 ${n}개, 출력 ${r.stdout.trim()}` }
+}
+
+// 무대가 넘긴 click 또는 2차원 캔버스의 click. 대응이 있는 판의 칸이면 입력을 고쳐 다시 돌린다
+function onClick(e) {
+  const ed = edit.value
+  if (!ed || !renderer || !canvasRef.value) return
+  const r = canvasRef.value.getBoundingClientRect()
+  const h = renderer.hit(e.clientX - r.left, e.clientY - r.top)
+  if (!h || h.name !== ed.name || !Array.isArray(h.at) || h.at.length !== 2) return
+  const t = ed.toggle(editText.value, h.at)
+  if (!t.ok) { whatIf.value = { state: t.kind, message: t.reason }; return }
+  rerun(t.text, { change: t })
+}
+
+function revert() {
+  token++
+  editText.value = goodText.value
+  whatIf.value = { state: 'idle', message: '' }
 }
 
 function onMove(e) {
@@ -79,7 +150,12 @@ onMounted(() => {
   })
   window.addEventListener('keydown', onKey)
   // 확인용: 자동화 도구가 재생 위치와 무대 상태를 읽고 옮긴다
-  window.__stageLab = { lab, renderer, stat: () => stat.value }
+  window.__stageLab = {
+    lab, renderer, stat: () => stat.value,
+    env: () => lastEnv,
+    whatIf: () => ({ ...whatIf.value, text: editText.value, good: goodText.value }),
+    rerun: (text, o) => rerun(text, o),
+  }
   load()
 })
 
@@ -114,9 +190,12 @@ watch(depth, (v) => renderer && renderer.setDepth(v))
     <section class="sl-body">
       <div class="sl-stage">
         <div class="sl-canvas">
-          <canvas ref="canvasRef" @mousemove="onMove" @mouseleave="hover = null"></canvas>
+          <canvas ref="canvasRef" @mousemove="onMove" @mouseleave="hover = null" @click="onClick"></canvas>
+          <div v-if="whatIf.state === 'running'" class="sl-wi-badge">다시 실행 중</div>
+          <div v-else-if="runFailed" class="sl-wi-badge bad">{{ whatIf.state === 'bad-format' ? '입력 형식 오류' : whatIf.state === 'timeout' ? '시간 초과' : '다시 실행 실패' }} · 이전 기록을 보여 줍니다</div>
         </div>
         <p class="sl-hint" v-if="current === 'stage'">끌어서 돌리기 · 휠로 확대 · 오른쪽 단추로 옮기기 · 두 번 눌러 처음 방향</p>
+        <p class="sl-hint" v-if="edit">{{ edit.label }}: 판의 칸을 누르면 입력에서 그 칸을 바꾸고 풀이를 다시 돌립니다</p>
         <div class="sl-bar">
           <button type="button" @click="toggle">{{ playing ? '멈춤' : '재생' }}</button>
           <button type="button" @click="back">이전</button>
@@ -137,6 +216,16 @@ watch(depth, (v) => renderer && renderer.setDepth(v))
       </div>
 
       <aside class="sl-side">
+        <template v-if="edit">
+          <h2>입력</h2>
+          <textarea v-model="editText" class="sl-input" spellcheck="false" :rows="editText.split('\n').length + 1"></textarea>
+          <div class="sl-input-bar">
+            <button type="button" :disabled="whatIf.state === 'running'" @click="rerun(editText)">실행</button>
+            <button type="button" :disabled="editText === goodText && !whatIfFailed" @click="revert">되돌리기</button>
+            <span class="sl-wi" :class="{ bad: whatIfFailed, busy: whatIf.state === 'running' }">{{ whatIf.message }}</span>
+          </div>
+          <p class="sl-map"><code>{{ edit.mapping }}</code></p>
+        </template>
         <h2>풀이</h2>
         <ol class="sl-code">
           <li v-for="(l, i) in sample.code.split('\n')" :key="i" :class="{ on: stat.line === i + 1 }"><code>{{ l || ' ' }}</code></li>
@@ -178,5 +267,15 @@ watch(depth, (v) => renderer && renderer.setDepth(v))
 .sl-code code,.sl-list code{white-space:pre-wrap;word-break:break-all;}
 .sl-list{margin:0;padding:0;list-style:none;font:12px/1.5 var(--mono);color:var(--fg-dim);}
 .sl-list li{margin-bottom:6px;}
+.sl-wi-badge{position:absolute;left:10px;top:10px;z-index:2;pointer-events:none;padding:4px 10px;border-radius:6px;font:12px var(--mono);color:var(--fg);background:color-mix(in srgb,var(--acc) 24%,var(--bg));border:1px solid var(--acc);}
+.sl-wi-badge.bad{background:color-mix(in srgb,var(--st-reject) 20%,var(--bg));border-color:var(--st-reject);}
+.sl-input{width:100%;box-sizing:border-box;font:12px/1.5 var(--mono);color:var(--fg);background:var(--canvas-cell);border:1px solid var(--line-2);border-radius:6px;padding:6px 8px;resize:vertical;}
+.sl-input-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:6px;font-size:12px;}
+.sl-input-bar button{font:inherit;color:var(--fg);background:var(--canvas-cell);border:1px solid var(--line-2);border-radius:6px;padding:4px 10px;cursor:pointer;}
+.sl-input-bar button:disabled{opacity:.5;cursor:default;}
+.sl-wi{font:12px var(--mono);color:var(--fg-dim);}
+.sl-wi.busy{color:var(--acc);}
+.sl-wi.bad{color:var(--st-reject);}
+.sl-map{margin:6px 0 0;font:11px var(--mono);color:var(--fg-mute);}
 @media (max-width:1000px){.sl-body{grid-template-columns:minmax(0,1fr);}}
 </style>
