@@ -7,7 +7,8 @@
   "exports": {
     "./trace/*": "./trace/*",
     "./scene/*": "./scene/*",
-    "./render/*": "./render/*"
+    "./render/*": "./render/*",
+    "./gfx/*": "./gfx/*"
   },
   "dependencies": {
     "acorn": "^8.19.0"

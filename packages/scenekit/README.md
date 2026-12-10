@@ -1,0 +1,54 @@
+# @allgomath/scenekit
+
+실행 중인 프로그램의 이름 붙은 값을 기록하고, 그 기록을 구성한 장면으로 다시 재생한다. 장면은 2차원 캔버스나 3차원 WebGPU 무대로 그린다. 알고리즘별 코드는 없다. 무엇을 어떻게 볼지는 구성 줄(예: `kit.grid('dist', { height: 'dist' })`)이 정한다.
+
+이 패키지는 `front_allgo` 안에 있고 `@allgomath/scenekit/<층>/<파일>.js` 로 가져온다(`vite.config.js`, `vitest.config.js` 의 alias).
+
+## 층
+
+```
+trace -> scene -> render -> gfx
+```
+
+| 층 | 하는 일 |
+|---|---|
+| `trace/` | 풀이에 기록 호출을 넣어 실행하고, 기록된 값을 시간 순으로 재생한다 |
+| `scene/` | 구성 요소(`scene/components/*`, 목록은 `scene/registry.js`)가 기록 값을 장면 노드(`rect`, `circle`, `text`, `line`, `arrow`, `path`, `box`, `ball`)로 바꾼다. `scene/node.js` 가 노드 필드를 검사하고 `scene/compose.js` 가 구성 줄을 읽는다 |
+| `render/` | 장면 노드를 그린다. `render/kitRenderer.js` 가 2차원 렌더러와 3차원 무대(`render/stage3d/stageRenderer.js`) 중 하나를 고른다 |
+| `gfx/` | 장면 노드와 기록 값을 모르는 그래픽 기본 요소 |
+
+import 규칙(`__tests__/boundary.spec.js` 가 검사한다):
+
+- 층은 자기 왼쪽 층과 `three`, `acorn` 만 가져온다.
+- `gfx/` 는 `render/` 만 가져온다. `gfx/` 는 `three` 와 `gfx/` 안의 파일만 가져온다.
+- 패키지 밖 파일과 `import.meta` 를 쓰지 않는다.
+
+## gfx
+
+### 화면 공간 글자
+
+면에 속하지 않는 글자(노드 이름, 공중 간선의 가중치, 축 눈금)는 3차원 무대 위에 겹친 2차원 캔버스에 그린다. 늘 정면을 보고 장치 픽셀에 맞춰 그리며, 글꼴 제약이 없다(한글 포함).
+
+`gfx/labels.js` 는 순수 함수다. 행렬은 열 우선 16개 수(`THREE.Matrix4.elements`)다.
+
+| 함수 | 반환 |
+|---|---|
+| `project(p, m, W, H)` | 세계 좌표 `p` 의 `{ x, y, depth, inside }`. `x`, `y` 는 왼쪽 위가 원점인 화면 px, `depth` 는 정규화 깊이(작을수록 가깝다). 카메라 뒤나 화면 밖이면 `inside` 가 false |
+| `screenLength(a, b, m, W, H)` | 두 세계 좌표가 화면에서 떨어진 px. 하나라도 카메라 뒤면 0 |
+| `detailLevel(px, { small = 14, full = 56 })` | 기준 길이가 화면에서 `px` 일 때 0(글자 없음), 1(값만), 2(이름까지) |
+| `labelBox(item, pad)` | `anchor`(`'center'`, `'above'`, `'below'`)와 `dy` 를 반영한 글자의 화면 상자 |
+| `placeLabels(items, { pad, W, H })` | 그릴 글자. `priority` 가 높은 것, 같으면 `depth` 가 작은 것, 같으면 `id` 순으로 놓고, 이미 놓인 글자와 겹치거나 화면을 벗어나면 뺀다 |
+
+`gfx/labelLayer.js`:
+
+- `viewProjection(camera)`: 위 함수에 넘길 행렬.
+- `createLabelLayer(host, { font, color, halo })`: `host` 위에 글자 캔버스를 겹치고 `{ canvas, draw(items, frame), clear(), dispose() }` 를 돌려준다.
+  - `items`: `[{ id, at: [x, y, z], text, size, weight, color, priority, anchor, dy }]`
+  - `frame`: `{ matrix, W, H, dpr, occluded(item), fade }`. `occluded` 가 true 인 글자는 흐리게 그린다. `fade` 는 모든 글자에 곱하는 불투명도다(카메라를 끄는 동안 등).
+  - `draw` 는 그린 글자를 돌려준다.
+
+## 테스트
+
+```powershell
+npx vitest run packages/scenekit
+```

@@ -1,4 +1,4 @@
-// 패키지 경계 검사. 층은 trace -> scene -> render 순서이고 아래 층만 가져온다.
+// 패키지 경계 검사. 층은 trace -> scene -> render 순서이고 아래 층만 가져온다. gfx 는 render 만 가져온다.
 // 패키지의 코드는 패키지 밖의 파일과 import.meta 를 쓰지 않는다(테스트 파일은 예외로 위 층을 가져올 수 있다).
 import { describe, it, expect } from 'vitest'
 import fs from 'node:fs'
@@ -7,6 +7,8 @@ import { COMPONENTS } from '../scene/registry.js'
 
 const ROOT = path.resolve(__dirname, '..')
 const LAYERS = ['trace', 'scene', 'render']
+// 그래픽 기본 요소 층. render 만 가져올 수 있다
+const GFX = 'gfx'
 const BARE_OK = new Set(['acorn', 'three'])
 
 function filesOf(dir) {
@@ -46,8 +48,22 @@ describe('scenekit package boundary', () => {
         const target = path.resolve(path.dirname(file), spec.split('?')[0])
         const t = path.relative(ROOT, target).split(path.sep).join('/')
         if (t.startsWith('..')) { violations.push(`${rel}: leaves the package (${spec})`); continue }
-        const to = LAYERS.indexOf(t.split('/')[0])
-        if (to > LAYERS.indexOf(layer)) violations.push(`${rel}: ${layer} imports ${t.split('/')[0]} (${spec})`)
+        const top = t.split('/')[0]
+        if (top === GFX) { if (layer !== 'render') violations.push(`${rel}: ${layer} imports gfx (${spec})`); continue }
+        const to = LAYERS.indexOf(top)
+        if (to > LAYERS.indexOf(layer)) violations.push(`${rel}: ${layer} imports ${top} (${spec})`)
+      }
+    }
+  }
+  // gfx 는 three 와 gfx 안의 파일만 쓴다
+  if (fs.existsSync(path.join(ROOT, GFX))) {
+    for (const file of filesOf(path.join(ROOT, GFX))) {
+      const text = fs.readFileSync(file, 'utf8')
+      const rel = path.relative(ROOT, file).split(path.sep).join('/')
+      for (const spec of importsOf(text)) {
+        if (!spec.startsWith('.')) { if (spec.split('/')[0] !== 'three') violations.push(`${rel}: gfx bare import ${spec}`); continue }
+        const t = path.relative(ROOT, path.resolve(path.dirname(file), spec.split('?')[0])).split(path.sep).join('/')
+        if (t.split('/')[0] !== GFX) violations.push(`${rel}: gfx imports ${t} (${spec})`)
       }
     }
   }
