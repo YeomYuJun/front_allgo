@@ -282,9 +282,9 @@ async function runInputFromExtras(input) {
 watch(viewMode, (v) => { if (renderer) renderer.setMode(v) })
 watch(viewDepth, (v) => { if (renderer) renderer.setDepth(v) })
 
-// 3차원 무대 안에 올리는 풀이 코드 판. 지원하지 않는 브라우저에서는 붙지 않고 숨은 채로 남아 탭의 코드를 쓴다
+// 3차원 무대 안에 올리는 풀이 코드 판. 기본은 꺼져 있고 보기 막대의 체크박스로 켠다. 지원하지 않는 브라우저에서는 붙지 않는다
 const liveCodeRef = ref(null)
-const liveCodeOn = ref(true)
+const liveCodeOn = ref(false)
 const canLiveCode = supportsLiveDom()
 const liveCode = computed(() => (S.vizSolution ? S.vizSolution.code : S.solution ? jsCode.value : ''))
 function syncLiveCode() { if (renderer) renderer.attachDom(liveCodeOn.value ? liveCodeRef.value : null) }
