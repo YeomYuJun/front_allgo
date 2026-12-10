@@ -3,6 +3,8 @@
 // 글자 상자는 글자 폭을 크기의 0.6 배로 잡은 대략값이다(hit.js 와 같은 규칙).
 // 도형 안 글자는 도형 안쪽 폭으로 자르고, 도형의 짧은 변이 14 미만이면 그리지 않으므로 세지 않는다.
 
+import { flatShape } from '../scene/node.js'
+
 const TOL = 1
 const MIN_OVERLAP = 2
 const SHAPE_PAD = 1
@@ -17,8 +19,8 @@ function textBox(n) {
 /* 노드의 경계 상자. 그릴 것이 없으면 null */
 export function boundsOf(n) {
   switch (n.kind) {
-    case 'rect': return { x: n.x, y: n.y, w: n.w, h: n.h }
-    case 'circle': return { x: n.cx - n.r, y: n.cy - n.r, w: 2 * n.r, h: 2 * n.r }
+    case 'rect': case 'box': return { x: n.x, y: n.y, w: n.w, h: n.h }
+    case 'circle': case 'ball': return { x: n.cx - n.r, y: n.cy - n.r, w: 2 * n.r, h: 2 * n.r }
     case 'line':
     case 'arrow': return { x: Math.min(n.x1, n.x2), y: Math.min(n.y1, n.y2), w: Math.abs(n.x2 - n.x1), h: Math.abs(n.y2 - n.y1) }
     case 'path': {
@@ -32,7 +34,8 @@ export function boundsOf(n) {
 }
 
 /* 노드가 그리는 글자의 상자. 글자가 없거나 그려지지 않으면 null */
-export function glyphBox(n) {
+export function glyphBox(node) {
+  const n = flatShape(node)
   if (typeof n.text !== 'string' || !n.text) return null
   if (n.kind === 'text') return textBox(n)
   if (n.kind !== 'rect' && n.kind !== 'circle') return null
@@ -96,7 +99,7 @@ export function segmentHitsBox(x1, y1, x2, y2, b) {
 export function countTextShapeOverlaps(nodes) {
   const vis = nodes.filter((n) => (n.opacity ?? 1) > 0)
   const texts = vis.filter((n) => n.kind === 'text' && n.text).map((n) => ({ n, b: textBox(n) }))
-  const shapes = vis.filter((n) => n.kind === 'circle' || n.kind === 'line' || n.kind === 'arrow')
+  const shapes = vis.map(flatShape).filter((n) => n.kind === 'circle' || n.kind === 'line' || n.kind === 'arrow')
   let count = 0
   for (const { n: t, b } of texts) {
     const pb = { x: b.x - SHAPE_PAD, y: b.y - SHAPE_PAD, w: b.w + 2 * SHAPE_PAD, h: b.h + 2 * SHAPE_PAD }

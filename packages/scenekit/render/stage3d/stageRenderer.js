@@ -16,6 +16,7 @@ import { signature } from './plateGeometry.js'
 import { createPlateView } from './plateView.js'
 import { createLook } from './look.js'
 import { probeScene, frameBoxes, liftScale, gapScale, tiltOf, flatPose, createCameraMotion } from './motion.js'
+import { createSolids } from './solids.js'
 
 // 장면 1px 의 세계 길이
 export const UNIT = 0.01
@@ -47,6 +48,7 @@ export function createStageRenderer(opts = {}) {
   const model = createSceneModel()
   const springs = createSprings()
   const look = createLook()
+  const solids = createSolids()
   let stage = null, glCanvas = null, host = null, plateCtx = null, cam = null
   let c = null, shown = []
   // depth 는 목표 높이 배수, shownDepth 는 지금 보이는 값(스프링)
@@ -305,7 +307,7 @@ export function createStageRenderer(opts = {}) {
       const moved = springs.frame({ id: c, head, scene, now, playing: !!view.playing, speed: view.speed || 1, reduced: prefersReducedMotion(), origin: at })
       c.head = head
       const focus = directOn() && c.record === 'kit' ? focusSet(refsOf(c.comp), c.replay.at(head).touched) : null
-      shown = applyFocus(moved, focus)
+      shown = solids.take(applyFocus(moved, focus))
 
       const key = `${view.W}x${view.H}`
       if (c !== prev || key !== layoutKey || c.layoutFor !== key) {
@@ -329,13 +331,14 @@ export function createStageRenderer(opts = {}) {
       stepDepth(view, dt)
       if (springs.moving()) stage.invalidate()
       sync(view.W, view.H, dt)
+      solids.sync(plateCtx, views, liftScale(shownDepth.x))
     },
 
     stat(view) { return model.stat(view) },
 
     /* (x, y) 에 그려진 노드의 src 에 그 값을 마지막으로 기록한 줄(line)을 더한 것. 없으면 null */
     hit(x, y) {
-      const got = pickPlate(x, y, PICK_OPACITY, true)
+      const got = solids.pick(stage, x, y) || pickPlate(x, y, PICK_OPACITY, true)
       if (!got || !got.node) return null
       return { ...got.node.src, line: model.lineOf(got.node.src, c ? c.head || 0 : 0) }
     },
@@ -371,6 +374,7 @@ export function createStageRenderer(opts = {}) {
         plates: views.size,
         raised: list.filter((e) => e.view.meshes().length > 1).length,
         sheets: list.filter((e) => e.view.sheet !== null).length,
+        solids: solids.count(),
         depth: r2(shownDepth.x),
         settled: !!stage && !springs.moving() && !depthMoving && !plateMoving,
       }
@@ -383,6 +387,7 @@ export function createStageRenderer(opts = {}) {
 
     dispose() {
       for (const fn of detach.splice(0)) fn()
+      solids.dispose()
       for (const id of [...views.keys()]) removeView(id)
       if (stage) stage.dispose()
       if (glCanvas && glCanvas.parentElement) glCanvas.parentElement.removeChild(glCanvas)

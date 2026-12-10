@@ -3,10 +3,12 @@
 // face 가 'up' 인 노드의 판은 바닥에 눕는다(판의 법선이 위를 향한다). 없으면 판은 보는 쪽을 향한다.
 // sheet 는 한 구성 줄 안에서 겹쳐 쌓는 판의 번호이고, ghost 인 노드는 깊이를 그리는 렌더러만 그린다(평면 렌더러는 건너뛴다).
 // 색은 이름(bg, cell, wall, fg, muted, accent, st:<tag>, { ramp }, { series })만 받는다.
+// 입체: box 는 판 위 (x, y, w, h) 칸에서 lift 높이부터 깊이 d 만큼 솟은 상자, ball 은 (cx, cy) 에서 lift 높이에 중심이 있는 반지름 r 의 구다.
+// 평면 렌더러는 box 를 rect 로, ball 을 circle 로 그린다.
 
 import { TAGS } from '../trace/schema.js'
 
-export const NODE_KINDS = ['rect', 'circle', 'line', 'arrow', 'path', 'text']
+export const NODE_KINDS = ['rect', 'circle', 'line', 'arrow', 'path', 'text', 'box', 'ball']
 
 // kind 별로 반드시 수여야 하는 도형 필드
 export const SHAPE_FIELDS = {
@@ -16,6 +18,17 @@ export const SHAPE_FIELDS = {
   arrow: ['x1', 'y1', 'x2', 'y2'],
   path: [],
   text: ['x', 'y'],
+  box: ['x', 'y', 'w', 'h', 'd'],
+  ball: ['cx', 'cy', 'r'],
+}
+
+// 입체 kind 와 평면 렌더러가 대신 그리는 kind
+export const SOLID_KINDS = { box: 'rect', ball: 'circle' }
+
+/* 입체 노드면 평면 kind 로 바꾼 사본, 아니면 그대로 */
+export function flatShape(n) {
+  const k = n && SOLID_KINDS[n.kind]
+  return k ? { ...n, kind: k } : n
 }
 
 // 있으면 수여야 하는 필드
@@ -67,6 +80,8 @@ export function checkNode(n) {
   for (const f of OPTIONAL_NUMBERS) if (n[f] !== undefined && !num(n[f])) bad('NODE_FIELD', `${f} must be a finite number`)
   if (n.opacity !== undefined && num(n.opacity) && (n.opacity < 0 || n.opacity > 1)) bad('NODE_FIELD', 'opacity must be in 0..1')
   for (const f of LIFTS) if (num(n[f]) && n[f] < 0) bad('NODE_FIELD', `${f} must be 0 or more`)
+  if (n.kind === 'box' && num(n.d) && n.d < 0) bad('NODE_FIELD', 'd must be 0 or more')
+  if ((n.kind === 'box' || n.kind === 'ball') && (num(n.lift1) || num(n.lift2))) bad('NODE_FIELD', 'box and ball take lift, not lift1 or lift2')
   if (n.lifts !== undefined) {
     const ok = n.kind === 'path' && Array.isArray(n.lifts) && Array.isArray(n.points) && n.lifts.length === n.points.length && n.lifts.every((v) => num(v) && v >= 0)
     if (!ok) bad('NODE_FIELD', 'lifts must be one number (0 or more) per point of a path')
@@ -89,7 +104,7 @@ export function checkNode(n) {
 export const NODE_FIELDS = [
   'key', 'kind', 'x', 'y', 'w', 'h', 'radius', 'cx', 'cy', 'r', 'x1', 'y1', 'x2', 'y2', 'points', 'closed',
   'fill', 'stroke', 'dash', 'opacity', 'text', 'font', 'size', 'align', 'tag', 'z', 'src',
-  'lift', 'lift1', 'lift2', 'lifts',
+  'lift', 'lift1', 'lift2', 'lifts', 'd',
 ]
 
 /* 노드 객체에서 NODE_FIELDS 만 남긴 새 객체(값이 undefined 인 필드도 뺀다) */

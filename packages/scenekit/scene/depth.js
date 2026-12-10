@@ -11,10 +11,11 @@ export function lineOfKey(key) {
   return Number.isInteger(n) ? n : 0
 }
 
-/* 노드가 가진 가장 큰 높이. 선은 양 끝, path 는 점들 중 큰 값 */
+/* 노드가 가진 가장 큰 높이. 선은 양 끝, path 는 점들 중 큰 값, box 는 윗면 */
 export function liftOf(n) {
   if (n.kind === 'line' || n.kind === 'arrow') return Math.max(n.lift1 ?? n.lift ?? 0, n.lift2 ?? n.lift ?? 0)
   if (n.kind === 'path' && Array.isArray(n.lifts)) return Math.max(0, ...n.lifts)
+  if (n.kind === 'box') return (n.lift || 0) + (n.d || 0)
   return n.lift || 0
 }
 

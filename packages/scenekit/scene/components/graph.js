@@ -1,6 +1,7 @@
 // graph: 노드와 간선. 노드 안에 노드별 값을, 노드 옆에 이름(nodeLabels 또는 번호)을 쓴다. 기존 뷰 graph 에 대응한다.
 // 첫 인자는 노드별 값 list(길이 = 노드 수), 간선은 edges([u, v] 또는 [u, v, w] table) 또는 adj(인접 목록이나 인접 행렬).
-// props: { title, ids, values, labels, edges: [{ u, v, w, tag }], directed, tags, markers, ramp, src }
+// props: { title, ids, values, labels, edges: [{ u, v, w, tag }], directed, tags, markers, ramp, src, space }
+// space 옵션을 켜면 노드를 공(ball)으로 내고 높이를 세 번째 좌표로 쓴다. 높이 범위는 그리는 영역의 짧은 변에 비례한다.
 // 배치는 traceViews/graph.js 와 같다: 12개 이하는 원형, 그보다 많으면 첫 노드부터의 BFS 깊이별 세로 열.
 
 import { fmt, TITLE_H } from '../text.js'
@@ -10,6 +11,8 @@ import { COMMON_OPTIONS, DEPTH_OPTIONS, BindError, asBindResult, need, resolveCo
 const { title, area, marks, markers, ramp } = COMMON_OPTIONS
 // 가장 높은 노드가 떠오르는 높이(px)
 const LIFT_MAX = 72
+// space 옵션에서 가장 높은 노드의 높이: 영역 짧은 변에 대한 비율
+export const SPACE_SPAN = 0.5
 
 /* 노드 원 하나의 채움과 외곽선. tag 가 없으면 cell 채움에 muted 외곽선 */
 export function circleStyle(tag, rampT) {
@@ -110,7 +113,7 @@ export default {
   legacyType: 'graph',
   area: 'main',
   weight: 3,
-  options: { title, area, marks, markers, ramp, edges: 'path', adj: 'path', directed: 'boolean', nodeLabels: 'path', ...DEPTH_OPTIONS },
+  options: { title, area, marks, markers, ramp, edges: 'path', adj: 'path', directed: 'boolean', nodeLabels: 'path', space: 'boolean', ...DEPTH_OPTIONS },
 
   fromValues(ref, opts, read) {
     return asBindResult(() => {
@@ -151,6 +154,7 @@ export default {
         edges, directed,
         tags: common.tags, markers: common.markers, ramp: common.ramp,
         src: { values: srcOf(ref), labels: srcOf(o.nodeLabels), edges: srcOf(o.edges || o.adj), ramp: common.src.ramp },
+        ...(o.space === true ? { space: true } : {}),
       }
     })
   },
@@ -195,7 +199,8 @@ export default {
       return [area.x + pad + p.x * Math.max(0, area.w - 2 * pad), area.y + pad + p.y * Math.max(0, area.h - 2 * pad)]
     }
     const src = props.src || {}
-    const liftOf = (i) => (props.heights ? props.heights[i] * LIFT_MAX : 0)
+    const span = props.space ? Math.min(area.w, area.h) * SPACE_SPAN : LIFT_MAX
+    const liftOf = (i) => (props.heights ? props.heights[i] * span : 0)
     const up = (node, i, extra = 0) => { const h = liftOf(i); if (h > 0) node.lift = h + extra; return node }
 
     props.edges.forEach((e) => {
@@ -224,7 +229,7 @@ export default {
       const [cx, cy] = at(i)
       const tag = props.tags ? props.tags[i] : null
       const id = props.ids[i]
-      const node = { key: env.key('node', id), kind: 'circle', cx, cy, r, ...circleStyle(tag, props.ramp ? props.ramp[i] : null), text: fmt(props.values[i]), font: 'mono', z: 2 }
+      const node = { key: env.key('node', id), kind: props.space ? 'ball' : 'circle', cx, cy, r, ...circleStyle(tag, props.ramp ? props.ramp[i] : null), text: fmt(props.values[i]), font: 'mono', z: 2 }
       if (tag) node.tag = tag
       if (src.values) node.src = { ...src.values, at: i }
       out.push(up(node, i))

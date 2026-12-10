@@ -31,8 +31,8 @@ function textBox(n) {
 /* 노드 하나가 점을 덮는지 */
 export function contains(n, x, y) {
   switch (n.kind) {
-    case 'rect': return x >= n.x && x <= n.x + n.w && y >= n.y && y <= n.y + n.h
-    case 'circle': return Math.hypot(x - n.cx, y - n.cy) <= n.r
+    case 'rect': case 'box': return x >= n.x && x <= n.x + n.w && y >= n.y && y <= n.y + n.h
+    case 'circle': case 'ball': return Math.hypot(x - n.cx, y - n.cy) <= n.r
     case 'line':
     case 'arrow': return distToSegment(x, y, n.x1, n.y1, n.x2, n.y2) <= LINE_TOL
     case 'path': {

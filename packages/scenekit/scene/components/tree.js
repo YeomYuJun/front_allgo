@@ -4,11 +4,12 @@
 // props: { title, ids, parents(ids 색인, 루트는 -1), values(노드 안 글자), labels(노드 아래 글자), empties, tags, markers, src }
 // empties: 빈 노드면 true. 글자 없이 점선 원으로 그린다. heapArray 에서 옵션 leaves(실제 잎 수)가 있으면 덮는 잎 구간이
 // 전부 leaves 이상인 노드, 옵션 empty 가 있으면 그 값(힙이면 노드 값, 부모 목록이면 values)을 가진 노드다.
+// space 옵션을 켜면 노드를 공(ball)으로 내고 height 값을 세 번째 좌표로 쓴다. 높이 범위는 그리는 영역의 짧은 변에 비례한다.
 // 배치는 traceViews/tree.js 와 같다: 잎 순서대로 x, 부모는 자식들 가운데, 깊이별 y.
 
 import { fmt, TITLE_H } from '../text.js'
 import { COMMON_OPTIONS, DEPTH_OPTIONS, BindError, asBindResult, need, resolveCommon, resolveHeight, srcOf, titleNodes, emptyNode, refsAt, refsReader } from '../common.js'
-import { circleStyle, edgeStyle } from './graph.js'
+import { circleStyle, edgeStyle, SPACE_SPAN } from './graph.js'
 
 const { title, area, marks, markers } = COMMON_OPTIONS
 // 가장 높은 노드가 떠오르는 높이(px)
@@ -118,15 +119,21 @@ function mergeEmpty(a, b) {
   return a.map((x, i) => x || !!b[i])
 }
 
-export default {
+const tree = {
   name: 'tree',
   legacyType: 'tree',
   area: 'main',
   weight: 3,
   arg: { oneOf: ['path', 'viewRef'] },
-  options: { title, area, marks, markers, heapArray: 'boolean', values: 'path', empty: 'number', leaves: { oneOf: ['path', 'number'] }, ...DEPTH_OPTIONS },
+  options: { title, area, marks, markers, heapArray: 'boolean', values: 'path', empty: 'number', leaves: { oneOf: ['path', 'number'] }, space: 'boolean', ...DEPTH_OPTIONS },
 
+  /* bindValues 결과에 space 옵션을 붙인다 */
   fromValues(ref, opts, read, ctx) {
+    const props = tree.bindValues(ref, opts, read, ctx)
+    return props && !props.error && opts && opts.space === true ? { ...props, space: true } : props
+  },
+
+  bindValues(ref, opts, read, ctx) {
     return asBindResult(() => {
       const o = opts || {}
       if (typeof ref === 'string' && ref.startsWith('@')) {
@@ -214,7 +221,8 @@ export default {
     }
     const hasKid = new Set(props.parents.filter((p, i) => Number.isInteger(p) && p >= 0 && p < n && p !== i))
     const src = props.src || {}
-    const liftOf = (i) => (props.heights ? props.heights[i] * LIFT_MAX : 0)
+    const span = props.space ? Math.min(area.w, area.h) * SPACE_SPAN : LIFT_MAX
+    const liftOf = (i) => (props.heights ? props.heights[i] * span : 0)
     const up = (node, i, extra = 0) => { const h = liftOf(i); if (h > 0) node.lift = h + extra; return node }
 
     props.parents.forEach((p, i) => {
@@ -234,7 +242,7 @@ export default {
       const tag = props.tags ? props.tags[i] : null
       const id = props.ids[i]
       const empty = !!(props.empties && props.empties[i])
-      const node = { key: env.key('node', id), kind: 'circle', cx, cy, r, ...circleStyle(tag, null), text: fmt(props.values[i]), font: 'mono', z: 2 }
+      const node = { key: env.key('node', id), kind: props.space ? 'ball' : 'circle', cx, cy, r, ...circleStyle(tag, null), text: fmt(props.values[i]), font: 'mono', z: 2 }
       if (empty) { node.text = ''; if (!tag) { node.fill = 'bg'; node.stroke = 'muted'; node.dash = true } }
       if (tag) node.tag = tag
       const s = src.values || src.parents
@@ -273,3 +281,5 @@ export default {
     return out
   },
 }
+
+export default tree

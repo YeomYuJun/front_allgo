@@ -265,4 +265,15 @@ const TOWER = {
   ],
 }
 
-export const SAMPLES = [MAZE, FLOOR, TOWER, SORT, LCS3, DIJKSTRA, SPACE, FIB, MAGIC].map((s) => ({ ...s, code: src(s.code) }))
+const GRAPH3D = {
+  ...DIJKSTRA,
+  id: 'graph3d',
+  title: '최단 경로(공간 배치)',
+  note: 'space 옵션으로 노드를 공으로 놓고 거리를 세 번째 좌표로 씁니다. 판을 바닥에 눕혀 거리가 위로 섭니다. 간선이 공 뒤로 지나가면 가려집니다.',
+  scene: [
+    "kit.graph('shown', { title: '거리', edges: 'edges', height: 'shown', space: true, floor: true, marks: [{ tag: 'done', mask: 'done' }, { tag: 'active', at: 'u' }, { tag: 'compare', at: 'v' }] })",
+    "kit.array('shown', { title: 'dist', flat: true, marks: [{ tag: 'active', at: 'u' }] })",
+  ],
+}
+
+export const SAMPLES = [MAZE, FLOOR, TOWER, SORT, LCS3, DIJKSTRA, SPACE, FIB, MAGIC, GRAPH3D].map((s) => ({ ...s, code: src(s.code) }))

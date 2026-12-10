@@ -4,6 +4,7 @@
 
 import { accent, bg, cell, fg, fgDim, fgMute, line2, stColor, wall } from './theme.js'
 import { tagStyle, fitText, mono, sans } from './style.js'
+import { flatShape } from '../scene/node.js'
 
 const UNDERLAY_TAGS = new Set(['candidate', 'compare', 'path'])
 
@@ -183,8 +184,9 @@ function drawFlash(ctx, n) {
   }
 }
 
-/* 노드 하나를 그린다 */
-export function drawNode(ctx, n) {
+/* 노드 하나를 그린다. 입체(box, ball)는 rect, circle 로 그린다 */
+export function drawNode(ctx, node) {
+  const n = flatShape(node)
   const alpha = n.opacity ?? 1
   if (alpha <= 0) return
   ctx.save()

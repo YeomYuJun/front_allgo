@@ -64,8 +64,8 @@ export function extentOf(n) {
 /* 노드를 가로로 dx 만큼 옮긴 사본 */
 function shiftX(n, dx) {
   switch (n.kind) {
-    case 'rect': case 'text': return { ...n, x: n.x + dx }
-    case 'circle': return { ...n, cx: n.cx + dx }
+    case 'rect': case 'box': case 'text': return { ...n, x: n.x + dx }
+    case 'circle': case 'ball': return { ...n, cx: n.cx + dx }
     case 'line': case 'arrow': return { ...n, x1: n.x1 + dx, x2: n.x2 + dx }
     case 'path': return { ...n, points: n.points.map(([x, y]) => [x + dx, y]) }
     default: return n
