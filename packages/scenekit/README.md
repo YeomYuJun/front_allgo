@@ -144,6 +144,8 @@ import 규칙(`__tests__/boundary.spec.js` 가 검사한다):
 | `preToneMapped(want, exposure = 1)` | 순수 함수. `aces` 를 거친 뒤 `want`(선형 rgb)가 되는 선형 rgb. 캔버스를 지우는 색이 톤 매핑 뒤 페이지 바탕색과 같게 할 때 쓴다 |
 | `createPost(renderer, scene, camera, { exposure, strength, radius })` | `{ render(), dispose() }`. 렌더러의 톤 매핑을 ACES 로 둔다. 장면 패스에 `glow` 출력을 더하고 그것만 블룸 원천으로 쓴다 |
 
+- `glow` 출력을 쓰는 재질(`gfx/materials.js` 의 `withGlow`)은 `createPost` 없이 `renderer.render` 로 그려도 된다. 그때는 블룸만 빠진다.
+
 ### 재질
 
 `gfx/materials.js`. 색과 세기는 인자로 받는다(`THREE.Color` 는 선형).
@@ -152,13 +154,14 @@ import 규칙(`__tests__/boundary.spec.js` 가 검사한다):
 |---|---|
 | `textSurfaceMaterial(map, { emit, lit, roughness, offset, transparent, double, depthWrite, alpha, glass, flash })` | 글자 면. 그림 `map` 을 발광(`emit` 배)과 조명 몫(회색 `lit`)으로 같이 쓴다. `flash: { color, gain }` 이면 정점 속성 `flash` 만큼 발광을 더한다 |
 | `matteMaterial({ color, roughness })` | 무광 입체(슬래브 등) |
-| `wallMaterial({ roughness, glow, flash, alpha, glass })` | 상자 옆면. 색은 정점 색. `glow: { color, intensity }` 는 늘 내는 발광. 발광을 `glow` 출력에도 써서 블룸으로 번진다 |
+| `wallMaterial({ roughness, glow, flash, alpha, glass, tint })` | 상자 옆면. 색은 정점 색. `glow: { color, intensity, share }` 는 늘 내는 발광이고 그중 `share`(기본 1) 몫만 `glow` 출력에 써서 블룸으로 번진다. `flash` 발광은 전부 `glow` 출력에 쓴다. `glass` 면 `alpha` 의 반투명이고 깊이는 쓴다. `tint` 가 0 보다 크면 정점 색 x `tint` 만큼 발광한다(`glow` 출력에는 쓰지 않는다) |
 | `lineMaterial({ width })` | 굵은 선(정점 색). 1 을 넘는 정점 색의 몫만 `glow` 출력에 쓴다 |
-| `fadeState({ alpha, glass, depthWrite }, op)` | 순수 함수. 불투명도 `op` 로 그릴 때의 `{ opacity, transparent, depthWrite }`. 1 보다 낮으면 투명하게, 깊이를 쓰지 않는다 |
+| `fadeState({ alpha, glass, depthWrite }, op)` | 순수 함수. 불투명도 `op` 로 그릴 때의 `{ opacity, transparent, depthWrite }`. `alpha * op` 가 1 보다 낮거나 `glass` 면 투명하게 그린다. 깊이는 재질이 원래 쓰고 `op` 가 1 일 때만 쓴다(유리도 판이 흐려지지 않았으면 깊이를 쓴다) |
 | `fadeMeshes(meshes, op, { shadowMin, inkMin })` | 메시들에 `fadeState` 를 적용한다. `userData.caster` 인 메시는 `op >= shadowMin` 일 때만 그림자를 드리우고, `userData.ink` 인 메시는 `op >= inkMin` 일 때만 보인다 |
 | `tagged(m, alpha, glass)` | 재질에 기본 불투명도와 늘 투명하게 그릴지를 적는다 |
 
 - `GLOW`: 블룸 원천 MRT 출력의 이름(`'glow'`).
+- `withGlow(m, node)`: 재질 `m` 이 `GLOW` 출력에 `node` 를 쓰게 한다. 그리는 패스에 MRT 가 있을 때(`createPost` 의 장면 패스)만 붙고, MRT 가 없는 패스(`renderer.render`)에서는 붙지 않는다. three 는 MRT 없는 렌더 타깃에 재질의 MRT 만 넘기면 색 출력 없는 출력 구조를 만들어 셰이더가 깨진다(WGSL `structures must have at least one member`). 그래서 계약으로 막지 않고 재질이 두 경로에서 다 그려지게 했다. `wallMaterial`, `lineMaterial` 이 이것을 쓴다
 - `OFFSET`: 같은 평면에 놓인 면의 깊이 당김 `{ plate: -1, cap: -2, label: -3 }`. 판 그림, 상자 윗면, 글자 사각형 순으로 앞에 그린다.
 
 `render/stage3d/look.js` 가 테마 색(`--bg`, `--fg`, `--st-<tag>`, `--acc`)을 읽어 위 모듈에 넘긴다.

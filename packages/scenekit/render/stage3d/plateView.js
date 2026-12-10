@@ -31,6 +31,36 @@ function boldText(ctx) {
   return ctx
 }
 
+// 판 그림의 flash 를 이 단계 수로 끊어 서명에 넣는다(flash 가 줄어드는 동안 프레임마다 다시 그리지 않게)
+const FLASH_STEPS = 4
+
+/*
+ * 판 그림이 바뀌었는지 가리는 값. 2차원 그림에 쓰이는 필드만 섞는다: 높이(lift, lift1, lift2, lifts)는 그림에 쓰이지 않아 뺀다.
+ * extra 는 판 자리와 바탕 여부처럼 노드 밖에서 그림을 바꾸는 값이다
+ */
+function paintKey(nodes, extra) {
+  let h = 2166136261
+  const mix = (v) => { h ^= v; h = Math.imul(h, 16777619) }
+  const str = (t) => { for (let i = 0; i < t.length; i++) mix(t.charCodeAt(i)) }
+  const num = (v) => mix(Math.round((v || 0) * 16))
+  str(extra)
+  for (const n of nodes) {
+    str(n.key); str(n.kind)
+    num(n.x); num(n.y); num(n.w); num(n.h); num(n.cx); num(n.cy); num(n.r); num(n.x1); num(n.y1); num(n.x2); num(n.y2)
+    num(n.opacity ?? 1); num(n.size); num(n.radius); num(n.z); mix(Math.round((n.flash || 0) * FLASH_STEPS))
+    if (n.text) str(n.text)
+    if (n.tag) str(n.tag)
+    if (typeof n.fill === 'string') str(n.fill)
+    else if (n.fill && typeof n.fill === 'object') num(n.fill.ramp ?? n.fill.series)
+    if (typeof n.stroke === 'string') str(n.stroke)
+    if (n.font) str(n.font)
+    if (n.align) str(n.align)
+    mix(n.recent ? 1 : 0); mix(n.dash ? 2 : 0); mix(n.closed ? 4 : 0)
+    if (n.points) for (const [x, y] of n.points) { num(x); num(y) }
+  }
+  return h >>> 0
+}
+
 function canvasTexture(canvas) {
   const t = new THREE.CanvasTexture(canvas)
   t.colorSpace = THREE.SRGBColorSpace
@@ -99,7 +129,11 @@ export function createPlateView(ctx, { id, line, sheet, face, box }) {
   group.userData.plate = true
   stage.scene.add(group)
 
+  /* 그림 s 에 nodes 를 다시 그린다. 그림에 쓰이는 값이 지난번과 같으면 그리지도 올리지도 않는다 */
   function paint(s, nodes, backdrop) {
+    const key = paintKey(nodes, `${view.box.x},${view.box.y},${backdrop ? 1 : 0},${view.sheet}`)
+    if (s.key === key) return
+    s.key = key
     const { ctx: g, pr, w, h } = s
     g.setTransform(pr, 0, 0, pr, 0, 0)
     g.clearRect(0, 0, w, h)

@@ -31,12 +31,16 @@ const BLOOM = { strength: 0.9, radius: 0.12 }
 const INK_MIN = 0.1
 // tag 별 옆면 발광: 색 이름과 세기
 const WALL_GLOW = { active: ['active', 1.25], path: ['path', 1.6] }
+// 옆면이 늘 내는 발광 중 블룸 원천으로 쓰는 몫. 상자가 화면에 크게 잡혀도 번짐이 옆 칸 글자를 덮지 않게 낮춘다
+const GLOW_SHARE = 0.3
 // active 윗면의 발광 배수
 const ACTIVE_TOP = 0.9
 // 값이 바뀐 칸(노드의 flash, 1 에서 줄어든다)의 발광: 옆면과 윗면에 강조색 x flash x 이 값을 더한다
 const FLASH_WALL = 1.8, FLASH_TOP = 0.35
-// candidate, compare 의 투명도: 윗면과 옆면
-const GLASS_TOP = 0.86, GLASS_WALL = 0.42
+// candidate, compare 의 투명도: 윗면과 옆면. 옆면이 보여야 떠오른 윗면이 어느 칸의 것인지 읽힌다
+const GLASS_TOP = 0.92, GLASS_WALL = 0.72
+// candidate, compare 옆면의 발광(채움 색 x 이 값). 채움이 어두워도 옆면이 tag 색 유리로 보여 윗면이 어느 칸에 서 있는지 읽힌다
+const GLASS_TINT = 6
 
 const TO_LINEAR = (c) => (c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4))
 
@@ -88,7 +92,7 @@ export function createLook() {
         const emit = TEXT_EMIT * (key === 'done' ? 0.92 : key === 'active' ? ACTIVE_TOP : 1)
         const lit = TEXT_LIT * (key === 'done' ? 0.8 : key === 'active' ? ACTIVE_TOP : 1)
         const f = { ...flash(), gain: FLASH_TOP }
-        if (key === 'glass') return textSurfaceMaterial(map, { emit, lit, offset: OFFSET.cap, depthWrite: false, alpha: GLASS_TOP, glass: true, flash: f })
+        if (key === 'glass') return textSurfaceMaterial(map, { emit, lit, offset: OFFSET.cap, alpha: GLASS_TOP, glass: true, flash: f })
         return textSurfaceMaterial(map, { emit, lit, roughness: key === 'done' ? 1 : 0.62, offset: OFFSET.cap, flash: f })
       })
     },
@@ -101,9 +105,9 @@ export function createLook() {
     /* 옆면의 재질 배열(LOOK_KEYS 순서). 색은 정점 색으로 받는다 */
     wallMaterials() {
       return LOOK_KEYS.map((key) => {
-        const glow = WALL_GLOW[key] ? { color: colorOf(stColor(WALL_GLOW[key][0])), intensity: WALL_GLOW[key][1] } : null
+        const glow = WALL_GLOW[key] ? { color: colorOf(stColor(WALL_GLOW[key][0])), intensity: WALL_GLOW[key][1], share: GLOW_SHARE } : null
         const f = { ...flash(), gain: FLASH_WALL }
-        if (key === 'glass') return wallMaterial({ glow, flash: f, alpha: GLASS_WALL, glass: true })
+        if (key === 'glass') return wallMaterial({ glow, flash: f, alpha: GLASS_WALL, glass: true, tint: GLASS_TINT })
         return wallMaterial({ roughness: key === 'done' ? 1 : 0.55, glow, flash: f })
       })
     },
