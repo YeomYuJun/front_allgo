@@ -83,7 +83,7 @@ import 규칙(`__tests__/boundary.spec.js` 가 검사한다):
 | 함수 | 반환 |
 |---|---|
 | `shadowFit(bounds, floor, { dirStand, dirFloor, gap })` | 순수 함수. `bounds` 는 `{ min: [x, y, z], max: [x, y, z] }`. `{ center, radius, sun, extent, near, far, ground: { position, rotation, size } }`. 광원은 가운데에서 빛이 오는 쪽(`floor` 면 `dirFloor`, 아니면 `dirStand`)으로 반경의 3배 떨어진다. 바닥면은 `floor` 면 범위 아래 `gap` 에 눕고, 아니면 범위 뒤(-z) `gap` 에 선다 |
-| `createLights(renderer, scene, opts)` | `{ hemi, sun, ground, touch(), dirty(), fit(bounds, { floor }), dispose() }`. `opts`: `{ sky, groundColor(THREE.Color), hemi, sun(세기), shadowSize, shadowBias, normalBias, groundShadow(바닥면 그림자 진하기), gap, dirStand, dirFloor }` |
+| `createLights(renderer, scene, opts)` | `{ hemi, sun, ground, touch(), dirty(), fit(bounds, { floor }), setDirection({ stand, floor }), dispose() }`. `setDirection` 은 빛이 오는 쪽을 바꾸고 다음 `fit` 에서 반영한다. `opts`: `{ sky, groundColor(THREE.Color), hemi, sun(세기), shadowSize, shadowBias, normalBias, groundShadow(바닥면 그림자 진하기), gap, dirStand, dirFloor }` |
 
 - 그림자 맵은 자동으로 다시 그리지 않는다. 그림자를 드리우는 물체가 바뀌면 `touch()` 를 부르고, 그리기 전에 `dirty()` 이면 `fit(bounds)`(THREE.Box3)를 부른다. `fit` 이 그림자 맵을 한 번 다시 그리게 한다.
 - 렌더러의 그림자를 켠다(PCFSoft).

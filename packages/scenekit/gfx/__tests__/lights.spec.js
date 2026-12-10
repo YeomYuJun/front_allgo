@@ -28,3 +28,22 @@ describe('lights: shadowFit', () => {
     expect(shadowFit({ min: [0, 0, 0], max: [0.01, 0.01, 0] }, false, OPTS).radius).toBe(0.5)
   })
 })
+
+describe('createLights setDirection', () => {
+  it('moves the sun to the new direction at the next fit and asks for a redraw', async () => {
+    const THREE = await import('three')
+    const { createLights } = await import('../lights.js')
+    const scene = new THREE.Scene()
+    const lights = createLights({ shadowMap: {} }, scene, { ...OPTS, sky: 0xffffff, groundColor: 0x000000, hemi: 1, sun: 2, shadowSize: 256, shadowBias: 0, normalBias: 0, groundShadow: 0.4 })
+    const box = new THREE.Box3(new THREE.Vector3(-1, -1, -1), new THREE.Vector3(1, 1, 1))
+    lights.fit(box)
+    const before = lights.sun.position.clone()
+    expect(lights.dirty()).toBe(false)
+    lights.setDirection({ stand: [1, 0.65, 1] })
+    expect(lights.dirty()).toBe(true)
+    lights.fit(box)
+    expect(lights.sun.position.x).toBeGreaterThan(0)
+    expect(before.x).toBeLessThan(0)
+    lights.dispose()
+  })
+})

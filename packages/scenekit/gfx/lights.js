@@ -44,9 +44,11 @@ function groundMaterial(opacity, sunIntensity) {
 /*
  * renderer, scene 에 빛 묶음을 붙인다.
  * opts: { sky, groundColor(THREE.Color), hemi, sun(세기), shadowSize, shadowBias, normalBias, groundShadow(바닥면 그림자 진하기), gap, dirStand, dirFloor }
- * 반환: { hemi, sun, ground, touch(), dirty(), fit(bounds, { floor }), dispose() }
+ * 반환: { hemi, sun, ground, touch(), dirty(), fit(bounds, { floor }), setDirection({ stand, floor }), dispose() }
  */
 export function createLights(renderer, scene, opts) {
+  // 빛 방향은 setDirection 으로 바꿀 수 있어 opts 를 복사해 둔다
+  const cfg = { ...opts }
   renderer.shadowMap.enabled = true
   renderer.shadowMap.type = THREE.PCFSoftShadowMap
   const hemi = new THREE.HemisphereLight(opts.sky, opts.groundColor, opts.hemi)
@@ -72,7 +74,7 @@ export function createLights(renderer, scene, opts) {
     fit(bounds, { floor = false } = {}) {
       isDirty = false
       if (bounds.isEmpty()) return
-      const f = shadowFit({ min: bounds.min.toArray(), max: bounds.max.toArray() }, floor, opts)
+      const f = shadowFit({ min: bounds.min.toArray(), max: bounds.max.toArray() }, floor, cfg)
       sun.position.fromArray(f.sun)
       sun.target.position.fromArray(f.center)
       sun.target.updateMatrixWorld()
@@ -84,6 +86,12 @@ export function createLights(renderer, scene, opts) {
       ground.rotation.set(...f.ground.rotation)
       ground.position.fromArray(f.ground.position)
       sun.shadow.needsUpdate = true
+    },
+    /* 빛이 오는 쪽([x, y, z])을 바꾼다. stand 는 선 면만 있는 장면, floor 는 누운 면이 있는 장면. 다음 fit 에서 반영한다 */
+    setDirection({ stand, floor } = {}) {
+      if (Array.isArray(stand)) cfg.dirStand = stand.slice()
+      if (Array.isArray(floor)) cfg.dirFloor = floor.slice()
+      isDirty = true
     },
     dispose() {
       scene.remove(hemi, sun, sun.target, ground)
