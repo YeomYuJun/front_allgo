@@ -232,9 +232,9 @@ watch([head, embedded], async () => { await nextTick(); if (htmlPanel) htmlPanel
 .stage { flex: 1; min-width: 0; border: 1px solid var(--line-2); border-radius: 8px; overflow: hidden; }
 .cv { width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
 .cv:active { cursor: grabbing; }
-.side { width: 640px; flex: none; }
+.side { width: 700px; flex: none; }
 .body.embedded .side { display: none; }
-.code-panel { box-sizing: border-box; width: 640px; padding: 18px 20px 20px; background: var(--panel); border: 1px solid var(--line-2); border-radius: 8px; color: var(--fg); font-family: var(--sans); font-size: 13px; line-height: 1.5; }
+.code-panel { box-sizing: border-box; width: 700px; padding: 18px 20px 20px; background: var(--panel); border: 1px solid var(--line-2); border-radius: 8px; color: var(--fg); font-family: var(--sans); font-size: 13px; line-height: 1.5; }
 /* 캔버스 안에서는 캔버스 왼쪽 위에 놓고 크기만 유지한다. 그려지는 자리는 장면이 정한다 */
 .code-panel.in-canvas { position: absolute; left: 0; top: 0; cursor: text; }
 .code-panel h2 { font-size: 14px; font-weight: 600; margin: 0 0 10px; }
