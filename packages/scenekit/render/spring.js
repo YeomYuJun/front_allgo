@@ -1,6 +1,8 @@
 // 스프링 움직임. 장면 노드의 수치 필드를 목표값으로 끌어당기는 감쇠 스프링으로 움직인다.
 // 자리는 넘침 없이 붙고 높이(lift)는 조금 넘쳤다 가라앉는다. 판 위에서 빠르게 옮겨 가는 노드는 속력에 비례해 떠오른다.
-// DOM 과 three 에 기대지 않는다.
+// DOM 과 three 에 기대지 않는다. 수 하나의 스프링은 gfx/springs.js 의 것을 쓴다.
+
+import { stepSpring, advanceSpring, SPRING_STEP } from '../gfx/springs.js'
 
 const PLACE = ['x', 'y', 'w', 'h', 'radius', 'cx', 'cy', 'r', 'x1', 'y1', 'x2', 'y2', 'size', 'd']
 const DEPTH = ['lift', 'lift1', 'lift2']
@@ -18,27 +20,27 @@ export const FLASH_RATE = 3.2, COUNT_SECS = 0.55
 // 한 프레임에 여러 칸이 바뀔 때: 기준 칸에서의 거리(px)를 이 속력(px/초)으로 나눈 만큼 늦춘다. 상한(초)
 export const SPREAD_SPEED = 950, SPREAD_MAX = 0.35
 const REST = 0.05
-const STEP = 1 / 240
+const STEP = SPRING_STEP
+
+/* 두 장면 노드의 필드가 모두 같은지(배열과 객체 필드는 내용으로 비교한다) */
+export function sameNode(a, b) {
+  if (a === b) return true
+  for (const k in a) if (!(k in b)) return false
+  for (const k in b) {
+    const x = a[k], y = b[k]
+    if (x === y) continue
+    if (x && y && typeof x === 'object' && typeof y === 'object') { if (JSON.stringify(x) !== JSON.stringify(y)) return false; continue }
+    return false
+  }
+  return true
+}
 
 const isRound = (n) => n.kind === 'circle' || n.kind === 'ball'
 const anchor = (n) => (isRound(n) ? [n.cx, n.cy] : n.kind === 'line' || n.kind === 'arrow' ? [n.x1, n.y1] : n.kind === 'path' ? n.points[0] : [n.x, n.y])
 const placeOf = (n) => (isRound(n) ? { cx: n.cx, cy: n.cy } : { x: n.x, y: n.y })
 const NUM = /^-?\d+(\.\d+)?$/
 
-/* 감쇠 스프링 한 단계. s: { x, v }. w: 각진동수, zeta: 감쇠비 */
-export function stepSpring(s, goal, dt, w, zeta) {
-  s.v += (w * w * (goal - s.x) - 2 * zeta * w * s.v) * dt
-  s.x += s.v * dt
-}
-
-/* s 를 goal 로 dt 초 동안 움직인다(1/240초 하위 단계). 아직 움직이면 true */
-export function advanceSpring(s, goal, dt, w, zeta, rest = 1e-3) {
-  let left = Math.max(0, dt)
-  while (left > 1e-6) { const h = Math.min(STEP, left); left -= h; stepSpring(s, goal, h, w, zeta) }
-  if (Math.abs(goal - s.x) > rest || Math.abs(s.v) > rest * 10) return true
-  s.x = goal; s.v = 0
-  return false
-}
+export { stepSpring, advanceSpring }
 
 /* 같은 묶음('<줄>:<역할>')의 칸 둘이 서로의 글자를 가졌으면 맞바꿈. 큐(flow 'shift')는 한 칸 밀림. 반환 { from: Map<key, 직전 노드>, gone, moved } */
 function findMoves(prev, next) {
@@ -85,18 +87,23 @@ function findMoves(prev, next) {
 export function createSprings() {
   const items = new Map()
   let lastId, lastHead = null, lastNow = 0, moving = false, started = false
-  let prevScene = []
+  let prevScene = [], lastOut = [], awake = 0
 
+  // 멈춘 노드(sleep)는 적분하지 않고 마지막 출력(out)을 다시 쓴다. 목표 값이 바뀌거나 등장, 퇴장, 지연이 생기면 깨운다
   function enter(n, now, wave) {
     const val = {}, vel = {}
     for (const f of PLACE) if (typeof n[f] === 'number') { val[f] = n[f]; vel[f] = 0 }
     for (const f of DEPTH) { val[f] = 0; vel[f] = 0 }
     const pts = Array.isArray(n.points) ? n.points.map((p) => p.slice()) : null
-    return { target: n, val, vel, pts, lifts: pts ? pts.map(() => 0) : null, liftsVel: pts ? pts.map(() => 0) : null, opacity: 0, flash: 0, hop: 0, wake: now + wave * 1000, gone: false, pending: null, count: null, outKey: null }
+    return { target: n, val, vel, pts, lifts: pts ? pts.map(() => 0) : null, liftsVel: pts ? pts.map(() => 0) : null, opacity: 0, flash: 0, hop: 0, wake: now + wave * 1000, gone: false, pending: null, count: null, outKey: null, sleep: false, busy: true, out: null }
   }
 
-  /* 새 목표를 넣는다. 글자가 바뀌면 발광을 켜고, 두 값이 수이면 세기를 시작한다 */
+  function rouse(it) { it.sleep = false; it.busy = true; it.out = null }
+
+  /* 새 목표를 넣는다. 값이 같은 노드면 깨우지 않는다. 글자가 바뀌면 발광을 켜고, 두 값이 수이면 세기를 시작한다 */
   function retarget(it, n, now, quiet, reduced) {
+    if (it.target === n && !it.gone) return
+    if (!it.gone && sameNode(it.target, n)) { it.target = n; return }
     const a = it.target.text ?? '', b = n.text ?? ''
     if (a !== b && !quiet) {
       it.flash = reduced ? 0 : 1
@@ -105,6 +112,7 @@ export function createSprings() {
     }
     it.target = n
     it.gone = false
+    rouse(it)
   }
 
   function spring(it, f, goal, dt, w, zeta) {
@@ -201,6 +209,9 @@ export function createSprings() {
 
   return {
     frame({ id, head = null, scene, now, reduced = false, playing = false, speed = 1, origin = null }) {
+      // 같은 장면이고 깨어 있는 노드가 없으면 지난 출력을 그대로 돌려준다
+      if (started && id === lastId && scene === prevScene && !awake && !reduced) { lastNow = now; moving = false; return lastOut }
+      const sameScene = started && id === lastId && scene === prevScene
       let fresh = !started
       if (started && id !== lastId) {
         let kept = 0
@@ -237,7 +248,7 @@ export function createSprings() {
       if (at) for (const n of changed) { const [x, y] = anchor(n); delays.set(n.key, Math.min(cap, (Math.abs(x - at[0]) + Math.abs(y - at[1])) / SPREAD_SPEED)) }
 
       const seen = new Set()
-      for (const n of scene) {
+      for (const n of sameScene ? [] : scene) {
         seen.add(n.key)
         let it = items.get(n.key)
         if (!it || it.target.kind !== n.kind) {
@@ -257,10 +268,11 @@ export function createSprings() {
           continue
         }
         const d = delays.get(n.key)
-        if (d > 0) { it.pending = { n, at: now + d * 1000 }; it.gone = false; continue }
+        if (d > 0) { it.pending = { n, at: now + d * 1000 }; it.gone = false; rouse(it); continue }
         if (it.pending) { it.pending.n = n; continue }
         retarget(it, n, now, false, reduced)
       }
+      if (sameScene) for (const [key, it] of items) if (!it.gone) seen.add(key)
       if (moves) {
         // 한 칸 밀려 맨 앞에서 빠진 값은 제자리에서 흐려진다
         for (const a of moves.gone) {
@@ -272,30 +284,45 @@ export function createSprings() {
         }
         for (const k of moves.moved) if (!seen.has(k)) items.delete(k)
       }
-      for (const [key, it] of items) if (!seen.has(key)) { if (it.gone && it.opacity <= 0.02) items.delete(key); else it.gone = true }
+      for (const [key, it] of items) {
+        if (seen.has(key)) continue
+        if (it.gone && it.opacity <= 0.02) items.delete(key)
+        else if (!it.gone) { it.gone = true; rouse(it) }
+      }
       prevScene = scene
 
       let left = Math.min(0.1, Math.max(0, (now - lastNow) / 1000))
       lastNow = now
       moving = false
-      if (reduced) { for (const it of items.values()) snap(it) } else {
+      const live = []
+      if (reduced) { for (const it of items.values()) { snap(it); it.out = null; it.sleep = true } } else {
         for (const it of items.values()) {
-          if (it.pending && now >= it.pending.at) { const n = it.pending.n; it.pending = null; retarget(it, n, now, false, reduced) }
-          if (it.pending || it.count) moving = true
+          if (it.sleep) continue
+          if (it.pending && now >= it.pending.at) { const n = it.pending.n; it.pending = null; retarget(it, n, now, false, reduced); rouse(it) }
+          live.push(it)
         }
         while (left > 1e-6) {
           const dt = Math.min(STEP, left)
           left -= dt
-          for (const it of items.values()) {
-            if (now < it.wake) { moving = true; continue }
-            if (integrate(it, dt)) moving = true
-          }
+          for (const it of live) { if (now >= it.wake) it.busy = integrate(it, dt) }
+        }
+        // 다 다가온 노드는 재운다. 출력은 이번 프레임에 한 번 더 만든다
+        for (const it of live) {
+          it.out = null
+          if (it.pending || it.count || now < it.wake || it.busy) { moving = true; continue }
+          // 멈출 때 남은 떠오름과 발광을 지워 최종 자리에 붙인다
+          it.hop = 0; it.flash = 0
+          it.sleep = true
         }
       }
       const out = []
-      for (const n of scene) { const it = items.get(n.key); if (it) out.push(output(it, now)) }
-      for (const [key, it] of items) if (it.gone && it.opacity > 0.02 && !seen.has(key)) out.push({ ...output(it, now), key: it.outKey || `${key}:gone` })
-      for (const [key, it] of items) if (it.outKey && it.opacity > 0.02 && seen.has(key)) out.push(output(it, now))
+      const emit = (it) => it.out || (it.out = output(it, now))
+      for (const n of scene) { const it = items.get(n.key); if (it) out.push(emit(it)) }
+      for (const [key, it] of items) if (it.gone && it.opacity > 0.02 && !seen.has(key)) out.push({ ...emit(it), key: it.outKey || `${key}:gone` })
+      for (const [key, it] of items) if (it.outKey && it.opacity > 0.02 && seen.has(key)) out.push(emit(it))
+      awake = 0
+      for (const it of items.values()) if (!it.sleep) awake++
+      lastOut = out
       return out
     },
     moving() { return moving },

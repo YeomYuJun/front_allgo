@@ -94,7 +94,7 @@ export function createAutoRenderer(setting, opts = {}) {
   let mode = opts.mode === '2d' ? '2d' : '3d'
   let depth = typeof opts.depth === 'number' ? opts.depth : 1
   let last = 'legacy'
-  const showStage = (on) => { const el = stage && stage.canvas(); if (el) el.style.display = on ? '' : 'none' }
+  const showStage = (on) => { if (stage) for (const el of stage.canvases()) el.style.display = on ? '' : 'none' }
   // 무대 안에 올릴 요소. 무대로 그릴 때만 붙이고 다른 렌더러로 바뀌면 원래 자리로 돌려놓는다
   let domEl = null, domOn = false, domFailed = false
   const syncDom = () => {

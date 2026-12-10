@@ -35,14 +35,15 @@ export function detailLevel(px, { small = 14, full = 56 } = {}) {
 }
 
 /*
- * 글자 하나가 화면에서 차지하는 상자. item: { x, y, w, h, anchor('center' | 'above' | 'below'), dy }
- * above 는 기준점 위에, below 는 아래에 놓는다. dy 는 추가로 내리는 px
+ * 글자 하나가 화면에서 차지하는 상자. item: { x, y, w, h, anchor('center' | 'above' | 'below'), dy, align('center' | 'left' | 'right') }
+ * above 는 기준점 위에, below 는 아래에 놓는다. dy 는 추가로 내리는 px. align 이 left 면 기준점에서 오른쪽으로, right 면 왼쪽으로 쓴다(w 의 양쪽 여백 2px 를 뺀다)
  */
 export function labelBox(item, pad = 0) {
   const w = item.w, h = item.h
   const off = item.anchor === 'above' ? -h / 2 - 4 : item.anchor === 'below' ? h / 2 + 4 : 0
   const cy = item.y + off + (item.dy || 0)
-  return { x0: item.x - w / 2 - pad, y0: cy - h / 2 - pad, x1: item.x + w / 2 + pad, y1: cy + h / 2 + pad, cx: item.x, cy }
+  const cx = item.x + (item.align === 'left' ? w / 2 - 2 : item.align === 'right' ? -(w / 2 - 2) : 0)
+  return { x0: cx - w / 2 - pad, y0: cy - h / 2 - pad, x1: cx + w / 2 + pad, y1: cy + h / 2 + pad, cx, cy }
 }
 
 function overlaps(a, b) { return a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1 }

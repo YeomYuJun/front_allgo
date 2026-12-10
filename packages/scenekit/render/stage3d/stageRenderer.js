@@ -5,7 +5,9 @@
 
 import * as THREE from 'three'
 import { createSceneModel } from '../model.js'
-import { createSprings, advanceSpring } from '../spring.js'
+import { createSprings } from '../spring.js'
+import { advanceSpring } from '../../gfx/springs.js'
+import { createPicker } from '../../gfx/pick.js'
 import { zOrder } from '../draw.js'
 import { contains } from '../hit.js'
 import { prefersReducedMotion } from '../motion.js'
@@ -17,6 +19,9 @@ import { createPlateView } from './plateView.js'
 import { createLook } from './look.js'
 import { probeScene, frameBoxes, centerOf, boundsCenter, arrangePlates, framePoints, liftScale, gapScale, tiltOf, flatPose, createCameraMotion } from './motion.js'
 import { createSolids } from './solids.js'
+import { screenItems } from './screenText.js'
+import { createLabelLayer, viewProjection } from '../../gfx/labelLayer.js'
+import { screenLength } from '../../gfx/labels.js'
 import { supportsLiveDom, createLiveDom } from './liveDom.js'
 
 // 장면 1px 의 세계 길이
@@ -40,6 +45,8 @@ const TILT_DONE = 0.999
 // 살아 있는 DOM 판과 줄 상자 사이 간격(px), 높이 배수 1 에서 카메라 쪽으로 여는 각(라디안)
 const DOM_GAP = 40
 const DOM_OPEN = 0.35
+// 화면 공간 글자: 카메라를 끄는 동안의 불투명도, 그 값으로 다가가는 비율(1/초), 가려짐을 볼 때 글자 앞에서 덜 보는 길이(세계)
+const LABEL_DRAG_FADE = 0.35, LABEL_FADE_RATE = 12, LABEL_OCCLUDE_EPS = 0.02
 
 export function supportsStage() {
   if (typeof document === 'undefined' || typeof WebGL2RenderingContext === 'undefined') return false
@@ -57,6 +64,12 @@ export function createStageRenderer(opts = {}) {
   const solids = createSolids()
   let stage = null, glCanvas = null, host = null, plateCtx = null, cam = null
   let c = null, shown = []
+  // emphasisLift 를 적용한 장면과 그 원본(model.decorated 결과)
+  let lifted = [], liftedFor = null
+  // shown 을 만든 스프링 출력, head, 기록. 셋이 같으면 shown 을 다시 만들지 않는다
+  let shownFrom = null, shownHead = null, shownC = null
+  // sync 가 shown 에서 나눈 판(같은 shown 이면 다시 나누지 않는다)
+  let plateCache = null, plateFor = null
   // depth 는 목표 높이 배수, shownDepth 는 지금 보이는 값(스프링)
   let depth = typeof opts.depth === 'number' ? opts.depth : 1
   const shownDepth = { x: depth, v: 0 }
@@ -65,6 +78,8 @@ export function createStageRenderer(opts = {}) {
   let justFramed = false, placedFor = ''
   // 지난 draw 의 카메라 자리와 바라보는 점, 그 뒤로 카메라가 움직였는지
   let lastCam = null, camMoving = false
+  // 화면 공간 글자층, 글자 불투명도, 카메라를 끄는 중인지, 지난 글자 그리기 시각, 그린 글자 수
+  let labelLayer = null, labelFade = 1, dragging = false, labelT = 0, labelCount = 0
   let layoutKey = null, origin = { x: 0, y: 0 }
   // 눕는 줄 번호와 누운 판 뒤로 옮기는 선 줄의 자리(motion.js 의 arrangePlates)
   let arrange = { upLines: new Set(), moves: new Map() }
@@ -75,7 +90,7 @@ export function createStageRenderer(opts = {}) {
   const views = new Map()
   // 줄 번호 -> 사용자가 눌러 앞으로 가져온 층 번호
   const peek = new Map()
-  const raycaster = new THREE.Raycaster()
+  const picker = createPicker()
   const lineRes = new THREE.Vector2(1, 1)
   const detach = []
   // 살아 있는 DOM 판: liveDom 인스턴스, 붙인 요소 { el, item, group, mesh, w, h }, 무대가 생기기 전에 받은 요소
@@ -131,6 +146,13 @@ export function createStageRenderer(opts = {}) {
     })
     on(glCanvas, 'dblclick', () => resetView())
     on(glCanvas, 'wheel', onWheel, { passive: false })
+    // 면에 속하지 않는 글자는 무대 위 2차원 글자층에 그린다. 카메라를 끄는 동안은 흐리게 한다
+    if (parent) {
+      labelLayer = createLabelLayer(parent)
+      on(stage.controls, 'start', () => { dragging = true; stage.invalidate() })
+      on(stage.controls, 'end', () => { dragging = false; stage.invalidate() })
+      detach.push(stage.onAfterRender(drawLabels))
+    }
     if (typeof opts.onMount === 'function') opts.onMount(glCanvas)
   }
 
@@ -194,7 +216,8 @@ export function createStageRenderer(opts = {}) {
   }
 
   function sync(W, H, dt) {
-    const plates = mergeLoose(splitPlates(shown))
+    if (shown !== plateFor) { plateFor = shown; plateCache = mergeLoose(splitPlates(shown)) }
+    const plates = plateCache
     const e0 = shownDepth.x
     const lift = liftScale(e0)
     // 줄마다 그리는 층(ghost 가 아닌 층)과 층 번호 목록
@@ -213,7 +236,8 @@ export function createStageRenderer(opts = {}) {
       seen.add(id)
       const e = ensureView(id, plate, box)
       e.focus = plate.focus
-      const sig = signature(plate.nodes) ^ Math.round(lift * 1000)
+      if (plate.sig === undefined) plate.sig = signature(plate.nodes)
+      const sig = plate.sig ^ Math.round(lift * 1000)
       if (sig !== e.sig) { e.sig = sig; e.view.update(plate.nodes, lift); stage.invalidate() }
       // 자리: 줄 상자의 가운데. 층은 앞으로 온 층을 z = 0 에 두고 번호 차이만큼 앞뒤로 벌린다
       const cx = (box.x + box.w / 2 - origin.x) * UNIT, cy = (origin.y - box.y - box.h / 2) * UNIT
@@ -286,24 +310,54 @@ export function createStageRenderer(opts = {}) {
     cam.drive(flat, tilt)
   }
 
+  /* 그린 뒤에 화면 공간 글자를 다시 그린다. 가려진 글자는 판과 입체에 대한 광선 판정으로 흐리게 한다 */
+  function drawLabels() {
+    if (!labelLayer || !stage) return
+    const { W, H } = stage.size()
+    const now = performance.now()
+    const dt = labelT ? Math.min(0.1, (now - labelT) / 1000) : 0
+    labelT = now
+    const goal = dragging ? LABEL_DRAG_FADE : 1
+    labelFade = prefersReducedMotion() ? goal : goal + (labelFade - goal) * Math.exp(-LABEL_FADE_RATE * dt)
+    if (Math.abs(labelFade - goal) > 0.01) stage.invalidate()
+    else labelFade = goal
+    const list = solids.labels()
+    if (!W || !H || !list.length) { labelLayer.clear(); labelCount = 0; return }
+    const cam = stage.camera
+    const m = viewProjection(cam)
+    const right = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 0).normalize()
+    const p = new THREE.Vector3()
+    const labels = list.map((l) => ({ ...l, at: l.group.localToWorld(p.set(...l.local)).toArray() }))
+    // 장면 1px 이 그 자리에서 화면 몇 px 인지
+    const scale = (at) => screenLength(at, [at[0] + right.x * UNIT, at[1] + right.y * UNIT, at[2] + right.z * UNIT], m, W, H)
+    const items = screenItems(labels, scale, UNIT)
+    const occluders = [...solids.meshes()]
+    for (const e of views.values()) if (e.op.x >= PICK_OPACITY && e.view.group.visible) occluders.push(...e.view.meshes())
+    const dpr = Math.min(2, (typeof window !== 'undefined' && window.devicePixelRatio) || 1)
+    const drawn = labelLayer.draw(items, {
+      matrix: m, W, H, dpr, fade: labelFade,
+      occluded: (it) => picker.occluded(cam, it.at, { list: occluders, skip: it.self, eps: LABEL_OCCLUDE_EPS }),
+    })
+    labelCount = drawn.length
+  }
+
   /* 캔버스 좌표 (x, y) 에 놓인 가장 앞의 판과 그 판 그림에서의 자리. 불투명도가 minOpacity 미만인 판은 건너뛴다 */
   function pickPlate(x, y, minOpacity = PICK_OPACITY, wantNode = false) {
     if (!stage) return null
     const { W, H } = stage.size()
     if (!W || !H) return null
-    raycaster.setFromCamera(new THREE.Vector2((x / W) * 2 - 1, -((y / H) * 2 - 1)), stage.camera)
     const meshes = []
     for (const e of views.values()) {
       if (e.op.x < minOpacity) continue
       meshes.push(...e.view.meshes())
     }
-    for (const h of raycaster.intersectObjects(meshes, false)) {
+    for (const h of picker.cast(stage.camera, x, y, W, H, meshes)) {
       const v = h.object.userData.view
       if (!v || !h.uv) continue
-      const px = v.box.x + h.uv.x * v.box.w, py = v.box.y + (1 - h.uv.y) * v.box.h
+      const px = v.box.x + h.uv[0] * v.box.w, py = v.box.y + (1 - h.uv[1]) * v.box.h
       if (!wantNode) return { view: v, x: px, y: py }
       // 떠오른 면을 맞혔으면 떠오른 노드에서, 판을 맞혔으면 판의 노드에서 찾는다
-      const pool = h.object.userData.part === 'base' ? v.nodes.filter((n) => liftOf(n) <= 0) : v.tops
+      const pool = h.part === 'base' ? v.nodes.filter((n) => liftOf(n) <= 0) : v.tops
       const ordered = zOrder(pool.filter((n) => n.src && (n.opacity ?? 1) > 0))
       for (let i = ordered.length - 1; i >= 0; i--) if (contains(ordered[i], px, py)) return { view: v, x: px, y: py, node: ordered[i] }
     }
@@ -425,14 +479,20 @@ export function createStageRenderer(opts = {}) {
       const now = performance.now()
       const dt = Math.min(0.1, lastT ? (now - lastT) / 1000 : 0)
       lastT = now
-      const scene = emphasisLift(model.decorated(head, view.W, view.H))
+      // 같은 장면이면 같은 배열을 넘겨 스프링이 다시 계산하지 않게 한다
+      const deco = model.decorated(head, view.W, view.H)
+      if (deco !== liftedFor) { liftedFor = deco; lifted = emphasisLift(deco) }
+      const scene = lifted
       // 여러 칸이 한 번에 바뀌면 포인터 아래 자리에서 먼 칸일수록 늦게 바뀐다
       let at = null
       if (pointer && c === prev && head !== c.head) { const got = pickPlate(pointer[0], pointer[1]); if (got) at = [got.x, got.y] }
       const moved = springs.frame({ id: c, head, scene, now, playing: !!view.playing, speed: view.speed || 1, reduced: prefersReducedMotion(), origin: at })
       c.head = head
-      const focus = directOn() && c.record === 'kit' ? focusSet(refsOf(c.comp), c.replay.at(head).touched) : null
-      shown = solids.take(applyFocus(moved, focus))
+      if (moved !== shownFrom || head !== shownHead || c !== shownC) {
+        shownFrom = moved; shownHead = head; shownC = c
+        const focus = directOn() && c.record === 'kit' ? focusSet(refsOf(c.comp), c.replay.at(head).touched) : null
+        shown = solids.take(applyFocus(moved, focus))
+      }
 
       const key = `${view.W}x${view.H}`
       if (c !== prev || key !== layoutKey || c.layoutFor !== key) {
@@ -496,6 +556,8 @@ export function createStageRenderer(opts = {}) {
     depth() { return depth },
     resetView,
     canvas() { return glCanvas },
+    /* 무대가 부모 요소에 겹친 캔버스들(무대, 글자층). 2차원으로 바꿀 때 함께 숨긴다 */
+    canvases() { return [glCanvas, labelLayer && labelLayer.canvas].filter(Boolean) },
     /*
      * 확인용: 카메라, 판 상태, 움직임이 멈췄는지(settled), 보이는 높이 배수.
      * o.keys 가 정규식 문자열이면 key 가 맞는 그린 노드의 자리와 높이를 함께 낸다
@@ -513,6 +575,8 @@ export function createStageRenderer(opts = {}) {
         raised: list.filter((e) => e.view.meshes().length > 1).length,
         sheets: list.filter((e) => e.view.sheet !== null).length,
         solids: solids.count(),
+        labels: labelCount,
+        labelFade: Math.round(labelFade * 100) / 100,
         depth: r2(shownDepth.x),
         settled: !!stage && !springs.moving() && !depthMoving && !plateMoving && !camMoving,
         busy: [springs.moving() ? 'nodes' : '', depthMoving ? 'depth' : '', plateMoving ? 'plates' : '', camMoving ? 'camera' : ''].filter(Boolean),
@@ -534,6 +598,8 @@ export function createStageRenderer(opts = {}) {
       disposeDom()
       for (const fn of detach.splice(0)) fn()
       solids.dispose()
+      if (labelLayer) labelLayer.dispose()
+      labelLayer = null
       for (const id of [...views.keys()]) removeView(id)
       look.detach()
       if (stage) stage.dispose()

@@ -61,16 +61,18 @@ import 규칙(`__tests__/boundary.spec.js` 가 검사한다):
 | `project(p, m, W, H)` | 세계 좌표 `p` 의 `{ x, y, depth, inside }`. `x`, `y` 는 왼쪽 위가 원점인 화면 px, `depth` 는 정규화 깊이(작을수록 가깝다). 카메라 뒤나 화면 밖이면 `inside` 가 false |
 | `screenLength(a, b, m, W, H)` | 두 세계 좌표가 화면에서 떨어진 px. 하나라도 카메라 뒤면 0 |
 | `detailLevel(px, { small = 14, full = 56 })` | 기준 길이가 화면에서 `px` 일 때 0(글자 없음), 1(값만), 2(이름까지) |
-| `labelBox(item, pad)` | `anchor`(`'center'`, `'above'`, `'below'`)와 `dy` 를 반영한 글자의 화면 상자 |
+| `labelBox(item, pad)` | `anchor`(`'center'`, `'above'`, `'below'`), `dy`, `align`(`'center'`, `'left'`, `'right'`)을 반영한 글자의 화면 상자 |
 | `placeLabels(items, { pad, W, H })` | 그릴 글자. `priority` 가 높은 것, 같으면 `depth` 가 작은 것, 같으면 `id` 순으로 놓고, 이미 놓인 글자와 겹치거나 화면을 벗어나면 뺀다 |
 
 `gfx/labelLayer.js`:
 
 - `viewProjection(camera)`: 위 함수에 넘길 행렬.
 - `createLabelLayer(host, { font, color, halo })`: `host` 위에 글자 캔버스를 겹치고 `{ canvas, draw(items, frame), clear(), dispose() }` 를 돌려준다.
-  - `items`: `[{ id, at: [x, y, z], text, size, weight, color, priority, anchor, dy }]`
+  - `items`: `[{ id, at: [x, y, z], text, size, weight, color, halo, alpha, priority, anchor, dy, align }]`. `alpha` 는 그 글자의 불투명도다.
   - `frame`: `{ matrix, W, H, dpr, occluded(item), fade }`. `occluded` 가 true 인 글자는 흐리게 그린다. `fade` 는 모든 글자에 곱하는 불투명도다(카메라를 끄는 동안 등).
   - `draw` 는 그린 글자를 돌려준다.
+
+3차원 무대(`render/stage3d`)가 화면 공간으로 보내는 글자: billboard 글자 노드(그래프의 노드 이름, 공중 간선의 가중치), 공과 상자에 붙는 값, 판에서 떠 있지만 떠오른 칸 위에 있지 않은 글자(축 눈금). 떠오른 칸 위의 값과 판 위의 글자는 판 그림에 남는다. 표시 수준은 칸 한 변(공이 있는 판은 공의 지름, 없으면 글자 크기의 두 배)이 화면에서 8px 미만이면 글자 없음, 16px 미만이면 값만, 그 이상이면 이름까지다.
 
 ### 빛
 
@@ -112,6 +114,27 @@ import 규칙(`__tests__/boundary.spec.js` 가 검사한다):
 - `OFFSET`: 같은 평면에 놓인 면의 깊이 당김 `{ plate: -1, cap: -2, label: -3 }`. 판 그림, 상자 윗면, 글자 사각형 순으로 앞에 그린다.
 
 `render/stage3d/look.js` 가 테마 색(`--bg`, `--fg`, `--st-<tag>`, `--acc`)을 읽어 위 모듈에 넘긴다.
+
+### 스프링
+
+`gfx/springs.js`: 감쇠 스프링 `v += (w^2 (goal - x) - 2 zeta w v) dt`. 1/240초 하위 단계로 적분한다.
+
+| 함수 | 내용 |
+|---|---|
+| `stepSpring(s, goal, dt, w, zeta)` | `s = { x, v }` 를 한 단계 움직인다 |
+| `advanceSpring(s, goal, dt, w, zeta, rest = 1e-3)` | `dt` 초 동안 움직인다. 목표와 `rest` 안에서 멈추면 목표에 붙이고 false, 아직 움직이면 true |
+| `createVectorSpring(initial, { w, zeta, rest })` | 수 묶음 스프링 `{ value, set(goal), snap(goal), step(dt) }` |
+
+장면 노드 단위의 스프링(맞바꿈, 등장 파동, 값 세기)은 `render/spring.js` 에 있고 위 함수를 쓴다.
+
+### 광선 판정
+
+`gfx/pick.js`:
+
+- `toNdc(x, y, W, H)`: 화면 px 를 정규화 장치 좌표로.
+- `createPicker()`: `{ set(list), add(object), remove(object), objects(), cast(camera, x, y, W, H, list), occluded(camera, p, { list, skip, eps }) }`.
+  - `cast` 는 화면 px `(x, y)` 를 지나는 광선과 만나는 물체를 가까운 것부터 물체마다 하나씩 `{ object, part, uv, instanceId, point, distance }` 로 돌려준다. `part` 는 물체의 `userData.part`, `uv` 는 `[u, v]`, `point` 는 세계 좌표다.
+  - `occluded` 는 카메라와 세계 좌표 `p` 사이에 물체가 있으면 true 다. `skip` 의 물체(하나 또는 배열)는 빼고 본다.
 
 ## 테스트
 

@@ -17,7 +17,7 @@ export function viewProjection(camera, out = new THREE.Matrix4()) {
 /*
  * host: 무대 캔버스를 감싼 요소(글자 캔버스를 그 위에 겹친다). opts: { font(글꼴 이름), color, halo(글자 둘레 색) }
  * 반환 { canvas, draw(items, frame), clear(), dispose() }
- * items: [{ id, at: [x, y, z], text, size(px), weight, color, priority, anchor('center' | 'above' | 'below'), dy }]
+ * items: [{ id, at: [x, y, z], text, size(px), weight, color, halo, alpha(0..1), priority, anchor('center' | 'above' | 'below'), dy, align('center' | 'left' | 'right') }]
  * frame: { matrix(viewProjection 결과), W, H, dpr, occluded(item) -> boolean, fade(0..1, 전체 글자 불투명도) }
  */
 export function createLabelLayer(host, opts = {}) {
@@ -70,7 +70,7 @@ export function createLabelLayer(host, opts = {}) {
     ctx.lineJoin = 'round'
     for (const it of placed) {
       const hidden = occluded ? occluded(it) : false
-      ctx.globalAlpha = fade * (hidden ? OCCLUDED_ALPHA : 1)
+      ctx.globalAlpha = fade * (it.alpha ?? 1) * (hidden ? OCCLUDED_ALPHA : 1)
       ctx.font = fontOf(it)
       // 글자를 장치 픽셀에 맞춘다
       const x = Math.round(it.box.cx * dpr) / dpr, y = Math.round(it.box.cy * dpr) / dpr

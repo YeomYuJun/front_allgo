@@ -71,6 +71,25 @@ describe('springs', () => {
     expect(out[2].text).toBe('30')
   })
 
+  it('returns the same output when nothing moves and wakes only changed nodes', () => {
+    const s = createSprings()
+    const id = {}
+    let scene = [cell(0), cell(1)]
+    let out
+    for (let t = 0; t <= 3000; t += 16) out = s.frame({ id, head: 0, scene, now: t })
+    expect(s.moving()).toBe(false)
+    expect(s.frame({ id, head: 0, scene, now: 3016 })).toBe(out)
+    // 같은 값의 새 노드 배열이면 출력 노드를 다시 쓴다
+    scene = [cell(0), cell(1)]
+    const again = s.frame({ id, head: 0, scene, now: 3032 })
+    expect(again[0]).toBe(out[0])
+    scene = [cell(0), cell(1, { lift: 30 })]
+    const next = s.frame({ id, head: 0, scene, now: 3048 })
+    expect(next[0]).toBe(out[0])
+    expect(next[1]).not.toBe(out[1])
+    expect(s.moving()).toBe(true)
+  })
+
   it('snaps when motion is reduced', () => {
     const s = createSprings()
     const out = s.frame({ id: {}, scene: [cell(0, { lift: 30 })], now: 0, reduced: true })
