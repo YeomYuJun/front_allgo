@@ -40,14 +40,16 @@ import 규칙(`__tests__/boundary.spec.js` 가 검사한다):
 | `onResize(fn)`, `onAfterRender(fn)` | 크기가 바뀌면 `fn(W, H)`, 그린 뒤 `fn()`. 셋 다 해제 함수를 돌려준다 |
 | `setCamera(camera)`, `setRender(fn)`, `setDriver(fn)` | 기본 그리기의 카메라, `renderer.render` 대신 부를 그리기(후처리), 그리기를 맡을 쪽(HTML-in-Canvas 의 paint) |
 | `maxAnisotropy()`, `pixelStep()` | 텍스처 이방성 상한, 지금 해상도 단계 |
+| `dispose()` | 루프를 멈추고 GPU 자원을 놓는다. WebGPU 장치는 three 가 놓지 않으므로 `releaseDevice(renderer, legacy)` 로 직접 놓는다(초기화 중에 지우면 초기화가 끝난 뒤 놓는다) |
 
 해상도 단계는 `PIXEL_STEPS`(1, 0.82, 0.68, 0.55)다. 처음 2초와 120ms 를 넘는 한 번의 멈춤을 빼고 30ms 를 넘는 프레임이 12번 연달아 오면 한 단계 내리고, 400ms 동안 그리지 않으면 1 로 올려 한 번 더 그린다.
 
 ### 카메라 `gfx/camera.js`
 
-`createOrbitCamera(engine, { fov, fitAspect, distance, yaw, pitch, target, maxAzimuth, maxPolar })` 은 원근 카메라와 궤도 조작을 엔진에 붙이고 `{ camera, controls, fit(spec, { reset }), setFitAspect(v), lookAt(target), dispose() }` 를 돌려준다.
+`createOrbitCamera(engine, { fov, fitAspect, distance, yaw, pitch, target, maxAzimuth, maxPolar })` 은 원근 카메라와 궤도 조작을 엔진에 붙이고 `{ camera, controls, fit(spec, { reset }), setFov(v), fov(), setFitAspect(v), lookAt(target), dispose() }` 를 돌려준다. 궤도 조작이 카메라를 옮기면(휠 확대 포함) 다시 그린다.
 
-- `fit(spec)`: `spec = { width, height, depth, yaw, pitch, margin, target, points, reframe }`(세계 단위). 너비·높이가 화면에 다 드는 거리로 카메라를 옮기고, 화면 비율이 바뀌면 다시 맞춘다. `points`(세계 좌표 꼭짓점)가 있으면 모두 화면에 드는 거리를 하한으로 쓴다. `reframe` 이면 바라보는 점과 좌우 방향을 꼭짓점에 맞춰 다시 고른다. `reset` 이면 방향을 `yaw`, `pitch` 로 되돌린다.
+- `fit(spec)`: `spec = { width, height, depth, yaw, pitch, margin, target, points, reframe }`(세계 단위). 너비·높이가 화면에 다 드는 거리로 카메라를 옮기고, 화면 비율이 바뀌면 다시 맞춘다. `points`(세계 좌표 꼭짓점)가 있으면 모두 화면에 드는 거리를 하한으로 쓴다. `reframe` 이면 바라보는 점과 좌우 방향을 꼭짓점에 맞춰 다시 고른다. `reset` 이면 방향을 `yaw`, `pitch` 로 되돌린다. 캔버스 크기가 정해지기 전에 부르면 첫 크기에서 적용한다.
+- `setFov(v)`: 세로 화각(도)을 바꾼다. 범위가 있으면 그 범위가 다 드는 거리로 다시 맞춘다.
 - 순수 함수 `fitDistance(points, dir, target, tanHalfFov, aspect, margin, up)`, `centerOfPoints(points)`.
 
 ### 화면 공간 글자

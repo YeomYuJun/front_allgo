@@ -29,3 +29,57 @@ describe('centerOfPoints', () => {
     expect(centerOfPoints([[0, 0, 0], [2, 4, -6], [1, 1, 1]]).toArray()).toEqual([1, 2, -2.5])
   })
 })
+
+describe('createOrbitCamera', () => {
+  // 크기와 콜백만 흉내 내는 엔진
+  function fakeEngine() {
+    const e = { W: 0, H: 0, resizers: [], updaters: [], dirty: 0, camera: null }
+    return Object.assign(e, {
+      canvas: document.createElement('canvas'),
+      size: () => ({ W: e.W, H: e.H }),
+      onResize: (fn) => { e.resizers.push(fn); return () => {} },
+      onUpdate: (fn) => { e.updaters.push(fn); return () => {} },
+      setCamera: (c) => { e.camera = c },
+      invalidate: () => { e.dirty++ },
+      resize: () => { for (const fn of e.resizers) fn(e.W, e.H) },
+      grow(W, H) { e.W = W; e.H = H; e.resize() },
+    })
+  }
+
+  it('applies a fit requested before the canvas had a size once the size is known', async () => {
+    const { createOrbitCamera } = await import('../camera.js')
+    const engine = fakeEngine()
+    const view = createOrbitCamera(engine, { yaw: -0.62, pitch: 0.3 })
+    view.fit({ width: 2, height: 1, yaw: 0, pitch: 0, margin: 1 })
+    engine.grow(400, 200)
+    const dir = view.camera.position.clone().sub(view.controls.target).normalize()
+    expect(dir.x).toBeCloseTo(0)
+    expect(dir.y).toBeCloseTo(0)
+    expect(dir.z).toBeCloseTo(1)
+    view.dispose()
+  })
+
+  it('moves closer for a wider field of view and keeps the new fov', async () => {
+    const { createOrbitCamera } = await import('../camera.js')
+    const engine = fakeEngine()
+    engine.W = 400; engine.H = 400
+    const view = createOrbitCamera(engine, {})
+    view.fit({ width: 2, height: 2, yaw: 0, pitch: 0, margin: 1 })
+    const far = view.camera.position.length()
+    view.setFov(60)
+    expect(view.fov()).toBe(60)
+    expect(view.camera.fov).toBe(60)
+    expect(view.camera.position.length()).toBeLessThan(far)
+    view.dispose()
+  })
+
+  it('redraws when the controls report a change', async () => {
+    const { createOrbitCamera } = await import('../camera.js')
+    const engine = fakeEngine()
+    const view = createOrbitCamera(engine, {})
+    const before = engine.dirty
+    view.controls.dispatchEvent({ type: 'change' })
+    expect(engine.dirty).toBe(before + 1)
+    view.dispose()
+  })
+})

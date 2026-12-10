@@ -17,6 +17,20 @@ const HITCH_MS = 120
 const IDLE_MS = 400
 
 /*
+ * 렌더러가 쓰던 GPU 장치나 GL 컨텍스트를 놓는다. 페이지에서 무대를 여러 번 만들고 지울 때 장치가 쌓이지 않게 한다.
+ * WebGPU: device.destroy(). WebGL2 백엔드는 renderer.dispose 가 컨텍스트를 놓는다. WebGLRenderer: forceContextLoss
+ */
+export function releaseDevice(renderer, legacy) {
+  try {
+    if (legacy) { renderer.forceContextLoss(); return }
+    const backend = renderer.backend
+    if (backend && backend.isWebGPUBackend && backend.device) backend.device.destroy()
+  } catch (e) {
+    console.warn('gfx: releasing the GPU device failed', e)
+  }
+}
+
+/*
  * canvas: 그릴 캔버스(크기는 CSS 크기를 따른다). opts: { backend }
  * backend: 'webgpu'(기본, WebGPURenderer. WebGPU 가 없으면 WebGL2 백엔드) | 'webgl'(WebGLRenderer. GL 컨텍스트를 직접 쓰는 쪽용)
  * 초기화가 비동기라 끝나기 전에는 그리지 않는다(ready, isReady).
@@ -30,7 +44,11 @@ export function createEngine(canvas, opts = {}) {
   let ready = legacy
   let dirty = true, alive = true, raf = null, last = 0
   const whenReady = legacy ? Promise.resolve(true) : renderer.init().then(
-    () => { ready = true; dirty = true; return true },
+    () => {
+      // 초기화가 끝나기 전에 지운 엔진이면 초기화로 얻은 장치를 놓는다
+      if (!alive) { releaseDevice(renderer, legacy); return false }
+      ready = true; dirty = true; return true
+    },
     (e) => { console.error('gfx: renderer init failed', e); return false },
   )
   const scene = new THREE.Scene()
@@ -133,11 +151,13 @@ export function createEngine(canvas, opts = {}) {
     setRender(fn) { renderFn = fn || null; dirty = true },
     /* 지금 해상도 단계(PIXEL_STEPS 의 값) */
     pixelStep() { return PIXEL_STEPS[step] },
+    /* 루프를 멈추고 GPU 자원을 놓는다. WebGPU 백엔드는 three 가 장치를 놓지 않으므로 직접 놓는다 */
     dispose() {
       alive = false
       if (raf) cancelAnimationFrame(raf)
       if (ro) ro.disconnect()
       renderer.dispose()
+      releaseDevice(renderer, legacy)
     },
   }
 }

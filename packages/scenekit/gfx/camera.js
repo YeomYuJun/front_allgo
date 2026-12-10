@@ -34,11 +34,11 @@ export function fitDistance(points, dir, target, t, aspect, margin, up = new THR
 /*
  * engine: createEngine 결과. opts: { fov, fitAspect, distance, yaw, pitch, target, maxAzimuth, maxPolar }
  * yaw, pitch 는 처음 방향(라디안), target 은 바라보는 점. maxAzimuth, maxPolar 는 궤도 조작이 돌 수 있는 범위(라디안).
- * 반환 { camera, controls, fit(spec, { reset }), setFitAspect(v), lookAt(target), dispose() }
+ * 반환 { camera, controls, fit(spec, { reset }), setFov(v), fov(), setFitAspect(v), lookAt(target), dispose() }
  */
 export function createOrbitCamera(engine, opts = {}) {
   const canvas = engine.canvas
-  const baseFov = opts.fov ?? 32
+  let baseFov = opts.fov ?? 32
   let fitAspect = opts.fitAspect ?? 1.5
   const camera = new THREE.PerspectiveCamera(baseFov, 1, 0.1, 100)
   const distance = opts.distance ?? 6
@@ -68,6 +68,8 @@ export function createOrbitCamera(engine, opts = {}) {
 
   // 카메라가 다 담아야 하는 범위({ width, height, depth, yaw, pitch, margin }, 세계 단위). 있으면 화면 비율이 바뀔 때 거리를 다시 잡는다
   let frame = null
+  // 캔버스 크기가 정해지기 전에 fit 이 reset 으로 불렸는지. 첫 크기에서 방향을 되돌린다
+  let pendingReset = false
 
   /*
    * frame 의 범위가 화면에 다 들어오는 거리로 카메라를 옮긴다. resetDir 이면 방향도 frame 의 yaw, pitch 로 되돌린다.
@@ -113,7 +115,7 @@ export function createOrbitCamera(engine, opts = {}) {
 
   function onResize(W, H) {
     camera.aspect = W / H
-    if (frame) { applyFrame(false); return }
+    if (frame) { applyFrame(pendingReset); pendingReset = false; return }
     // 가로가 좁으면 세로 화각을 넓혀 fitAspect 비율의 화면에서 보이던 가로 범위가 그대로 보이게 한다
     const widen = Math.max(1, fitAspect / camera.aspect)
     camera.fov = (Math.atan(Math.tan((baseFov * Math.PI) / 360) * widen) * 360) / Math.PI
@@ -122,12 +124,28 @@ export function createOrbitCamera(engine, opts = {}) {
 
   const offResize = engine.onResize(onResize)
   const offUpdate = engine.onUpdate(() => controls.update())
+  // 휠 확대처럼 이벤트 안에서 조작이 카메라를 옮긴 경우에도 다시 그린다
+  const onChange = () => engine.invalidate()
+  controls.addEventListener('change', onChange)
   engine.setCamera(camera)
 
   return {
     camera, controls,
     /* 카메라가 담을 범위를 정한다. reset 이면 보는 방향도 처음 값으로 되돌린다 */
-    fit(spec, { reset = true } = {}) { frame = spec; applyFrame(reset) },
+    fit(spec, { reset = true } = {}) {
+      frame = spec
+      const { W, H } = engine.size()
+      if (!W || !H) { pendingReset = pendingReset || reset; return }
+      applyFrame(reset)
+    },
+    /* 세로 화각(도)을 바꾼다. 범위가 있으면 그 범위가 다 드는 거리로 다시 맞춘다 */
+    setFov(v) {
+      if (!(v > 1 && v < 179) || v === baseFov) return
+      baseFov = v
+      if (frame) applyFrame(false)
+      else engine.resize(true)
+    },
+    fov() { return baseFov },
     /* 장면의 가로 범위가 다 보이는 화면 비율을 바꾼다(내용의 가로세로 비에 맞춘다) */
     setFitAspect(v) { if (v > 0 && v !== fitAspect) { fitAspect = v; engine.resize(true) } },
     /* 바라보는 점을 옮긴다. 카메라도 같은 만큼 옮겨 보는 방향과 거리는 그대로 둔다 */
@@ -137,6 +155,6 @@ export function createOrbitCamera(engine, opts = {}) {
       controls.target.copy(next)
       engine.invalidate()
     },
-    dispose() { offResize(); offUpdate(); controls.dispose() },
+    dispose() { offResize(); offUpdate(); controls.removeEventListener('change', onChange); controls.dispose() },
   }
 }
