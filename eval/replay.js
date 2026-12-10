@@ -7,7 +7,7 @@ import { createSandboxRunner } from '../src/lib/sandbox/host.js'
 import { runTraceGate } from '../src/lib/gates/traceGate.js'
 import { runKitGate } from '../src/lib/gates/kitGate.js'
 import { createGenericRenderer } from '@allgomath/scenekit/render/legacy/genericRenderer.js'
-import { createKitRenderer } from '@allgomath/scenekit/render/kitRenderer.js'
+import { createKitRenderer, createAutoRenderer } from '@allgomath/scenekit/render/kitRenderer.js'
 import { sceneMetrics } from '@allgomath/scenekit/render/metrics.js'
 import { bg } from '../src/lib/theme.js'
 import { setDirect, directSetting } from '@allgomath/scenekit/scene/direct.js'
@@ -22,9 +22,15 @@ const runner = createSandboxRunner()
 const RENDERERS = {
   legacy: () => createGenericRenderer(),
   kit: () => createKitRenderer(),
+  // 3차원 무대(높이 배수 1)와 높이 배수 0 의 무대. 비동기로 그린다(drawStageFrames)
+  stage: () => createAutoRenderer('kit', { mode: '3d', depth: 1 }),
+  stage0: () => createAutoRenderer('kit', { mode: '3d', depth: 0 }),
 }
 // 키트 기록(record 'kit')을 그릴 수 있는 렌더러
-const KIT_CAPABLE = new Set(['kit'])
+const KIT_CAPABLE = new Set(['kit', 'stage', 'stage0'])
+// 무대 렌더러: 렌더러 초기화와 움직임이 끝날 때까지 기다린 뒤 뜬다
+const STAGE = new Set(['stage', 'stage0'])
+const STAGE_WAIT_MS = 10000
 
 const DETAIL_MAX = 1500
 
@@ -72,6 +78,64 @@ function drawFrames(envelope, makeRenderer, heads, W, H, input) {
     if (typeof renderer.sceneAt === 'function') out.metrics = sceneMetrics(renderer.sceneAt(head), W, H)
     return out
   })
+}
+
+const nextFrame = () => new Promise((r) => requestAnimationFrame(() => r()))
+
+/*
+ * drawFrames 의 3차원 무대판. 재생 캔버스와 그 위에 겹치는 무대 캔버스를 W x H 상자에 놓고,
+ * 위치마다 렌더러를 새로 만들어 무대가 멈출 때(info().settled)까지 매 프레임 그린 뒤 상자를 PNG 로 뜬다.
+ * 뜨는 것은 scripts/ai-replay.mjs 가 넣어 둔 window.agmShot(상자 id)(Playwright 스크린숏)이다. WebGPU 캔버스는 drawImage 로 읽으면 비어 있다.
+ * 무대로 그리지 못하면(WebGL2 도 없음) 그 위치는 { error } 다. 위치마다 settled(멈춘 뒤 떴는지)와 backend(무대가 쓴 백엔드)를 싣는다.
+ */
+async function drawStageFrames(envelope, makeRenderer, heads, W, H, input) {
+  const box = document.createElement('div')
+  box.id = 'replay-stage'
+  box.style.cssText = `position:relative;width:${W}px;height:${H}px;background:${bg()}`
+  const host = document.createElement('canvas')
+  host.width = W
+  host.height = H
+  host.style.cssText = `display:block;width:${W}px;height:${H}px`
+  box.appendChild(host)
+  document.body.appendChild(box)
+  const ctx = host.getContext('2d')
+  const frames = envelope.frames || []
+  const meta = envelope.meta || {}
+  const out = []
+  let backend = null
+  try {
+    for (const head of heads) {
+      const renderer = makeRenderer()
+      const view = { meta, frames, head, phase: head >= frames.length ? 'done' : 'run', W, H, input: input || null, speed: 1, playing: false }
+      const t0 = performance.now()
+      let settled = false
+      while (performance.now() - t0 < STAGE_WAIT_MS) {
+        ctx.setTransform(1, 0, 0, 1, 0, 0)
+        ctx.clearRect(0, 0, W, H)
+        renderer.draw(ctx, view)
+        const info = renderer.info()
+        if (info && info.backend) backend = info.backend
+        if (info && info.settled && info.plates > 0) { settled = true; break }
+        await nextFrame()
+      }
+      // 마지막으로 그린 그림이 화면에 나간 뒤 뜬다
+      await nextFrame()
+      await nextFrame()
+      const gl = box.querySelector('canvas.sk-stage')
+      const item = { head, settled, backend }
+      if (renderer.current() !== 'stage' || !gl) item.error = `not drawn on the stage (${renderer.current()})`
+      else if (typeof window.agmShot !== 'function') item.error = 'no window.agmShot'
+      else {
+        item.png = await window.agmShot(box.id)
+        item.metrics = sceneMetrics(renderer.sceneAt(head), W, H)
+      }
+      renderer.dispose()
+      out.push(item)
+    }
+  } finally {
+    box.remove()
+  }
+  return { frames: out, backend }
 }
 
 /*
@@ -124,6 +188,11 @@ async function replayRow(job) {
     if (!make) { images[name] = { error: `unknown renderer ${name}` }; continue }
     if (input && !KIT_CAPABLE.has(name)) { images[name] = { na: true }; continue }
     try {
+      if (STAGE.has(name)) {
+        const r = await drawStageFrames(envelope, make, heads, job.W, job.H, input)
+        images[name] = r.frames
+        continue
+      }
       images[name] = drawFrames(envelope, make, heads, job.W, job.H, input)
     } catch (e) {
       images[name] = { error: String(e && e.message) }

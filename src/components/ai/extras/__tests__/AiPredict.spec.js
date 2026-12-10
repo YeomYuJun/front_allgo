@@ -10,10 +10,10 @@ const SCENES = [
   [cell(0, '0'), cell(1, '7')],
 ]
 
-function setup({ kit = true, hit = { name: 'a', at: 1 } } = {}) {
+function setup({ kit = true, hit = { name: 'a', at: 1 }, name = 'kit' } = {}) {
   const lab = { seek: vi.fn() }
   const renderer = {
-    current: () => (kit ? 'kit' : 'legacy'),
+    current: () => (kit ? name : 'legacy'),
     sceneAt: (k) => SCENES[Math.min(k, SCENES.length - 1)],
     hit: vi.fn(() => hit),
   }
@@ -48,6 +48,15 @@ describe('AiPredict', () => {
     await legacy.w.find('button.toggle').trigger('click')
     expect(legacy.lab.seek).not.toHaveBeenCalled()
     expect(legacy.w.text()).toContain('키트 렌더러로 그릴 때만')
+  })
+
+  it('asks and checks the pick on the 3D stage renderer too', async () => {
+    const { w, lab, canvas } = setup({ name: 'stage' })
+    await w.find('button.toggle').trigger('click')
+    expect(lab.seek).toHaveBeenLastCalledWith(1)
+    canvas.dispatchEvent(new MouseEvent('click', { clientX: 30, clientY: 5 }))
+    await w.vm.$nextTick()
+    expect(w.text()).toContain('맞았습니다.')
   })
 
   it('gets canvas and stat from the extras host, which passes only declared props', () => {

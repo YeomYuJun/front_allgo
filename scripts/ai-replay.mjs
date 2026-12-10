@@ -13,7 +13,7 @@ export const FRACS = [0, 0.25, 0.5, 0.75, 1]
 const ROW_TIMEOUT_MS = 180000
 
 function parseArgs(argv) {
-  const o = { results: null, problems: null, out: null, only: null, renderers: null, port: 5176, chromium: process.env.AGM_EVAL_CHROMIUM || null, W: 960, H: 540, help: false, all: false }
+  const o = { results: null, problems: null, out: null, only: null, renderers: null, port: 5176, chromium: process.env.AGM_EVAL_CHROMIUM || null, W: 960, H: 540, help: false, all: false, gpu: false }
   const need = (i) => {
     if (argv[i + 1] == null) throw new Error(`${argv[i]} needs a value`)
     return argv[i + 1]
@@ -28,6 +28,7 @@ function parseArgs(argv) {
     else if (a === '--renderers') o.renderers = need(i++).split(',').map((s) => s.trim()).filter(Boolean)
     else if (a === '--port') o.port = Number(need(i++))
     else if (a === '--chromium') o.chromium = need(i++)
+    else if (a === '--gpu') o.gpu = true
     else if (a === '--size') {
       const m = /^(\d+)x(\d+)$/.exec(need(i++))
       if (!m) throw new Error('--size needs WxH, e.g. 960x540')
@@ -163,6 +164,14 @@ export function rendererStats(images) {
     out[name] = ms.length
       ? { outside: Math.max(...ms.map((m) => m.outside)), overlaps: Math.max(...ms.map((m) => m.overlaps)) }
       : { outside: null, overlaps: null }
+    // 3차원 무대 렌더러: 쓴 백엔드, 멈추기 전에 뜬 위치 수, 뜨지 못한 위치의 사유
+    const bk = list.find((im) => im.backend)
+    if (bk) {
+      out[name].backend = bk.backend
+      out[name].unsettled = list.filter((im) => im.settled === false).length
+    }
+    const errs = list.filter((im) => im.error).map((im) => im.error)
+    if (errs.length) out[name].errors = errs
   }
   return out
 }
@@ -436,7 +445,7 @@ img{width:240px;display:block}h2{margin:24px 0 8px}.fail{color:#b00}</style></he
 async function main() {
   const o = parseArgs(process.argv.slice(2))
   if (o.help || !o.results) {
-    console.log('usage: node scripts/ai-replay.mjs <results folder> [--all] [--only ids] [--renderers legacy] [--problems dir] [--out dir] [--size 960x540] [--port 5176] [--chromium path]')
+    console.log('usage: node scripts/ai-replay.mjs <results folder> [--all] [--only ids] [--renderers legacy] [--problems dir] [--out dir] [--size 960x540] [--port 5176] [--chromium path] [--gpu]')
     return
   }
   const data = readJson(path.join(o.results, 'results.json'))
@@ -456,8 +465,12 @@ async function main() {
   const items = []
   try {
     vite = await startVite(o)
-    browser = await chromium.launch({ headless: true, ...(o.chromium ? { executablePath: o.chromium } : {}) })
-    const page = await browser.newPage()
+    // --gpu: 시스템 Chrome 을 GPU 인자로 띄운다(3차원 무대 렌더러가 WebGPU 로 그린다)
+    const gpu = o.gpu ? { channel: 'chrome', args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'] } : {}
+    browser = await chromium.launch({ headless: true, ...gpu, ...(o.chromium ? { executablePath: o.chromium } : {}) })
+    const page = await browser.newPage({ viewport: { width: Math.max(1280, o.W + 40), height: Math.max(720, o.H + 40) }, deviceScaleFactor: 1 })
+    // 3차원 무대 렌더러의 그림은 페이지가 부르는 이 함수가 상자를 스크린숏으로 떠서 data URL 로 돌려준다
+    await page.exposeFunction('agmShot', async (id) => `data:image/png;base64,${(await page.locator(`#${id}`).screenshot()).toString('base64')}`)
     page.on('pageerror', (e) => console.error(`[page] ${e.message}`))
     await page.goto(`http://localhost:${o.port}/eval/replay.html`)
     await page.waitForFunction(() => window.__agmReplay && window.__agmReplay.ready, null, { timeout: 60000 })
@@ -473,6 +486,11 @@ async function main() {
         continue
       }
       const job = { ...input, renderers, fracs: FRACS, W: o.W, H: o.H }
+      // 3차원 무대 렌더러는 위치마다 GPU 렌더러를 새로 만든다. 한 페이지에 쌓이면 그림이 비거나 WebGL2 로 내려가므로 행마다 페이지를 새로 연다
+      if (renderers.some((n) => n.startsWith('stage')) && items.length) {
+        await page.reload()
+        await page.waitForFunction(() => window.__agmReplay && window.__agmReplay.ready, null, { timeout: 60000 })
+      }
       let res
       try {
         res = await Promise.race([
@@ -503,9 +521,10 @@ async function main() {
       for (const [name, list] of Object.entries(res.images || {})) {
         if (!Array.isArray(list)) { images[name] = list; continue }
         images[name] = list.map((im, k) => {
+          if (!im.png) return { head: im.head, error: im.error || 'no image', metrics: null }
           const file = `${name}-${String(Math.round(FRACS[k] * 100)).padStart(3, '0')}.png`
           writeFileSync(path.join(dir, file), Buffer.from(im.png.split(',')[1], 'base64'))
-          return { head: im.head, file: `${row.id}/${file}`, metrics: im.metrics || null }
+          return { head: im.head, file: `${row.id}/${file}`, metrics: im.metrics || null, ...(im.backend ? { backend: im.backend, settled: im.settled } : {}) }
         })
       }
       items.push({ id: row.id, ok: true, record: input.record || 'verbs', scene: input.record === 'kit' ? input.composition.scene : null, required: input.record === 'kit' && input.requiredFound ? input.required : null, claims: input.record === 'kit' ? res.claims || null : null, irFound: input.record === 'kit' ? !!input.ir : null, checks: res.attempts.length ? res.attempts[res.attempts.length - 1].gate.ran : [], target: input.target, used: res.used, sample, total, images, renderers: rendererStats(images), attempts: res.attempts })

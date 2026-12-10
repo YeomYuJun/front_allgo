@@ -1,6 +1,6 @@
 <script setup>
 // 예측 질문. 주 구성 요소의 칸이 하나만 바뀌는 프레임 직전에서 재생을 멈추고, 다음에 바뀔 칸을 캔버스에서 고르게 한 뒤
-// 기록의 실제 변화와 대조한다. 키트 렌더러로 그릴 때만 동작한다(기존 렌더러는 hit, sceneAt 이 없다). 모델 호출이 없다.
+// 기록의 실제 변화와 대조한다. 키트 렌더러(2차원 'kit', 3차원 무대 'stage')로 그릴 때만 동작한다(기존 렌더러는 hit, sceneAt 이 없다). 모델 호출이 없다.
 import { ref, reactive, computed, watch, onBeforeUnmount } from 'vue'
 import AppButton from '../../ui/AppButton.vue'
 import { findCandidates, nextCandidate, isAnswer, srcLabel } from '@allgomath/scenekit/scene/predict.js'
@@ -24,7 +24,7 @@ let question = null
 let listening = null
 
 const usable = computed(() => !!props.lab && !!props.renderer)
-const kitDrawn = () => !!props.renderer && (typeof props.renderer.current !== 'function' || props.renderer.current() === 'kit')
+const kitDrawn = () => !!props.renderer && (typeof props.renderer.current !== 'function' || ['kit', 'stage'].includes(props.renderer.current()))
 
 /* 지금 재생 중인 기록의 후보. 렌더러, 기록 방식, 구성, 프레임 수가 같으면 다시 찾지 않는다 */
 function candidates() {
@@ -76,14 +76,17 @@ function listen() {
   if (!el) { ui.message = '캔버스를 찾지 못했습니다.'; ui.mode = 'idle'; return }
   const fn = (e) => pick(e, el)
   el.addEventListener('click', fn)
-  el.style.cursor = 'crosshair'
-  listening = { el, fn }
+  // 3차원 무대는 재생 캔버스 위에 겹친 캔버스라 커서도 그쪽에 준다(클릭은 무대가 재생 캔버스로 다시 보낸다)
+  const cover = el.parentElement ? el.parentElement.querySelector('canvas.sk-stage') : null
+  for (const c of [el, cover]) if (c) c.style.cursor = 'crosshair'
+  listening = { el, fn, cover }
 }
 
 function stopListening() {
   if (!listening) return
   listening.el.removeEventListener('click', listening.fn)
   listening.el.style.cursor = ''
+  if (listening.cover) listening.cover.style.cursor = ''
   listening = null
 }
 
