@@ -9,7 +9,8 @@ import { detailLevel, screenLength } from '@allgomath/scenekit/gfx/labels.js'
 import { createLabelLayer, viewProjection } from '@allgomath/scenekit/gfx/labelLayer.js'
 import { createLights } from '@allgomath/scenekit/gfx/lights.js'
 import { createPost, preToneMapped } from '@allgomath/scenekit/gfx/post.js'
-import { matteMaterial, wallMaterial, lineMaterial } from '@allgomath/scenekit/gfx/materials.js'
+import { matteMaterial, wallMaterial, lineMaterial, textSurfaceMaterial, OFFSET } from '@allgomath/scenekit/gfx/materials.js'
+import { createSurface, canvasPicture } from '@allgomath/scenekit/gfx/surfaces.js'
 import { createPicker } from '@allgomath/scenekit/gfx/pick.js'
 import { createPoints } from '@allgomath/scenekit/gfx/points.js'
 import { createSegments, headPoints, createLines, createEdgeRunner, pointOnEdge } from '@allgomath/scenekit/gfx/lines.js'
@@ -19,7 +20,7 @@ import { createShapes, createBallInstances, roundedRect, blockCap, blockWall, jo
 const ITEMS = [
   { id: 'points', title: '점', module: 'gfx/points.js', live: true },
   { id: 'lines', title: '선', module: 'gfx/lines.js', live: true },
-  { id: 'surfaces', title: '면', module: 'gfx/surfaces.js', owner: '배정 없음' },
+  { id: 'surfaces', title: '면', module: 'gfx/surfaces.js', live: true },
   { id: 'solids', title: '구·상자', module: 'gfx/solids.js', live: true },
   { id: 'camera', title: '카메라·화각', module: 'gfx/camera.js', live: true },
   { id: 'lights', title: '빛·그림자', module: 'gfx/lights.js, gfx/materials.js', live: true },
@@ -49,6 +50,10 @@ const solidView = ref('shapes')
 const ballCount = ref(300)
 const ballInstanced = ref(true)
 const drawCalls = ref(0)
+// 면: 두께(세계 단위), 눕힘(0 서 있음 .. 1 바닥), 불투명도
+const surfThick = ref(0.06)
+const surfLay = ref(0)
+const surfOpacity = ref(1)
 const engineInfo = shallowRef({})
 const labelInfo = shallowRef({ px: 0, level: 0, placed: 0, total: 0, hidden: 0 })
 const pickInfo = shallowRef(null)
@@ -303,6 +308,56 @@ function buildSolids() {
   touched()
 }
 
+// ---------- 면: 2차원 캔버스 그림을 붙인 판(그림 면 + 두께 슬래브). 판 좌표는 y 가 위라 장면에 바로 놓는다 ----------
+const SURF_W = 2.4, SURF_H = 1.5
+let picture = null, surface = null
+
+// 판 그림: 격자 칸에 값을 쓴 표
+function paintPicture() {
+  picture.draw((ctx, w, h) => {
+    ctx.fillStyle = '#18202c'
+    ctx.fillRect(0, 0, w, h)
+    const cols = 8, rows = 5, cw = w / cols, ch = (h - 28) / rows
+    ctx.fillStyle = '#c8d2e0'
+    ctx.font = '600 14px ui-monospace, Consolas, monospace'
+    ctx.fillText('createSurface + canvasPicture', 10, 19)
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const v = (r * 7 + c * 3) % 10
+        ctx.fillStyle = `rgba(120, 150, 255, ${0.15 + v / 14})`
+        ctx.fillRect(c * cw + 2, 28 + r * ch + 2, cw - 4, ch - 4)
+        ctx.fillStyle = '#eef2f8'
+        ctx.font = '500 13px ui-monospace, Consolas, monospace'
+        ctx.fillText(String(v), c * cw + cw / 2, 28 + r * ch + ch / 2)
+      }
+    }
+  })
+}
+
+// 두께는 판을 만들 때의 인자라 바뀌면 판을 다시 만든다. 그림은 그대로 쓴다
+function buildSurface() {
+  if (surface) surface.dispose()
+  if (!picture) { picture = canvasPicture(320, 200, { pixelRatio: 2, anisotropy: Math.min(8, engine.maxAnisotropy()) }); paintPicture() }
+  surface = createSurface({
+    width: SURF_W, height: SURF_H, thickness: surfThick.value,
+    faceMaterial: textSurfaceMaterial(picture.texture, { emit: 0.5, lit: 0.62, offset: OFFSET.plate, transparent: true, double: true, depthWrite: false, glass: true }),
+    slabMaterial: matteMaterial({ color: new THREE.Color('#2c3442') }),
+    fade: { inkMin: 0.1 },
+  })
+  groups.surfaces.add(surface.group)
+  poseSurface()
+}
+
+// 자세: 서 있으면 가운데가 판 높이의 절반, 눕으면 바닥 바로 위
+function poseSurface() {
+  if (!surface) return
+  const lay = surfLay.value
+  surface.setPose({ x: 0, y: (1 - lay) * (SURF_H / 2 + 0.05) + lay * (surfThick.value + 0.02), lay, opacity: surfOpacity.value })
+  touched()
+}
+
 // 항목에 맞는 묶음만 보인다. 점, 선, 구·상자 항목에서는 상자 격자를 숨긴다
 function applyVisibility() {
   const own = !!groups[itemId.value]
@@ -404,6 +459,8 @@ onMounted(() => {
   zup = new THREE.Group()
   zup.rotation.x = -Math.PI / 2
   for (const k of ['points', 'lines', 'solids']) { groups[k] = new THREE.Group(); zup.add(groups[k]) }
+  groups.surfaces = new THREE.Group()
+  engine.scene.add(groups.surfaces)
   engine.scene.add(zup)
   offAfter = engine.onAfterRender(() => { draws++; drawLabels() })
   offResize = engine.onResize(() => syncLineResolution())
@@ -426,6 +483,7 @@ onMounted(() => {
     buildPoints()
     buildLines()
     buildSolids()
+    buildSurface()
     applyMaterials()
     applyVisibility()
     readEngine()
@@ -455,6 +513,8 @@ onBeforeUnmount(() => {
   if (balls) balls.dispose()
   if (shapes) shapes.dispose()
   for (const m of solidMats) m.dispose()
+  if (surface) surface.dispose()
+  if (picture) picture.dispose()
   if (labels) labels.dispose()
   if (post) post.dispose()
   if (postFlat) postFlat.dispose()
@@ -473,6 +533,8 @@ watch(bloomOn, () => { if (engine) engine.invalidate() })
 watch([pointShape, pointCount], () => { if (pts) buildPoints() })
 watch(lineWidth, setLineWidth)
 watch([solidView, ballCount, ballInstanced], () => { if (shapes) buildSolids() })
+watch(surfThick, () => { if (surface) buildSurface() })
+watch([surfLay, surfOpacity], poseSurface)
 </script>
 
 <template>
@@ -514,6 +576,12 @@ watch([solidView, ballCount, ballInstanced], () => { if (shapes) buildSolids() }
           <span class="gl-read">draw call {{ drawCalls }}</span>
           <p class="gl-note" v-if="solidView === 'shapes'">둥근 상자 둘(roundedRect, blockCap, blockWall, solidGeometry, 모서리 반경이 다르다), createShapes 의 상자, 원판, 기둥, 구.</p>
           <p class="gl-note" v-else>인스턴스를 끄면 createShapes().ball 로 구마다 메시를 만든다. draw call 수를 견준다.</p>
+        </div>
+        <div v-else-if="itemId === 'surfaces'" class="gl-panel">
+          <label>두께 <input v-model.number="surfThick" type="range" min="0.01" max="0.3" step="0.01" /> {{ surfThick.toFixed(2) }}</label>
+          <label>눕힘 lay <input v-model.number="surfLay" type="range" min="0" max="1" step="0.05" /> {{ surfLay.toFixed(2) }}</label>
+          <label>불투명도 <input v-model.number="surfOpacity" type="range" min="0" max="1" step="0.05" /> {{ surfOpacity.toFixed(2) }}</label>
+          <p class="gl-note">canvasPicture 의 2차원 그림을 createSurface 의 그림 면에 붙이고 그 아래 두께 슬래브를 둔다. setPose 의 lay 로 눕히고 opacity 로 흐리게 한다(0.1 아래면 그림을 숨긴다). DOM 그림 면은 /dev/stage?live=1 에서 본다.</p>
         </div>
         <div v-else-if="itemId === 'camera'" class="gl-panel">
           <label>화각 <input v-model.number="fov" type="range" min="12" max="80" step="1" /> {{ fov }}도</label>
