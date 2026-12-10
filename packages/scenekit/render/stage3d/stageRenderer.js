@@ -15,7 +15,7 @@ import { createStage } from './stage.js'
 import { signature } from './plateGeometry.js'
 import { createPlateView } from './plateView.js'
 import { createLook } from './look.js'
-import { probeScene, frameBoxes, liftScale, gapScale, tiltOf, flatPose, createCameraMotion } from './motion.js'
+import { probeScene, frameBoxes, centerOf, boundsCenter, arrangePlates, framePoints, liftScale, gapScale, tiltOf, flatPose, createCameraMotion } from './motion.js'
 import { createSolids } from './solids.js'
 import { supportsLiveDom, createLiveDom } from './liveDom.js'
 
@@ -30,7 +30,9 @@ const PICK_OPACITY = 0.35
 // 판의 벌림과 불투명도 스프링(각진동수, 감쇠비)
 const PLATE_W = 13, PLATE_ZETA = 1
 // 높이 배수 스프링: 휠과 슬라이더, 처음 열 때
-const DEPTH_W = 13, OPEN_W = 5.5, DEPTH_ZETA = 1
+const DEPTH_W = 13, OPEN_W = 9, DEPTH_ZETA = 1
+// 높이 배수가 이만큼 안으로 다가오면 목표값에 붙인다
+const DEPTH_REST = 5e-3
 // 휠 한 단위(deltaY)가 바꾸는 높이 배수와 Ctrl+휠의 확대 비율
 const WHEEL_DEPTH = 0.0011, WHEEL_ZOOM = 0.002
 const DEPTH_MAX = 2
@@ -61,7 +63,11 @@ export function createStageRenderer(opts = {}) {
   let opening = false, depthMoving = false, tilt = 1, plateMoving = false
   // 범위를 막 새로 맞췄는지, 평면 쪽 카메라를 놓은 화면 크기
   let justFramed = false, placedFor = ''
+  // 지난 draw 의 카메라 자리와 바라보는 점, 그 뒤로 카메라가 움직였는지
+  let lastCam = null, camMoving = false
   let layoutKey = null, origin = { x: 0, y: 0 }
+  // 눕는 줄 번호와 누운 판 뒤로 옮기는 선 줄의 자리(motion.js 의 arrangePlates)
+  let arrange = { upLines: new Set(), moves: new Map() }
   let lastT = 0
   let dragged = false
   let pointer = null
@@ -173,8 +179,22 @@ export function createStageRenderer(opts = {}) {
     return null
   }
 
+  /* 층이 있는 줄에서 sheet 가 없는 노드(띠, 포인터 등)의 판을 그 줄의 앞에 온 층 판에 합친다. 같은 자리에 판 두 장이 겹치지 않게 한다 */
+  function mergeLoose(plates) {
+    const focus = new Map()
+    for (const [id, p] of plates) if (p.sheet !== null && p.focus) focus.set(p.line, id)
+    for (const [id, p] of [...plates]) {
+      if (p.sheet !== null || !focus.has(p.line)) continue
+      const into = plates.get(focus.get(p.line))
+      into.nodes = [...into.nodes, ...p.nodes]
+      if (p.face && !into.face) into.face = p.face
+      plates.delete(id)
+    }
+    return plates
+  }
+
   function sync(W, H, dt) {
-    const plates = splitPlates(shown)
+    const plates = mergeLoose(splitPlates(shown))
     const e0 = shownDepth.x
     const lift = liftScale(e0)
     // 줄마다 그리는 층(ghost 가 아닌 층)과 층 번호 목록
@@ -197,8 +217,11 @@ export function createStageRenderer(opts = {}) {
       if (sig !== e.sig) { e.sig = sig; e.view.update(plate.nodes, lift); stage.invalidate() }
       // 자리: 줄 상자의 가운데. 층은 앞으로 온 층을 z = 0 에 두고 번호 차이만큼 앞뒤로 벌린다
       const cx = (box.x + box.w / 2 - origin.x) * UNIT, cy = (origin.y - box.y - box.h / 2) * UNIT
-      // face 가 'up' 이면 판을 바닥에 눕힌다. 그때 층은 위아래로 쌓는다
-      const up = plate.face === 'up'
+      // 눕힘은 줄 단위다. 그 줄에 face 'up' 인 노드가 있으면 그 줄의 판은 모두 바닥에 눕고 층은 위아래로 쌓는다
+      const up = arrange.upLines.has(plate.line) || plate.face === 'up'
+      const move = up ? null : arrange.moves.get(plate.line)
+      e.moveY = move ? move.y : null
+      e.moveZ = move ? move.z : 0
       let z = 0, op = 1
       if (plate.sheet !== null) {
         const f = peek.has(plate.line) ? peek.get(plate.line) : focusOf.has(plate.line) ? focusOf.get(plate.line) : plate.sheet
@@ -224,13 +247,16 @@ export function createStageRenderer(opts = {}) {
     const still = prefersReducedMotion()
     plateMoving = false
     for (const e of views.values()) {
-      if (still) { e.off = { x: e.targetZ, v: 0 }; e.op = { x: e.targetOpacity, v: 0 } } else {
+      // 처음 벌어지는 동안은 높이 배수가 이미 스프링이므로 판은 목표를 바로 따른다(처음 움직임의 길이가 층 수와 무관하다)
+      if (still || opening) { e.off = { x: e.targetZ, v: 0 }; e.op = { x: e.targetOpacity, v: 0 } } else {
         const a = advanceSpring(e.off, e.targetZ, dt, PLATE_W, PLATE_ZETA)
         const b = advanceSpring(e.op, e.targetOpacity, dt, PLATE_W, PLATE_ZETA)
         if (a || b) { plateMoving = true; stage.invalidate() }
       }
-      // 바닥에 눕는 판은 평면 쪽으로 갈수록 세워 2차원 배치와 같아진다
-      e.view.setPose({ x: e.x, y: e.baseY, offset: e.off.x, opacity: Math.max(0, Math.min(1, e.op.x)), up: e.up, lay: e.up ? tiltOf(e0) : 0 })
+      // 바닥에 눕는 판과 누운 판 뒤로 옮기는 선 판은 평면 쪽으로 갈수록 2차원 자리로 돌아온다
+      const t = tiltOf(e0)
+      const y = e.moveY === null || e.moveY === undefined ? e.baseY : e.baseY + (e.moveY - e.baseY) * t
+      e.view.setPose({ x: e.x, y, offset: e.off.x + (e.moveZ || 0) * t, opacity: Math.max(0, Math.min(1, e.op.x)), up: e.up, lay: e.up ? t : 0 })
     }
   }
 
@@ -238,7 +264,7 @@ export function createStageRenderer(opts = {}) {
   function stepDepth(view, dt) {
     const prevTilt = tilt
     if (prefersReducedMotion()) { shownDepth.x = depth; shownDepth.v = 0; depthMoving = false; opening = false } else {
-      depthMoving = advanceSpring(shownDepth, depth, dt, opening ? OPEN_W : DEPTH_W, DEPTH_ZETA)
+      depthMoving = advanceSpring(shownDepth, depth, dt, opening ? OPEN_W : DEPTH_W, DEPTH_ZETA, DEPTH_REST)
       if (!depthMoving) opening = false
     }
     if (depthMoving) stage.invalidate()
@@ -415,7 +441,15 @@ export function createStageRenderer(opts = {}) {
         // 깊이가 있는 장면인지는 고른 프레임들에서 본다. 입체 자세는 높이 배수 1 이상의 장면으로 잡는다
         const hi = Math.max(depth, 1)
         const probe = probeScene(model, c.replay.total, view.W, view.H, hi)
-        origin = frameBoxes(stage, withDom(model.lineBoxes(view.W, view.H).filter(Boolean)), view.W, view.H, { ...probe, depth: hi, pad: PLATE_PAD, unit: UNIT })
+        const lineBoxes = model.lineBoxes(view.W, view.H)
+        const all = withDom(lineBoxes.filter(Boolean))
+        // 누운 줄과 선 줄이 섞이면 선 줄을 누운 판 뒤로 옮기고, 그 배치의 꼭짓점이 다 들어오게 카메라 거리를 잡는다
+        const at = centerOf(all, view.W, view.H)
+        const padded = lineBoxes.map((b) => (b ? { x: b.x - PLATE_PAD, y: b.y - PLATE_PAD, w: b.w + 2 * PLATE_PAD, h: b.h + 2 * PLATE_PAD } : null))
+        const moves = arrangePlates(padded, probe.upLines, at, UNIT, (line) => (probe.lineLift.get(line) || 0) * UNIT * hi)
+        const points = framePoints(padded, probe.upLines, moves, at, UNIT, probe.lifted, hi)
+        arrange = { upLines: probe.upLines, moves }
+        origin = frameBoxes(stage, all, view.W, view.H, { ...probe, depth: hi, pad: PLATE_PAD, unit: UNIT, points, target: moves.size ? boundsCenter(points) : null })
         cam.capture()
         justFramed = true
         tilt = 1
@@ -428,6 +462,10 @@ export function createStageRenderer(opts = {}) {
         for (const e of views.values()) e.view.setLineResolution(W, H)
       }
       stepDepth(view, dt)
+      // 카메라(궤도 조작의 감쇠, 평면-입체 연출)가 지난 draw 뒤로 움직였는지
+      const pose = [...stage.camera.position.toArray(), ...stage.controls.target.toArray()]
+      camMoving = !lastCam || pose.some((v, i) => Math.abs(v - lastCam[i]) > 1e-5)
+      lastCam = pose
       if (springs.moving()) stage.invalidate()
       sync(view.W, view.H, dt)
       solids.sync(plateCtx, views, liftScale(shownDepth.x))
@@ -476,7 +514,8 @@ export function createStageRenderer(opts = {}) {
         sheets: list.filter((e) => e.view.sheet !== null).length,
         solids: solids.count(),
         depth: r2(shownDepth.x),
-        settled: !!stage && !springs.moving() && !depthMoving && !plateMoving,
+        settled: !!stage && !springs.moving() && !depthMoving && !plateMoving && !camMoving,
+        busy: [springs.moving() ? 'nodes' : '', depthMoving ? 'depth' : '', plateMoving ? 'plates' : '', camMoving ? 'camera' : ''].filter(Boolean),
         dom: domInfo(),
       }
       if (o.keys) {
