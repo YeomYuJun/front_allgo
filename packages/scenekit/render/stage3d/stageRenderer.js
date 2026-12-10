@@ -17,7 +17,7 @@ import { createStage } from './stage.js'
 import { signature } from './plateGeometry.js'
 import { createPlateView } from './plateView.js'
 import { createLook } from './look.js'
-import { probeScene, frameBoxes, centerOf, boundsCenter, arrangePlates, framePoints, liftScale, gapScale, tiltOf, flatPose, createCameraMotion } from './motion.js'
+import { probeScene, frameBoxes, centerOf, boundsCenter, arrangePlates, stackPlates, framePoints, VIEW_DEEP, VIEW_FLAT, VIEW_FLOOR, liftScale, gapScale, tiltOf, flatPose, createCameraMotion } from './motion.js'
 import { createSolids } from './solids.js'
 import { screenItems } from './screenText.js'
 import { createLabelLayer, viewProjection } from '../../gfx/labelLayer.js'
@@ -32,6 +32,8 @@ const PLATE_PAD = 10
 const SHEET_GAP = 0.17, SHEET_GAP_MIN = 28, SHEET_GAP_MAX = 84
 // 포인터로 가리킬 수 있는 판의 불투명도 하한
 const PICK_OPACITY = 0.35
+// 흐린 층을 눌러 앞으로 가져올 때 보는 불투명도 하한(또렷한 판이 없는 자리에서만)
+const FAINT_PICK = 0.04
 // 판의 벌림과 불투명도 스프링(각진동수, 감쇠비)
 const PLATE_W = 13, PLATE_ZETA = 1
 // 높이 배수 스프링: 휠과 슬라이더, 처음 열 때
@@ -134,13 +136,14 @@ export function createStageRenderer(opts = {}) {
     on(glCanvas, 'pointerleave', (e) => { pointer = null; forward('mouseleave', e) })
     on(glCanvas, 'click', (e) => {
       if (dragged) return
-      // 앞으로 나오지 않은 층을 누르면 그 층을 앞으로 가져온다. 그 밖의 클릭은 원래 캔버스의 것으로 넘긴다
+      // 또렷한 판(불투명도 PICK_OPACITY 이상)을 먼저 본다. 앞에 온 층이나 층이 없는 판이면 원래 캔버스의 클릭(칸 고르기)으로 넘기고,
+      // 다른 층이면 그 층을 앞으로 가져온다. 또렷한 판이 없는 자리에서만 흐린 층(0.04 이상)을 눌러 앞으로 가져올 수 있다
       const r = glCanvas.getBoundingClientRect()
-      const got = pickPlate(e.clientX - r.left, e.clientY - r.top, 0.04)
+      const x = e.clientX - r.left, y = e.clientY - r.top
+      const got = pickPlate(x, y, PICK_OPACITY) || pickPlate(x, y, FAINT_PICK)
       if (got && got.view.sheet !== null) {
         const cur = peek.has(got.view.line) ? peek.get(got.view.line) : focusSheetOf(got.view.line)
         if (got.view.sheet !== cur) { peek.set(got.view.line, got.view.sheet); stage.invalidate(); return }
-        if (peek.has(got.view.line)) { peek.delete(got.view.line); stage.invalidate(); return }
       }
       forward('click', e)
     })
@@ -507,6 +510,9 @@ export function createStageRenderer(opts = {}) {
         const at = centerOf(all, view.W, view.H)
         const padded = lineBoxes.map((b) => (b ? { x: b.x - PLATE_PAD, y: b.y - PLATE_PAD, w: b.w + 2 * PLATE_PAD, h: b.h + 2 * PLATE_PAD } : null))
         const moves = arrangePlates(padded, probe.upLines, at, UNIT, (line) => (probe.lineLift.get(line) || 0) * UNIT * hi)
+        // 위아래로 붙은 선 줄은 위 줄의 판 여백과 떠오른 칸에 가리지 않게 아래 줄을 내린다
+        const pitch = (probe.floor ? VIEW_FLOOR : probe.deep ? VIEW_DEEP : VIEW_FLAT).pitch
+        for (const [line, m] of stackPlates(padded, probe.upLines, moves, at, UNIT, (l) => (probe.lineLift.get(l) || 0) * hi, pitch)) moves.set(line, m)
         const points = framePoints(padded, probe.upLines, moves, at, UNIT, probe.lifted, hi)
         arrange = { upLines: probe.upLines, moves }
         origin = frameBoxes(stage, all, view.W, view.H, { ...probe, depth: hi, pad: PLATE_PAD, unit: UNIT, points, target: moves.size ? boundsCenter(points) : null })
@@ -576,6 +582,7 @@ export function createStageRenderer(opts = {}) {
         sheets: list.filter((e) => e.view.sheet !== null).length,
         solids: solids.count(),
         labels: labelCount,
+        peek: [...peek],
         labelFade: Math.round(labelFade * 100) / 100,
         depth: r2(shownDepth.x),
         settled: !!stage && !springs.moving() && !depthMoving && !plateMoving && !camMoving,

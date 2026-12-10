@@ -75,6 +75,36 @@ export function arrangePlates(boxes, upLines, origin, unit, lift = () => 0) {
   return out
 }
 
+// 위아래로 놓인 선 판 사이에 남기는 최소 간격(px)
+const STACK_GAP = 4
+
+/*
+ * 위아래로 놓인 선 줄이 입체 자세에서 겹치지 않게 아래 줄을 내릴 자리.
+ * 아래 줄의 위 끝은 x 범위가 겹치는 위 줄의 아래 끝(이미 내린 만큼 포함)에서 그 줄의 높이 x tan(pitch) 와 STACK_GAP 만큼 떨어져야 한다.
+ * 떠오른 칸은 위에서 내려다보면 그만큼 아래로 내려와 보이기 때문이다. 이미 떨어져 있는 줄은 그대로 둔다.
+ * boxes: 줄 번호로 고른 판 상자(장면 px, 없으면 null). moves: 이미 옮긴 줄(건너뛴다). liftPx(line): 그 줄의 가장 큰 높이(px).
+ * 반환 Map<줄, { y, z }>: 입체 자세에서 판 가운데의 세계 y 와 z
+ */
+export function stackPlates(boxes, upLines, moves, origin, unit, liftPx = () => 0, pitch = 0) {
+  const out = new Map()
+  const items = []
+  boxes.forEach((b, line) => { if (b && !upLines.has(line) && !moves.has(line)) items.push({ line, b, push: 0 }) })
+  items.sort((a, b) => a.b.y - b.b.y || a.line - b.line)
+  const k = Math.tan(Math.max(0, pitch))
+  for (let i = 0; i < items.length; i++) {
+    const cur = items[i]
+    for (let j = 0; j < i; j++) {
+      const up = items[j]
+      if (!(up.b.x < cur.b.x + cur.b.w && cur.b.x < up.b.x + up.b.w)) continue
+      if (up.b.y + up.b.h / 2 >= cur.b.y + cur.b.h / 2) continue
+      const need = up.b.y + up.b.h + up.push + liftPx(up.line) * k + STACK_GAP - cur.b.y
+      if (need > cur.push) cur.push = need
+    }
+    if (cur.push > 0.5) out.set(cur.line, { y: (origin.y - cur.b.y - cur.b.h / 2 - cur.push) * unit, z: 0 })
+  }
+  return out
+}
+
 /*
  * 입체 자세(높이 배수 depth)에서 판들이 차지하는 꼭짓점(세계 좌표). 카메라 거리를 맞출 때 하한으로 쓴다.
  * 판마다 줄 상자의 네 꼭짓점과, 그 줄에서 떠오른 노드의 자리(lifted, 장면 px [x, y, lift])를 판 법선 방향으로 민 점
