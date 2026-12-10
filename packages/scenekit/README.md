@@ -72,6 +72,47 @@ import 규칙(`__tests__/boundary.spec.js` 가 검사한다):
   - `frame`: `{ matrix, W, H, dpr, occluded(item), fade }`. `occluded` 가 true 인 글자는 흐리게 그린다. `fade` 는 모든 글자에 곱하는 불투명도다(카메라를 끄는 동안 등).
   - `draw` 는 그린 글자를 돌려준다.
 
+### 빛
+
+`gfx/lights.js`. 반구광, 그림자를 만드는 방향광, 그림자만 그리는 바닥면이다.
+
+| 함수 | 반환 |
+|---|---|
+| `shadowFit(bounds, floor, { dirStand, dirFloor, gap })` | 순수 함수. `bounds` 는 `{ min: [x, y, z], max: [x, y, z] }`. `{ center, radius, sun, extent, near, far, ground: { position, rotation, size } }`. 광원은 가운데에서 빛이 오는 쪽(`floor` 면 `dirFloor`, 아니면 `dirStand`)으로 반경의 3배 떨어진다. 바닥면은 `floor` 면 범위 아래 `gap` 에 눕고, 아니면 범위 뒤(-z) `gap` 에 선다 |
+| `createLights(renderer, scene, opts)` | `{ hemi, sun, ground, touch(), dirty(), fit(bounds, { floor }), dispose() }`. `opts`: `{ sky, groundColor(THREE.Color), hemi, sun(세기), shadowSize, shadowBias, normalBias, groundShadow(바닥면 그림자 진하기), gap, dirStand, dirFloor }` |
+
+- 그림자 맵은 자동으로 다시 그리지 않는다. 그림자를 드리우는 물체가 바뀌면 `touch()` 를 부르고, 그리기 전에 `dirty()` 이면 `fit(bounds)`(THREE.Box3)를 부른다. `fit` 이 그림자 맵을 한 번 다시 그리게 한다.
+- 렌더러의 그림자를 켠다(PCFSoft).
+
+### 후처리
+
+`gfx/post.js`. ACES 톤 매핑과 블룸이다.
+
+| 함수 | 반환 |
+|---|---|
+| `aces(rgb, exposure = 1)` | 순수 함수. three 의 `ACESFilmicToneMapping` 과 같은 계산. 선형 rgb -> 0..1 선형 rgb |
+| `preToneMapped(want, exposure = 1)` | 순수 함수. `aces` 를 거친 뒤 `want`(선형 rgb)가 되는 선형 rgb. 캔버스를 지우는 색이 톤 매핑 뒤 페이지 바탕색과 같게 할 때 쓴다 |
+| `createPost(renderer, scene, camera, { exposure, strength, radius })` | `{ render(), dispose() }`. 렌더러의 톤 매핑을 ACES 로 둔다. WebGPURenderer 면 장면 패스에 `glow` 출력을 더하고 그것만 블룸 원천으로 쓴다. WebGLRenderer 면 블룸 없이 `renderer.render` 한다 |
+
+### 재질
+
+`gfx/materials.js`. 색과 세기는 인자로 받는다(`THREE.Color` 는 선형).
+
+| 함수 | 반환 |
+|---|---|
+| `textSurfaceMaterial(map, { emit, lit, roughness, offset, transparent, double, depthWrite, alpha, glass, flash })` | 글자 면. 그림 `map` 을 발광(`emit` 배)과 조명 몫(회색 `lit`)으로 같이 쓴다. `flash: { color, gain }` 이면 정점 속성 `flash` 만큼 발광을 더한다 |
+| `matteMaterial({ color, roughness })` | 무광 입체(슬래브 등) |
+| `wallMaterial({ roughness, glow, flash, alpha, glass })` | 상자 옆면. 색은 정점 색. `glow: { color, intensity }` 는 늘 내는 발광. 발광을 `glow` 출력에도 써서 블룸으로 번진다 |
+| `lineMaterial({ width })` | 굵은 선(정점 색). 1 을 넘는 정점 색의 몫만 `glow` 출력에 쓴다 |
+| `fadeState({ alpha, glass, depthWrite }, op)` | 순수 함수. 불투명도 `op` 로 그릴 때의 `{ opacity, transparent, depthWrite }`. 1 보다 낮으면 투명하게, 깊이를 쓰지 않는다 |
+| `fadeMeshes(meshes, op, { shadowMin, inkMin })` | 메시들에 `fadeState` 를 적용한다. `userData.caster` 인 메시는 `op >= shadowMin` 일 때만 그림자를 드리우고, `userData.ink` 인 메시는 `op >= inkMin` 일 때만 보인다 |
+| `tagged(m, alpha, glass)` | 재질에 기본 불투명도와 늘 투명하게 그릴지를 적는다 |
+
+- `GLOW`: 블룸 원천 MRT 출력의 이름(`'glow'`).
+- `OFFSET`: 같은 평면에 놓인 면의 깊이 당김 `{ plate: -1, cap: -2, label: -3 }`. 판 그림, 상자 윗면, 글자 사각형 순으로 앞에 그린다.
+
+`render/stage3d/look.js` 가 테마 색(`--bg`, `--fg`, `--st-<tag>`, `--acc`)을 읽어 위 모듈에 넘긴다.
+
 ## 테스트
 
 ```powershell
