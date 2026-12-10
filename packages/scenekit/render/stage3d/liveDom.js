@@ -4,6 +4,7 @@
 
 import * as THREE from 'three'
 import { elementToCanvasMatrix, isProjectable } from './layout3d.js'
+import { domPicture } from '../../gfx/surfaces.js'
 
 // 판을 가린다고 보는 다른 메시의 불투명도 하한과, 바인딩할 판의 불투명도 하한
 const OCCLUDE_OPACITY = 0.35
@@ -34,54 +35,6 @@ export function supportsLiveDom(backend = null) {
 }
 
 /*
- * 백엔드별 요소 그림 올리기. 빈 DataTexture 를 three 가 만들게 하고(initTexture), 그 GPU 텍스처에 그린다.
- * 'webgpu' 는 drawElementImageToTexture, 'webgl2'(WebGPU 가 없어 내려간 경우)는 texElementSubImage2D 로 그린다.
- * 반환: { create(w, h) -> rec, upload(rec, el) -> 성공 여부, destroy(rec) }. rec.texture 가 three 텍스처다.
- */
-function textureLink(stage) {
-  const { renderer } = stage
-  const kind = stage.backend()
-  const aniso = Math.min(8, stage.maxAnisotropy ? stage.maxAnisotropy() : 1)
-
-  const backend = renderer.backend
-  return {
-    create(w, h) {
-      const texture = new THREE.DataTexture(null, w, h)
-      texture.colorSpace = THREE.SRGBColorSpace
-      texture.generateMipmaps = true
-      texture.minFilter = THREE.LinearMipmapLinearFilter
-      texture.magFilter = THREE.LinearFilter
-      texture.anisotropy = aniso
-      // 저장 공간만 만들고 자료는 올리지 않는다(자료는 요소 그림으로 채운다)
-      texture.source.dataReady = false
-      texture.needsUpdate = true
-      renderer.initTexture(texture)
-      return { texture, w, h }
-    },
-    upload(rec, el) {
-      const data = backend.get(rec.texture)
-      try {
-        if (kind === 'webgpu') {
-          if (!data.texture) return false
-          backend.device.queue.drawElementImageToTexture({ source: el }, { texture: data.texture })
-        } else {
-          if (!data.textureGPU) return false
-          const gl = backend.gl
-          // three 의 상태 캐시를 거쳐 묶어야 다음 그리기에서 묶인 텍스처를 잘못 알지 않는다
-          backend.state.bindTexture(gl.TEXTURE_2D, data.textureGPU)
-          gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false)
-          gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false)
-          gl.texElementSubImage2D(gl.TEXTURE_2D, 0, 0, 0, el)
-        }
-        backend.generateMipmaps(rec.texture)
-        return true
-      } catch { return false }
-    },
-    destroy(rec) { rec.texture.dispose() },
-  }
-}
-
-/*
  * stage: createStage 결과(초기화가 끝난 것). 무대 하나에 하나만 만든다(그리기를 paint 이벤트에 맡기는 driver 가 한 칸이다).
  * 반환: { attach(el, opts), stats, bound(), dispose() }.
  * attach 의 opts: { onSize({ w, h, texture }) -> { mesh, width, height }, onRemove(mesh) }.
@@ -90,7 +43,8 @@ function textureLink(stage) {
  */
 export function createLiveDom(stage) {
   const { canvas, camera, scene } = stage
-  const link = textureLink(stage)
+  // 요소 그림을 올리는 텍스처(gfx/surfaces.js). 백엔드별로 drawElementImageToTexture 나 texElementSubImage2D 로 그린다
+  const link = domPicture(stage.renderer, stage.backend(), { anisotropy: Math.min(8, stage.maxAnisotropy ? stage.maxAnisotropy() : 1) })
   const items = []
   const raycaster = new THREE.Raycaster()
   const stats = { paints: 0, uploads: 0, binds: 0, mode: null, backend: stage.backend() }

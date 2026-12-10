@@ -23,6 +23,7 @@ import { screenItems, screenOcclusion } from './screenText.js'
 import { createLabelLayer, viewProjection } from '../../gfx/labelLayer.js'
 import { screenLength } from '../../gfx/labels.js'
 import { supportsLiveDom, createLiveDom } from './liveDom.js'
+import { faceGeometry } from '../../gfx/surfaces.js'
 
 // 장면 1px 의 세계 길이
 export const UNIT = 0.01
@@ -478,11 +479,8 @@ export function createStageRenderer(opts = {}) {
         const mat = d.mesh ? d.mesh.material : look.plateMaterial(texture)
         if (mat.map !== texture) { mat.map = texture; mat.needsUpdate = true }
         if (d.mesh) { group.remove(d.mesh); d.mesh.geometry.dispose() }
-        const g = new THREE.PlaneGeometry(w * UNIT, h * UNIT)
         // 요소 그림은 위쪽 줄부터 올라가므로 v 를 뒤집어 붙인다
-        const uv = g.attributes.uv
-        for (let i = 0; i < uv.count; i++) uv.setY(i, 1 - uv.getY(i))
-        d.mesh = new THREE.Mesh(g, mat)
+        d.mesh = new THREE.Mesh(faceGeometry(w * UNIT, h * UNIT, { flipY: true }), mat)
         d.mesh.position.x = (-w * UNIT) / 2
         group.add(d.mesh)
         d.w = w; d.h = h

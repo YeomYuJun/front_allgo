@@ -6,30 +6,12 @@ import { drawNode, zOrder } from '../draw.js'
 import { partition, buildTops, buildWalls, buildLines } from './plateGeometry.js'
 import { createDynamicGeometry } from '../../gfx/solids.js'
 import { createLines } from '../../gfx/lines.js'
+import { createSurface, canvasPicture } from '../../gfx/surfaces.js'
 import { SLAB_PX } from './look.js'
 
-// 판 그림의 해상도 배수와 텍스처 한 변의 상한
+// 판 그림의 해상도 배수와 글자를 굵게 하는 외곽선 폭(px)
 const PIXEL_RATIO = 2
-const TEX_MAX = 4096
-// 판 그림의 글자를 같은 색 외곽선으로 굵게 하는 폭(px). 화면에서 작게 보이는 글자의 획이 흐려지지 않게 한다
 const TEXT_BOLD = 0.7
-
-/* ctx 의 fillText 가 같은 색 외곽선을 한 번 더 그리게 한다 */
-function boldText(ctx) {
-  const fill = ctx.fillText.bind(ctx)
-  ctx.fillText = (text, x, y, maxWidth) => {
-    fill(text, x, y, maxWidth)
-    ctx.save()
-    ctx.strokeStyle = ctx.fillStyle
-    ctx.lineWidth = TEXT_BOLD
-    ctx.lineJoin = 'round'
-    ctx.setLineDash([])
-    if (maxWidth === undefined) ctx.strokeText(text, x, y)
-    else ctx.strokeText(text, x, y, maxWidth)
-    ctx.restore()
-  }
-  return ctx
-}
 
 // 판 그림의 flash 를 이 단계 수로 끊어 서명에 넣는다(flash 가 줄어드는 동안 프레임마다 다시 그리지 않게)
 const FLASH_STEPS = 4
@@ -61,27 +43,6 @@ function paintKey(nodes, extra) {
   return h >>> 0
 }
 
-function canvasTexture(canvas) {
-  const t = new THREE.CanvasTexture(canvas)
-  t.colorSpace = THREE.SRGBColorSpace
-  t.generateMipmaps = true
-  t.minFilter = THREE.LinearMipmapLinearFilter
-  t.magFilter = THREE.LinearFilter
-  return t
-}
-
-/* 그림 한 장: 논리 크기 w x h 의 캔버스와 텍스처 */
-function createSurface(w, h, aniso) {
-  const pr = Math.max(1, Math.min(PIXEL_RATIO, TEX_MAX / Math.max(w, h)))
-  const canvas = document.createElement('canvas')
-  canvas.width = Math.max(1, Math.round(w * pr))
-  canvas.height = Math.max(1, Math.round(h * pr))
-  const ctx = boldText(canvas.getContext('2d'))
-  const texture = canvasTexture(canvas)
-  texture.anisotropy = aniso
-  return { canvas, ctx, texture, pr, w, h }
-}
-
 /*
  * ctx: { stage(createStage 결과), look(createLook 결과), unit(장면 1px 의 세계 길이) }
  * 판: { id, line, sheet, face, box(판 그림이 덮는 장면 px 범위 { x, y, w, h }) }
@@ -91,16 +52,21 @@ function createSurface(w, h, aniso) {
 export function createPlateView(ctx, { id, line, sheet, face, box }) {
   const { stage, look, unit } = ctx
   const aniso = Math.min(8, stage.maxAnisotropy())
-  const surface = createSurface(box.w, box.h, aniso)
+  const picture = (w, h) => canvasPicture(w, h, { pixelRatio: PIXEL_RATIO, anisotropy: aniso, bold: TEXT_BOLD })
+  const surface = picture(box.w, box.h)
   let topSurface = null
-  const group = new THREE.Group()
-  const meshes = { base: null, top: null, labels: null, walls: null, lines: null }
+  // 판: 판 그림을 붙인 면(base)과 두께(slab). slab 은 포인터 판정에 쓰지 않는다
+  const plate = createSurface({
+    width: box.w * unit, height: box.h * unit, thickness: SLAB_PX * unit,
+    faceMaterial: look.plateMaterial(surface.texture), slabMaterial: look.slabMaterial(), fade: look.fadeOptions(),
+  })
+  const group = plate.group
+  const meshes = { base: plate.face, top: null, labels: null, walls: null, lines: null }
   // 떠오른 도형 칸마다 바꿔 쓰는 도형({ geometry, set(d), dispose() })
   const geos = { top: null, labels: null, walls: null, lines: null }
   const lineRes = new THREE.Vector2(1, 1)
   let order = 0
   let opacity = 1
-  let poseKey = ''
 
   const view = {
     id, line, sheet, face, box, group,
@@ -114,20 +80,8 @@ export function createPlateView(ctx, { id, line, sheet, face, box }) {
     dispose,
   }
 
-  meshes.base = new THREE.Mesh(new THREE.PlaneGeometry(box.w * unit, box.h * unit), look.plateMaterial(surface.texture))
   meshes.base.userData.view = view
   meshes.base.userData.part = 'base'
-  meshes.base.receiveShadow = true
-  meshes.base.userData.ink = true
-  group.add(meshes.base)
-  // 판의 두께: 윗면이 판 그림과 같은 자리에 오는 상자. 포인터 판정에는 쓰지 않는다
-  const slabT = SLAB_PX * unit
-  const slab = new THREE.Mesh(new THREE.BoxGeometry(box.w * unit, box.h * unit, slabT), look.slabMaterial())
-  slab.position.z = -slabT / 2
-  slab.castShadow = true
-  slab.receiveShadow = true
-  slab.userData.caster = true
-  group.add(slab)
   group.userData.plate = true
   stage.scene.add(group)
 
@@ -136,13 +90,11 @@ export function createPlateView(ctx, { id, line, sheet, face, box }) {
     const key = paintKey(nodes, `${view.box.x},${view.box.y},${backdrop ? 1 : 0},${view.sheet}`)
     if (s.key === key) return
     s.key = key
-    const { ctx: g, pr, w, h } = s
-    g.setTransform(pr, 0, 0, pr, 0, 0)
-    g.clearRect(0, 0, w, h)
-    if (backdrop) look.paintBackdrop(g, w, h, view.sheet !== null)
-    g.translate(-view.box.x, -view.box.y)
-    for (const n of zOrder(nodes)) drawNode(g, n)
-    s.texture.needsUpdate = true
+    s.draw((g, w, h) => {
+      if (backdrop) look.paintBackdrop(g, w, h, view.sheet !== null)
+      g.translate(-view.box.x, -view.box.y)
+      for (const n of zOrder(nodes)) drawNode(g, n)
+    })
   }
 
   function applyOrder() {
@@ -192,7 +144,7 @@ export function createPlateView(ctx, { id, line, sheet, face, box }) {
 
     const topData = tops.length ? buildTops(tops, b, unit, depth) : null
     if (topData && topData.order.length) {
-      if (!topSurface) topSurface = createSurface(b.w, b.h, surface.texture.anisotropy)
+      if (!topSurface) topSurface = picture(b.w, b.h)
       paint(topSurface, topData.order, false)
     }
     setMesh('top', (d) => {
@@ -241,16 +193,10 @@ export function createPlateView(ctx, { id, line, sheet, face, box }) {
    * up 이면 판을 x 축으로 돌려 바닥에 눕힌다. lay(0..1)를 주면 up 대신 그 비율만큼 눕힌다(0 은 선 판)
    */
   function setPose({ x, y, offset = 0, opacity: op = 1, up = false, lay }) {
-    const a = (typeof lay === 'number' ? lay : up ? 1 : 0) * (Math.PI / 2)
-    group.rotation.x = -a
-    group.position.x = x
-    group.position.y = y + offset * Math.sin(a)
-    group.position.z = offset * Math.cos(a)
     opacity = op
-    look.fade([...Object.values(meshes), slab], op)
-    group.visible = op > 0.01
-    const key = `${x},${y},${offset},${op},${up},${lay}`
-    if (key !== poseKey) { poseKey = key; look.touch() }
+    const moved = plate.setPose({ x, y, offset, up, lay, opacity: op })
+    look.fade([meshes.top, meshes.labels, meshes.walls, meshes.lines], op)
+    if (moved) look.touch()
   }
 
   function setRenderOrder(n) { order = n; applyOrder() }
@@ -261,15 +207,15 @@ export function createPlateView(ctx, { id, line, sheet, face, box }) {
   }
 
   function dispose() {
-    stage.scene.remove(group)
-    for (const m of [...Object.values(meshes), slab]) {
+    for (const m of [meshes.top, meshes.labels, meshes.walls, meshes.lines]) {
       if (!m) continue
       m.geometry.dispose()
       for (const mat of Array.isArray(m.material) ? m.material : [m.material]) mat.dispose()
     }
+    plate.dispose()
     look.touch()
-    surface.texture.dispose()
-    if (topSurface) topSurface.texture.dispose()
+    surface.dispose()
+    if (topSurface) topSurface.dispose()
   }
 
   return view

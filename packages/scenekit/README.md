@@ -168,6 +168,25 @@ import 규칙(`__tests__/boundary.spec.js` 가 검사한다):
 
 `render/stage3d/look.js` 가 테마 색(`--bg`, `--fg`, `--st-<tag>`, `--acc`)을 읽어 위 모듈에 넘긴다.
 
+### 면 `gfx/surfaces.js`
+
+그림을 붙인 판(그림 면 + 두께 있는 슬래브)과 그 그림의 원천(2차원 캔버스, DOM 요소)이다. 그림을 언제 다시 그릴지(서명 비교)는 부르는 쪽이 정한다.
+
+| 함수 | 반환 |
+|---|---|
+| `pictureScale(w, h, { pixelRatio = 2, max = 4096 })` | 순수 함수. 논리 크기 `w x h` 그림의 `{ pr, width, height }`. `pr` 은 `pixelRatio` 를 넘지 않고 긴 변이 `max` px 를 넘지 않게 줄이며 1 아래로는 내리지 않는다 |
+| `poseOf({ x, y, offset, up, lay })` | 순수 함수. 판의 `{ rotationX, position }`. `lay`(0..1)는 x 축으로 눕힌 비율이고, 없으면 `up` 이면 1, 아니면 0. `offset` 은 판 법선 방향 벌림이다 |
+| `flipV(uv)` | 순수 함수. uv 배열의 v 를 뒤집은 새 배열 |
+| `faceGeometry(width, height, { flipY })` | 평면 도형. `flipY` 면 v 를 뒤집는다(위쪽 줄부터 올라오는 DOM 요소 그림용) |
+| `canvasPicture(w, h, { pixelRatio, max, anisotropy, bold })` | 캔버스 그림 `{ canvas, ctx, texture, pr, w, h, draw(fn), dispose() }`. `draw(fn)` 은 변환을 논리 px 로 맞추고 지운 뒤 `fn(ctx, w, h)` 를 부르고 텍스처를 다시 올리게 한다. `bold` 가 0 보다 크면 `fillText` 가 같은 색 외곽선(그 폭)을 한 번 더 그린다 |
+| `domPicture(renderer, kind, { anisotropy })` | DOM 요소 그림 텍스처(HTML-in-Canvas) `{ create(w, h) -> rec, upload(rec, el) -> 성공 여부, destroy(rec) }`. `kind` 가 `'webgpu'` 면 `drawElementImageToTexture`, `'webgl2'` 면 `texElementSubImage2D` 로 그린다. `rec.texture` 가 three 텍스처다 |
+| `createSurface({ width, height, thickness, faceMaterial, slabMaterial, flipY, fade })` | 판 `{ group, face, slab, setPose({ x, y, offset, up, lay, opacity }), opacity(), dispose() }` |
+
+- `face` 는 판 좌표 z = 0 의 그림 면이고 그림자를 받는다. `userData.ink` 라 흐린 판에서 숨는다. `slab` 은 그 아래 두께 `thickness` 의 상자로 그림자를 드리우고 받는다.
+- `setPose` 는 `poseOf` 로 자세를 놓고, `fade`(`gfx/materials.js` 의 `fadeMeshes` 옵션)로 두 메시의 불투명도를 맞춘다. 불투명도가 0.01 이하면 `group` 을 숨긴다. 자세나 불투명도가 바뀌었으면 true 를 돌려준다(그림자를 다시 그릴지 정할 때 쓴다).
+- 판에 더 붙일 메시(떠오른 칸, 선)는 `group` 에 넣는다. `dispose` 는 `face`, `slab` 의 도형과 재질만 버리고 `group` 을 부모에서 뗀다. 그림 텍스처는 그림을 만든 쪽이 버린다.
+- `render/stage3d/plateView.js` 가 장면 노드를 `canvasPicture` 에 그려 `createSurface` 에 붙이고, `render/stage3d/liveDom.js` 가 `domPicture` 로 요소 그림을 올린다.
+
 ### 스프링
 
 `gfx/springs.js`: 감쇠 스프링 `v += (w^2 (goal - x) - 2 zeta w v) dt`. 1/240초 하위 단계로 적분한다.

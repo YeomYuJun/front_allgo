@@ -118,6 +118,9 @@ export function createLook() {
     /* 메시들의 불투명도를 op 로 맞춘다(gfx/materials.js 의 fadeMeshes). op < INK_MIN 이면 글자를 싣는 메시를 숨긴다 */
     fade(meshes, op) { fadeMeshes(meshes, op, { inkMin: INK_MIN }) },
 
+    /* fade 와 같은 기준을 gfx 모듈(surfaces.js 의 createSurface)에 넘길 때 쓰는 값 */
+    fadeOptions() { return { inkMin: INK_MIN } },
+
     /* 도형이나 판의 자리가 바뀌었다: 다음 그리기에서 그림자 맵을 다시 그린다 */
     touch() { if (lights) lights.touch() },
 
