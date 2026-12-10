@@ -1,35 +1,5 @@
-// 3차원 장면의 배치와 좌표 변환. three 와 DOM 에 기대지 않는 순수 함수만 둔다.
+// 3차원 장면의 좌표 변환(살아 있는 DOM 의 호모그래피). three 와 DOM 에 기대지 않는 순수 함수만 둔다.
 // 행렬은 열 우선 16칸 배열이다(three 의 Matrix4.elements, DOMMatrix 의 16칸 초기값과 같은 순서).
-
-export function clamp01(t) { return Math.max(0, Math.min(1, t)) }
-
-// 층 사이 간격(층 한 변에 대한 비율). explode 0 이면 MIN, 1 이면 MAX
-export const GAP_MIN = 0.03
-export const GAP_MAX = 0.34
-// 초점 층보다 카메라 쪽에 있는 층과 뒤에 있는 층의 불투명도
-export const FRONT_OPACITY = 0.035
-export const BACK_OPACITY = 0.62
-
-/*
- * 층 n 개를 깊이(z) 방향으로 쌓는 배치. 층은 모두 화면을 향한 같은 크기의 평면이고 0번 층이 가장 뒤다.
- * size: 층 한 변의 길이(장면 단위), explode: 0..1 벌림 정도, focus: 초점 층 번호(없으면 null).
- * 가장 앞 층의 자리는 벌림 정도와 무관하게 같다(벌리지 않은 묶음이 z = 0 에 가운데를 둘 때의 앞면).
- * 벌리면 뒤 층들이 뒤로 물러나므로 앞 층이 카메라 쪽으로 튀어나오지 않는다.
- * 반환: [{ position: [x, y, z], opacity }]. 초점 층은 불투명, 초점보다 앞(카메라 쪽)의 층은 흐리게 한다.
- */
-export function stackLayout(n, { size = 1, explode = 0, focus = null } = {}) {
-  const count = Math.max(0, Math.trunc(n) || 0)
-  const gap = size * (GAP_MIN + (GAP_MAX - GAP_MIN) * clamp01(explode))
-  const front = ((count - 1) / 2) * size * GAP_MIN
-  const f = Number.isInteger(focus) && focus >= 0 && focus < count ? focus : null
-  return Array.from({ length: count }, (_, i) => ({
-    position: [0, 0, front - (count - 1 - i) * gap],
-    opacity: f === null || i === f ? 1 : i > f ? FRONT_OPACITY : BACK_OPACITY,
-  }))
-}
-
-/* 평면의 uv(왼쪽 아래가 0,0)를 그 평면에 붙인 W x H 캔버스의 픽셀 좌표(왼쪽 위가 0,0)로 */
-export function uvToPx(u, v, W, H) { return [u * W, (1 - v) * H] }
 
 /* 열 우선 4x4 행렬의 곱 a * b */
 export function multiply(a, b) {
@@ -72,9 +42,4 @@ export function elementToCanvasMatrix({ mvp, planeW, planeH, elW, elH, canvasW, 
 /* 요소의 네 모서리가 모두 카메라 앞에 있는지. 하나라도 뒤면 히트 테스트에 쓸 수 없다 */
 export function isProjectable(m, elW, elH) {
   return [[0, 0], [elW, 0], [0, elH], [elW, elH]].every(([x, y]) => projectPoint(m, x, y) !== null)
-}
-
-/* 지수 감쇠 보간. dt 초 동안 현재 값이 목표에 다가간 뒤의 값(rate 가 클수록 빠르다) */
-export function approach(current, target, dt, rate = 10) {
-  return target + (current - target) * Math.exp(-rate * Math.max(0, dt))
 }

@@ -113,7 +113,7 @@ export function createStageRenderer(opts = {}) {
       if (getComputedStyle(parent).position === 'static') parent.style.position = 'relative'
       parent.insertBefore(glCanvas, canvas2d.nextSibling)
     }
-    stage = createStage(glCanvas, { reducedMotion: prefersReducedMotion(), maxAzimuth: 1.25, maxPolar: 1.25 })
+    stage = createStage(glCanvas, { maxAzimuth: 1.25, maxPolar: 1.25 })
     stage.controls.enablePan = true
     stage.controls.screenSpacePanning = true
     // 휠은 높이 배수에 쓰고 확대는 Ctrl+휠로 직접 한다

@@ -15,7 +15,7 @@ const CONTROL = 'button, input, textarea, select, a[href], label, summary, [tabi
 
 /*
  * 이 브라우저가 DOM 요소를 캔버스 텍스처로 올릴 수 있는지. backend 는 stage.backend() 값이다.
- * 'webgpu' 는 GPUQueue.drawElementImageToTexture, 'webgl2' 와 'webgl' 은 texElementSubImage2D 가 있어야 한다. 없으면 둘 중 하나.
+ * 'webgpu' 는 GPUQueue.drawElementImageToTexture, 'webgl2' 는 texElementSubImage2D 가 있어야 한다. 없으면 둘 중 하나.
  */
 export function supportsLiveDom(backend = null) {
   if (typeof document === 'undefined') return false
@@ -29,55 +29,19 @@ export function supportsLiveDom(backend = null) {
   const gl = typeof WebGL2RenderingContext !== 'undefined' && 'texElementSubImage2D' in WebGL2RenderingContext.prototype
   if (!base) return false
   if (backend === 'webgpu') return gpu
-  if (backend === 'webgl2' || backend === 'webgl') return gl
+  if (backend === 'webgl2') return gl
   return gpu || gl
 }
 
 /*
- * 백엔드별 텍스처 만들기와 요소 그림 올리기.
- * 'webgl'(WebGLRenderer): GL 텍스처를 직접 만들어 three 의 텍스처 속성에 넣는다.
- * 'webgpu', 'webgl2'(WebGPURenderer): 빈 DataTexture 를 three 가 만들게 하고(initTexture), 그 GPU 텍스처에 그린다.
+ * 백엔드별 요소 그림 올리기. 빈 DataTexture 를 three 가 만들게 하고(initTexture), 그 GPU 텍스처에 그린다.
+ * 'webgpu' 는 drawElementImageToTexture, 'webgl2'(WebGPU 가 없어 내려간 경우)는 texElementSubImage2D 로 그린다.
  * 반환: { create(w, h) -> rec, upload(rec, el) -> 성공 여부, destroy(rec) }. rec.texture 가 three 텍스처다.
  */
 function textureLink(stage) {
   const { renderer } = stage
   const kind = stage.backend()
   const aniso = Math.min(8, stage.maxAnisotropy ? stage.maxAnisotropy() : 1)
-
-  if (kind === 'webgl') {
-    const gl = renderer.getContext()
-    return {
-      create(w, h) {
-        const glTexture = gl.createTexture()
-        const texture = new THREE.Texture()
-        texture.colorSpace = THREE.SRGBColorSpace
-        const props = renderer.properties.get(texture)
-        props.__webglTexture = glTexture
-        props.__webglInit = true
-        gl.bindTexture(gl.TEXTURE_2D, glTexture)
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
-        const ext = gl.getExtension('EXT_texture_filter_anisotropic')
-        if (ext) gl.texParameterf(gl.TEXTURE_2D, ext.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(8, gl.getParameter(ext.MAX_TEXTURE_MAX_ANISOTROPY_EXT)))
-        renderer.resetState()
-        return { texture, glTexture, w, h }
-      },
-      upload(rec, el) {
-        gl.bindTexture(gl.TEXTURE_2D, rec.glTexture)
-        // three 가 다른 텍스처를 올리며 켜 둔 뒤집기 설정이 남아 있을 수 있어 올릴 때마다 끈다
-        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false)
-        gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false)
-        let ok = true
-        try { gl.texElementSubImage2D(gl.TEXTURE_2D, 0, 0, 0, el); gl.generateMipmap(gl.TEXTURE_2D) } catch { ok = false }
-        renderer.resetState()
-        return ok
-      },
-      destroy(rec) { gl.deleteTexture(rec.glTexture); renderer.resetState(); rec.texture.dispose() },
-    }
-  }
 
   const backend = renderer.backend
   return {

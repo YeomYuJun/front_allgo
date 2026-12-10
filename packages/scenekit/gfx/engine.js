@@ -17,12 +17,11 @@ const HITCH_MS = 120
 const IDLE_MS = 400
 
 /*
- * 렌더러가 쓰던 GPU 장치나 GL 컨텍스트를 놓는다. 페이지에서 무대를 여러 번 만들고 지울 때 장치가 쌓이지 않게 한다.
- * WebGPU: device.destroy(). WebGL2 백엔드는 renderer.dispose 가 컨텍스트를 놓는다. WebGLRenderer: forceContextLoss
+ * 렌더러가 쓰던 GPU 장치를 놓는다. 페이지에서 무대를 여러 번 만들고 지울 때 장치가 쌓이지 않게 한다.
+ * WebGPU: device.destroy(). WebGL2 백엔드는 renderer.dispose 가 컨텍스트를 놓는다
  */
-export function releaseDevice(renderer, legacy) {
+export function releaseDevice(renderer) {
   try {
-    if (legacy) { renderer.forceContextLoss(); return }
     const backend = renderer.backend
     if (backend && backend.isWebGPUBackend && backend.device) backend.device.destroy()
   } catch (e) {
@@ -31,22 +30,18 @@ export function releaseDevice(renderer, legacy) {
 }
 
 /*
- * canvas: 그릴 캔버스(크기는 CSS 크기를 따른다). opts: { backend }
- * backend: 'webgpu'(기본, WebGPURenderer. WebGPU 가 없으면 WebGL2 백엔드) | 'webgl'(WebGLRenderer. GL 컨텍스트를 직접 쓰는 쪽용)
+ * canvas: 그릴 캔버스(크기는 CSS 크기를 따른다). 렌더러는 WebGPURenderer 이고 WebGPU 가 없으면 WebGL2 백엔드로 그린다.
  * 초기화가 비동기라 끝나기 전에는 그리지 않는다(ready, isReady).
  */
-export function createEngine(canvas, opts = {}) {
-  const legacy = opts.backend === 'webgl'
-  const renderer = legacy
-    ? new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true })
-    : new WebGPURenderer({ canvas, antialias: true, alpha: true })
+export function createEngine(canvas) {
+  const renderer = new WebGPURenderer({ canvas, antialias: true, alpha: true })
   renderer.setClearColor(0x000000, 0)
-  let ready = legacy
+  let ready = false
   let dirty = true, alive = true, raf = null, last = 0
-  const whenReady = legacy ? Promise.resolve(true) : renderer.init().then(
+  const whenReady = renderer.init().then(
     () => {
       // 초기화가 끝나기 전에 지운 엔진이면 초기화로 얻은 장치를 놓는다
-      if (!alive) { releaseDevice(renderer, legacy); return false }
+      if (!alive) { releaseDevice(renderer); return false }
       ready = true; dirty = true; return true
     },
     (e) => { console.error('gfx: renderer init failed', e); return false },
@@ -61,7 +56,7 @@ export function createEngine(canvas, opts = {}) {
   /* 텍스처 이방성 필터의 상한. 초기화 전에는 1 */
   function maxAnisotropy() {
     if (!ready) return 1
-    return legacy ? renderer.capabilities.getMaxAnisotropy() : renderer.getMaxAnisotropy()
+    return renderer.getMaxAnisotropy()
   }
 
   function pixelRatio() { return Math.min(window.devicePixelRatio || 1, 2) * PIXEL_STEPS[step] }
@@ -131,8 +126,8 @@ export function createEngine(canvas, opts = {}) {
     ready: whenReady,
     isReady() { return ready },
     maxAnisotropy,
-    /* 실제로 그리는 백엔드: 'webgpu' | 'webgl2'(WebGPURenderer 가 내려간 경우) | 'webgl'(WebGLRenderer) */
-    backend() { return legacy ? 'webgl' : !ready ? null : renderer.backend.isWebGPUBackend ? 'webgpu' : 'webgl2' },
+    /* 실제로 그리는 백엔드: 'webgpu' | 'webgl2'(WebGPU 가 없어 내려간 경우). 초기화 전에는 null */
+    backend() { return !ready ? null : renderer.backend.isWebGPUBackend ? 'webgpu' : 'webgl2' },
     size() { return { W, H } },
     /* 캔버스 크기를 지금 다시 읽는다(force 면 같아도 resize 함수들을 부른다) */
     resize,
@@ -157,7 +152,7 @@ export function createEngine(canvas, opts = {}) {
       if (raf) cancelAnimationFrame(raf)
       if (ro) ro.disconnect()
       renderer.dispose()
-      releaseDevice(renderer, legacy)
+      releaseDevice(renderer)
     },
   }
 }

@@ -27,13 +27,13 @@ import 규칙(`__tests__/boundary.spec.js` 가 검사한다):
 
 ### 엔진 `gfx/engine.js`
 
-`createEngine(canvas, { backend })` 은 렌더러, 장면, 프레임 루프를 만든다. `backend` 는 `'webgpu'`(기본. `WebGPURenderer`, WebGPU 가 없으면 WebGL2 백엔드) 또는 `'webgl'`(`WebGLRenderer`, GL 컨텍스트를 직접 쓰는 쪽용)이다.
+`createEngine(canvas)` 은 렌더러, 장면, 프레임 루프를 만든다. 렌더러는 `WebGPURenderer` 이고 WebGPU 가 없으면 WebGL2 백엔드로 그린다.
 
 | 멤버 | 뜻 |
 |---|---|
 | `renderer`, `scene`, `canvas` | three 객체 |
 | `ready`, `isReady()` | 초기화가 끝나면 true 로 풀리는 Promise 와 지금 상태. 끝나기 전에는 그리지 않는다 |
-| `backend()` | 실제로 그리는 백엔드 `'webgpu' \| 'webgl2' \| 'webgl'`(초기화 전 null) |
+| `backend()` | 실제로 그리는 백엔드 `'webgpu' \| 'webgl2'`(초기화 전 null) |
 | `size()` | 캔버스의 CSS 크기 `{ W, H }` |
 | `invalidate()` | 다음 프레임에 그리게 한다. 바뀐 것이 없으면 그리지 않는다 |
 | `onUpdate(fn)` | 매 프레임 `fn(dt 초, now ms)` 를 등록 순서대로 부른다. true 를 돌려주면 그 프레임을 그린다 |
@@ -142,7 +142,7 @@ import 규칙(`__tests__/boundary.spec.js` 가 검사한다):
 |---|---|
 | `aces(rgb, exposure = 1)` | 순수 함수. three 의 `ACESFilmicToneMapping` 과 같은 계산. 선형 rgb -> 0..1 선형 rgb |
 | `preToneMapped(want, exposure = 1)` | 순수 함수. `aces` 를 거친 뒤 `want`(선형 rgb)가 되는 선형 rgb. 캔버스를 지우는 색이 톤 매핑 뒤 페이지 바탕색과 같게 할 때 쓴다 |
-| `createPost(renderer, scene, camera, { exposure, strength, radius })` | `{ render(), dispose() }`. 렌더러의 톤 매핑을 ACES 로 둔다. WebGPURenderer 면 장면 패스에 `glow` 출력을 더하고 그것만 블룸 원천으로 쓴다. WebGLRenderer 면 블룸 없이 `renderer.render` 한다 |
+| `createPost(renderer, scene, camera, { exposure, strength, radius })` | `{ render(), dispose() }`. 렌더러의 톤 매핑을 ACES 로 둔다. 장면 패스에 `glow` 출력을 더하고 그것만 블룸 원천으로 쓴다 |
 
 ### 재질
 

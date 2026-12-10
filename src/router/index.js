@@ -111,7 +111,6 @@ const routes = [
   ...(import.meta.env.DEV
     ? [
       { path: '/dev/viz', name: 'VizDemo', component: () => import('../components/dev/VizDemo.vue') },
-      { path: '/dev/scene3d', name: 'Scene3dDemo', component: () => import('../components/dev/Scene3dDemo.vue') },
       { path: '/dev/stage', name: 'StageLab', component: () => import('../components/dev/StageLab.vue') },
       { path: '/dev/gfx', name: 'GfxLab', component: () => import('../components/dev/GfxLab.vue') },
     ]

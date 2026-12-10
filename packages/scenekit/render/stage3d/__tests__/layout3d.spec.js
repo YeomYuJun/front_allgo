@@ -1,8 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import {
-  stackLayout, uvToPx, multiply, projectPoint, elementToCanvasMatrix, isProjectable, approach,
-  GAP_MIN, GAP_MAX, FRONT_OPACITY, BACK_OPACITY,
-} from '../layout3d.js'
+import { multiply, projectPoint, elementToCanvasMatrix, isProjectable } from '../layout3d.js'
 
 const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
 
@@ -26,50 +23,6 @@ function toCanvas(mvp, [x, y, z], W, H) {
   const cw = mvp[3] * x + mvp[7] * y + mvp[11] * z + mvp[15]
   return [((cx / cw) * 0.5 + 0.5) * W, (1 - ((cy / cw) * 0.5 + 0.5)) * H]
 }
-
-describe('stackLayout', () => {
-  it('centers the closed stack on z and spaces the layers by the gap', () => {
-    const out = stackLayout(3, { size: 2, explode: 0 })
-    expect(out.map((l) => l.position[2])).toEqual([-2 * GAP_MIN, 0, 2 * GAP_MIN].map((v) => expect.closeTo(v, 10)))
-    const wide = stackLayout(3, { size: 2, explode: 1 })
-    expect(wide[2].position[2] - wide[1].position[2]).toBeCloseTo(2 * GAP_MAX, 10)
-  })
-
-  it('keeps the front layer in place and moves the others back when exploded', () => {
-    const closed = stackLayout(4, { size: 2, explode: 0 })
-    const open = stackLayout(4, { size: 2, explode: 1 })
-    expect(open[3].position[2]).toBeCloseTo(closed[3].position[2], 10)
-    for (let i = 0; i < 3; i++) expect(open[i].position[2]).toBeLessThan(closed[i].position[2])
-    expect(open[0].position[2]).toBeLessThan(open[1].position[2])
-  })
-
-  it('clamps explode to 0..1', () => {
-    expect(stackLayout(2, { explode: 5 })).toEqual(stackLayout(2, { explode: 1 }))
-    expect(stackLayout(2, { explode: -1 })).toEqual(stackLayout(2, { explode: 0 }))
-  })
-
-  it('keeps the focus layer opaque and fades the layers in front of it more than those behind', () => {
-    const out = stackLayout(4, { focus: 1 })
-    expect(out.map((l) => l.opacity)).toEqual([BACK_OPACITY, 1, FRONT_OPACITY, FRONT_OPACITY])
-  })
-
-  it('leaves every layer opaque without a valid focus', () => {
-    expect(stackLayout(3, { focus: 9 }).every((l) => l.opacity === 1)).toBe(true)
-    expect(stackLayout(3).every((l) => l.opacity === 1)).toBe(true)
-  })
-
-  it('returns an empty list for no layers', () => {
-    expect(stackLayout(0)).toEqual([])
-  })
-})
-
-describe('uvToPx', () => {
-  it('flips v so that the top left of the canvas is the origin', () => {
-    expect(uvToPx(0, 1, 400, 300)).toEqual([0, 0])
-    expect(uvToPx(1, 0, 400, 300)).toEqual([400, 300])
-    expect(uvToPx(0.5, 0.5, 400, 300)).toEqual([200, 150])
-  })
-})
 
 describe('multiply', () => {
   it('applies the right matrix first', () => {
@@ -124,19 +77,5 @@ describe('elementToCanvasMatrix', () => {
     const mb = elementToCanvasMatrix({ mvp: behind, planeW, planeH, elW, elH, canvasW: W, canvasH: H })
     expect(isProjectable(mb, elW, elH)).toBe(false)
     expect(isProjectable(m, elW, elH)).toBe(true)
-  })
-})
-
-describe('approach', () => {
-  it('moves toward the target and never passes it', () => {
-    const a = approach(0, 10, 0.05)
-    expect(a).toBeGreaterThan(0)
-    expect(a).toBeLessThan(10)
-    expect(approach(0, 10, 100)).toBeCloseTo(10, 6)
-    expect(approach(3, 3, 0.1)).toBe(3)
-  })
-
-  it('does not move when no time has passed', () => {
-    expect(approach(2, 10, 0)).toBe(2)
   })
 })

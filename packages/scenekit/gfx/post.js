@@ -1,5 +1,4 @@
 // 후처리: ACES 톤 매핑과 블룸. 블룸 원천은 장면 패스의 GLOW 출력(materials.js)이다.
-// WebGPURenderer 가 아니면(WebGLRenderer) 후처리 없이 톤 매핑만 렌더러에 맡긴다.
 
 import * as THREE from 'three'
 import { PostProcessing } from 'three/webgpu'
@@ -33,7 +32,6 @@ export function preToneMapped(want, exposure = 1) {
 export function createPost(renderer, scene, camera, { exposure = 1, strength, radius }) {
   renderer.toneMapping = THREE.ACESFilmicToneMapping
   renderer.toneMappingExposure = exposure
-  if (!renderer.isWebGPURenderer) return { render() { renderer.render(scene, camera) }, dispose() {} }
   const post = new PostProcessing(renderer)
   const scenePass = pass(scene, camera)
   scenePass.setMRT(mrt({ output, [GLOW]: vec4(0, 0, 0, 0) }))
