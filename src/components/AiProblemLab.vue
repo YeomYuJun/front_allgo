@@ -14,6 +14,7 @@ import { useLabHotkeys } from '../composables/useLabHotkeys.js'
 import { aiApi, createAiApi } from '../services/aiApi.js'
 import { createFrameLab } from '../lib/frameLab.js'
 import { createAutoRenderer, rendererSetting } from '@allgomath/scenekit/render/kitRenderer.js'
+import { supportsLiveDom } from '@allgomath/scenekit/render/stage3d/liveDom.js'
 import AiExtras from './ai/AiExtras.vue'
 import { createTurnstileWidget } from '../lib/turnstile.js'
 
@@ -281,8 +282,17 @@ async function runInputFromExtras(input) {
 watch(viewMode, (v) => { if (renderer) renderer.setMode(v) })
 watch(viewDepth, (v) => { if (renderer) renderer.setDepth(v) })
 
+// 3차원 무대 안에 올리는 풀이 코드 판. 지원하지 않는 브라우저에서는 붙지 않고 숨은 채로 남아 탭의 코드를 쓴다
+const liveCodeRef = ref(null)
+const liveCodeOn = ref(true)
+const canLiveCode = supportsLiveDom()
+const liveCode = computed(() => (S.vizSolution ? S.vizSolution.code : S.solution ? jsCode.value : ''))
+function syncLiveCode() { if (renderer) renderer.attachDom(liveCodeOn.value ? liveCodeRef.value : null) }
+watch([liveCodeRef, liveCodeOn], syncLiveCode)
+
 function mountLab(el) {
-  renderer = createAutoRenderer(RENDERER_SETTING, { mode: viewMode.value, depth: viewDepth.value })
+  renderer = createAutoRenderer(RENDERER_SETTING, { mode: viewMode.value, depth: viewDepth.value, onDepth: (v) => { viewDepth.value = Math.round(v * 100) / 100 } })
+  syncLiveCode()
   lab = createFrameLab(el, {
     renderer,
     speed: speed.value,
@@ -776,7 +786,13 @@ onBeforeUnmount(() => {
                 <input v-model.number="viewDepth" type="range" min="0" max="2" step="0.05" aria-label="높이 배수" />
               </label>
               <button v-if="viewKind === 'stage'" type="button" class="ap-link" @click="rendererRef && rendererRef.resetView()">처음 방향</button>
+              <label v-if="viewKind === 'stage' && liveCode && canLiveCode"><input v-model="liveCodeOn" type="checkbox" /> 코드를 무대 위에</label>
               <span v-if="viewKind === 'stage'" class="ap-viewhint">끌어서 돌리기 · 휠로 확대 · 오른쪽 단추로 옮기기 · 층을 누르면 앞으로</span>
+            </div>
+            <div v-if="canReplay && liveCode" class="ap-livehold">
+              <div ref="liveCodeRef" class="ap-livecode">
+                <CodeBlock :code="liveCode" :highlight="highlightLine" label="무대 위 풀이 코드" />
+              </div>
             </div>
             <p v-if="canReplay" class="ap-keys">Space 재생/정지 · ← → 한 프레임 · R 처음으로 · F 크게 보기</p>
             <AiExtras v-if="canReplay" :S="S" :lab="labRef" :renderer="rendererRef" :canvas="canvasRef" :stat="stat" :run-input="runInputFromExtras" :envelope="replayList[sample] || null" />
@@ -1118,6 +1134,9 @@ onBeforeUnmount(() => {
 .ap-ctitle{display:flex;align-items:center;gap:10px;font-size:14px;}
 .ap-cmeta{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;}
 .code{min-width:0;max-height:360px;}
+.ap-livehold{display:none;}
+.ap-livecode{box-sizing:border-box;width:460px;padding:10px;background:var(--bg-2);border:1px solid var(--line-2);border-radius:8px;cursor:text;}
+.ap-livecode :deep(.code){max-height:420px;}
 .ap-text{font-size:15px;line-height:1.8;color:var(--fg);white-space:pre-wrap;word-break:break-word;}
 .ap-prob .ttl{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;}
 .ap-prob .no{font-family:var(--mono);font-size:13px;color:var(--acc);}

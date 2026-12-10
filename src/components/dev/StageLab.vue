@@ -21,6 +21,9 @@ const speed = ref(4)
 const mode = ref(q.get('mode') === '2d' ? '2d' : '3d')
 const depth = ref(q.get('depth') !== null ? Number(q.get('depth')) : 1)
 const current = ref('')
+// 확인용: 주소 인자 live=1 이면 풀이 코드 목록을 3차원 무대 안의 판으로 올린다
+const live = q.get('live') === '1'
+const codeRef = ref(null)
 // 장면 안에서 입력 고치기: 대응(edit), 실행 대기 중인 입력, 지금 장면을 만든 입력, 상태
 const edit = computed(() => sample.value.edit || null)
 const editText = ref('')
@@ -150,8 +153,9 @@ onMounted(() => {
   })
   window.addEventListener('keydown', onKey)
   // 확인용: 자동화 도구가 재생 위치와 무대 상태를 읽고 옮긴다
+  if (live) renderer.attachDom(codeRef.value)
   window.__stageLab = {
-    lab, renderer, stat: () => stat.value,
+    lab, renderer, stat: () => stat.value, embedded: () => renderer.domAttached(),
     env: () => lastEnv,
     whatIf: () => ({ ...whatIf.value, text: editText.value, good: goodText.value }),
     rerun: (text, o) => rerun(text, o),
@@ -227,9 +231,11 @@ watch(depth, (v) => renderer && renderer.setDepth(v))
           <p class="sl-map"><code>{{ edit.mapping }}</code></p>
         </template>
         <h2>풀이</h2>
-        <ol class="sl-code">
-          <li v-for="(l, i) in sample.code.split('\n')" :key="i" :class="{ on: stat.line === i + 1 }"><code>{{ l || ' ' }}</code></li>
-        </ol>
+        <div ref="codeRef" class="sl-live">
+          <ol class="sl-code">
+            <li v-for="(l, i) in sample.code.split('\n')" :key="i" :class="{ on: stat.line === i + 1 }"><code>{{ l || ' ' }}</code></li>
+          </ol>
+        </div>
         <h2>기록</h2>
         <ul class="sl-list">
           <li v-for="(ins, i) in sample.insertions" :key="i"><code>{{ ins.afterLine }}: {{ ins.call }}</code></li>
@@ -265,6 +271,7 @@ watch(depth, (v) => renderer && renderer.setDepth(v))
 .sl-code{margin:0;padding:0 0 0 30px;font:12px/1.55 var(--mono);color:var(--fg-dim);}
 .sl-code li.on{color:var(--fg);background:color-mix(in srgb,var(--acc) 14%,transparent);}
 .sl-code code,.sl-list code{white-space:pre-wrap;word-break:break-all;}
+.sl-live[data-live]{box-sizing:border-box;padding:10px 12px;background:var(--bg-2);border:1px solid var(--line-2);border-radius:8px;cursor:text;}
 .sl-list{margin:0;padding:0;list-style:none;font:12px/1.5 var(--mono);color:var(--fg-dim);}
 .sl-list li{margin-bottom:6px;}
 .sl-wi-badge{position:absolute;left:10px;top:10px;z-index:2;pointer-events:none;padding:4px 10px;border-radius:6px;font:12px var(--mono);color:var(--fg);background:color-mix(in srgb,var(--acc) 24%,var(--bg));border:1px solid var(--acc);}

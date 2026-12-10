@@ -17,6 +17,7 @@ import { createPlateView } from './plateView.js'
 import { createLook } from './look.js'
 import { probeScene, frameBoxes, liftScale, gapScale, tiltOf, flatPose, createCameraMotion } from './motion.js'
 import { createSolids } from './solids.js'
+import { supportsLiveDom, createLiveDom } from './liveDom.js'
 
 // 장면 1px 의 세계 길이
 export const UNIT = 0.01
@@ -34,6 +35,9 @@ const DEPTH_W = 13, OPEN_W = 5.5, DEPTH_ZETA = 1
 const WHEEL_DEPTH = 0.0011, WHEEL_ZOOM = 0.002
 const DEPTH_MAX = 2
 const TILT_DONE = 0.999
+// 살아 있는 DOM 판과 줄 상자 사이 간격(px), 높이 배수 1 에서 카메라 쪽으로 여는 각(라디안)
+const DOM_GAP = 40
+const DOM_OPEN = 0.35
 
 export function supportsStage() {
   if (typeof document === 'undefined' || typeof WebGL2RenderingContext === 'undefined') return false
@@ -42,7 +46,7 @@ export function supportsStage() {
 
 /*
  * opts: { depth(높이 배수, 기본 1), onMount(glCanvas), onDepth(v)(휠로 높이 배수를 바꿨을 때) }
- * 반환: frameLab renderer + { hit, sceneAt, toCanvas, setDepth, depth, resetView, dispose, is3d }
+ * 반환: frameLab renderer + { hit, sceneAt, toCanvas, setDepth, depth, resetView, attachDom, detachDom, dispose, is3d }
  */
 export function createStageRenderer(opts = {}) {
   const model = createSceneModel()
@@ -68,6 +72,8 @@ export function createStageRenderer(opts = {}) {
   const raycaster = new THREE.Raycaster()
   const lineRes = new THREE.Vector2(1, 1)
   const detach = []
+  // 살아 있는 DOM 판: liveDom 인스턴스, 붙인 요소 { el, item, group, mesh, w, h }, 무대가 생기기 전에 받은 요소
+  let live = null, dom = null, pendingDom = null
 
   function forward(type, e) {
     if (!host) return
@@ -277,6 +283,97 @@ export function createStageRenderer(opts = {}) {
     return null
   }
 
+  /* 살아 있는 DOM 판의 자리(장면 px): 줄 상자들의 합친 범위 왼쪽에 위를 맞춘다. 붙인 판이 없으면 null */
+  function domBoxFor(boxes) {
+    if (!dom || !dom.item || !dom.w || !boxes.length) return null
+    let x0 = Infinity, y0 = Infinity
+    for (const b of boxes) { x0 = Math.min(x0, b.x); y0 = Math.min(y0, b.y) }
+    return { x: x0 - PLATE_PAD - DOM_GAP - dom.w, y: y0 - PLATE_PAD, w: dom.w, h: dom.h }
+  }
+
+  /* 카메라 범위에 넣을 상자들: 줄 상자에 DOM 판 상자를 더한다 */
+  function withDom(boxes) {
+    const b = domBoxFor(boxes)
+    return b ? [...boxes, b] : boxes
+  }
+
+  /* DOM 판을 놓는다. 오른쪽 모서리를 축으로 높이 배수에 비례해 카메라 쪽으로 연다(0 이면 평면) */
+  function placeDom(W, H) {
+    if (!dom || !dom.item) return
+    const b = domBoxFor(model.lineBoxes(W, H).filter(Boolean))
+    dom.group.visible = !!b
+    if (!b) return
+    dom.group.position.set((b.x + b.w - origin.x) * UNIT, (origin.y - b.y - b.h / 2) * UNIT, 0)
+    dom.group.rotation.y = DOM_OPEN * Math.min(1, shownDepth.x)
+  }
+
+  /*
+   * el 을 무대 안의 판으로 올린다(코드 패널 등). 지원하지 않는 브라우저면 false 이고 el 은 제자리에 남는다.
+   * 무대가 아직 없으면 처음 그릴 때 붙인다. 한 번에 요소 하나만 붙는다
+   */
+  function attachDom(el) {
+    detachDom()
+    if (!el || !supportsLiveDom()) return false
+    if (!stage || !stage.isReady()) { pendingDom = el; return true }
+    if (!supportsLiveDom(stage.backend())) return false
+    if (!live) live = createLiveDom(stage)
+    const group = new THREE.Group()
+    stage.scene.add(group)
+    const d = { el, group, mesh: null, w: 0, h: 0, item: null }
+    dom = d
+    d.item = live.attach(el, {
+      onSize({ w, h, texture }) {
+        const mat = d.mesh ? d.mesh.material : look.plateMaterial(texture)
+        if (mat.map !== texture) { mat.map = texture; mat.needsUpdate = true }
+        if (d.mesh) { group.remove(d.mesh); d.mesh.geometry.dispose() }
+        const g = new THREE.PlaneGeometry(w * UNIT, h * UNIT)
+        // 요소 그림은 위쪽 줄부터 올라가므로 v 를 뒤집어 붙인다
+        const uv = g.attributes.uv
+        for (let i = 0; i < uv.count; i++) uv.setY(i, 1 - uv.getY(i))
+        d.mesh = new THREE.Mesh(g, mat)
+        d.mesh.position.x = (-w * UNIT) / 2
+        group.add(d.mesh)
+        d.w = w; d.h = h
+        layoutKey = null
+        stage.invalidate()
+        return { mesh: d.mesh, width: w * UNIT, height: h * UNIT }
+      },
+      onRemove(mesh) { group.remove(mesh); mesh.geometry.dispose(); mesh.material.dispose() },
+    })
+    if (!d.item) { stage.scene.remove(group); dom = null; return false }
+    return true
+  }
+
+  /* 붙인 요소를 원래 자리로 돌려놓는다 */
+  function detachDom() {
+    pendingDom = null
+    if (!dom) return
+    const d = dom
+    dom = null
+    if (d.item) d.item.detach()
+    if (stage) { stage.scene.remove(d.group); stage.invalidate() }
+    layoutKey = null
+  }
+
+  /* 확인용: DOM 판의 네 꼭짓점(캔버스 px, 왼쪽 위부터 시계 방향)과 liveDom 횟수. 붙인 판이 없으면 null */
+  function domInfo() {
+    if (!dom || !dom.mesh || !stage) return null
+    const { W, H } = stage.size()
+    const hw = (dom.w * UNIT) / 2, hh = (dom.h * UNIT) / 2
+    dom.mesh.updateWorldMatrix(true, false)
+    const corners = [[-hw, hh], [hw, hh], [hw, -hh], [-hw, -hh]].map(([x, y]) => {
+      const p = dom.mesh.localToWorld(new THREE.Vector3(x, y, 0)).project(stage.camera)
+      return [Math.round(((p.x + 1) / 2) * W), Math.round(((1 - p.y) / 2) * H)]
+    })
+    return { corners, size: [dom.w, dom.h], stats: live ? { ...live.stats } : null }
+  }
+
+  function disposeDom() {
+    detachDom()
+    if (live) live.dispose()
+    live = null
+  }
+
   function resetView() {
     if (!stage || !c) return
     peek.clear()
@@ -291,6 +388,7 @@ export function createStageRenderer(opts = {}) {
       if (!stage) mount(ctx.canvas)
       // 렌더러 초기화가 끝나기 전에는 판을 만들지 않는다. 끝난 뒤 첫 draw 가 처음 그리는 것처럼 배치한다
       if (!stage.isReady()) return
+      if (pendingDom) attachDom(pendingDom)
       const prev = c
       c = model.prepare(view)
       c.W = view.W; c.H = view.H
@@ -316,7 +414,7 @@ export function createStageRenderer(opts = {}) {
         // 깊이가 있는 장면인지는 고른 프레임들에서 본다. 입체 자세는 높이 배수 1 이상의 장면으로 잡는다
         const hi = Math.max(depth, 1)
         const probe = probeScene(model, c.replay.total, view.W, view.H, hi)
-        origin = frameBoxes(stage, model.lineBoxes(view.W, view.H).filter(Boolean), view.W, view.H, { ...probe, depth: hi, pad: PLATE_PAD, unit: UNIT })
+        origin = frameBoxes(stage, withDom(model.lineBoxes(view.W, view.H).filter(Boolean)), view.W, view.H, { ...probe, depth: hi, pad: PLATE_PAD, unit: UNIT })
         cam.capture()
         justFramed = true
         tilt = 1
@@ -332,6 +430,7 @@ export function createStageRenderer(opts = {}) {
       if (springs.moving()) stage.invalidate()
       sync(view.W, view.H, dt)
       solids.sync(plateCtx, views, liftScale(shownDepth.x))
+      placeDom(view.W, view.H)
     },
 
     stat(view) { return model.stat(view) },
@@ -377,6 +476,7 @@ export function createStageRenderer(opts = {}) {
         solids: solids.count(),
         depth: r2(shownDepth.x),
         settled: !!stage && !springs.moving() && !depthMoving && !plateMoving,
+        dom: domInfo(),
       }
       if (o.keys) {
         const re = new RegExp(o.keys)
@@ -385,7 +485,13 @@ export function createStageRenderer(opts = {}) {
       return out
     },
 
+    attachDom,
+    detachDom,
+    /* 붙인 요소가 있거나 렌더러 초기화를 기다리는 요소가 있으면 true */
+    domActive() { return !!dom || !!pendingDom },
+
     dispose() {
+      disposeDom()
       for (const fn of detach.splice(0)) fn()
       solids.dispose()
       for (const id of [...views.keys()]) removeView(id)

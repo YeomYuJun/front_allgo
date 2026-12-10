@@ -95,11 +95,20 @@ export function createAutoRenderer(setting, opts = {}) {
   let depth = typeof opts.depth === 'number' ? opts.depth : 1
   let last = 'legacy'
   const showStage = (on) => { const el = stage && stage.canvas(); if (el) el.style.display = on ? '' : 'none' }
+  // 무대 안에 올릴 요소. 무대로 그릴 때만 붙이고 다른 렌더러로 바뀌면 원래 자리로 돌려놓는다
+  let domEl = null, domOn = false, domFailed = false
+  const syncDom = () => {
+    if (!stage) return
+    const want = !!domEl && last === 'stage' && !domFailed
+    if (want && !domOn) { domOn = stage.attachDom(domEl); domFailed = !domOn }
+    else if (!want && domOn) { stage.detachDom(); domOn = false }
+  }
   const use = (view) => {
     const name = pickRenderer(view && view.input, setting)
     last = name === 'kit' && can3d && mode === '3d' ? 'stage' : name
     if (last === 'stage' && !stage) stage = createStageRenderer({ depth, onDepth: (v) => { depth = v; if (typeof opts.onDepth === 'function') opts.onDepth(v) } })
     showStage(last === 'stage')
+    syncDom()
     return last === 'stage' ? stage : last === 'kit' ? kit : legacy
   }
   const active = () => (last === 'stage' ? stage : last === 'kit' ? kit : null)
@@ -118,8 +127,20 @@ export function createAutoRenderer(setting, opts = {}) {
     /* 높이 배수(0..2). 0 이면 3차원 무대에서도 평면으로 보인다 */
     setDepth(v) { depth = Math.max(0, Math.min(2, Number(v) || 0)); if (stage) stage.setDepth(depth) },
     resetView() { if (stage) stage.resetView() },
+    /*
+     * el 을 3차원 무대 안의 판으로 올린다. 무대로 그리는 동안만 붙고, 2차원으로 바뀌면 제자리로 돌아온다.
+     * 지원하지 않는 브라우저에서는 붙지 않고 el 은 제자리에 남는다. null 이면 뗀다
+     */
+    attachDom(el) {
+      if (domOn && stage) stage.detachDom()
+      domEl = el || null; domOn = false; domFailed = false
+      syncDom()
+    },
+    detachDom() { this.attachDom(null) },
+    /* 지금 요소가 무대 안에 붙어 있는지 */
+    domAttached() { return domOn && !!stage && stage.domActive() },
     /* 확인용: 3차원 무대의 카메라와 판 상태. 무대를 쓰지 않으면 null */
     info(o) { return stage ? stage.info(o) : null },
-    dispose() { if (stage) stage.dispose(); stage = null },
+    dispose() { if (stage) stage.dispose(); stage = null; domEl = null; domOn = false },
   }
 }
