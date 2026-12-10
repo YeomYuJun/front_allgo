@@ -25,6 +25,31 @@ import 규칙(`__tests__/boundary.spec.js` 가 검사한다):
 
 ## gfx
 
+### 엔진 `gfx/engine.js`
+
+`createEngine(canvas, { backend })` 은 렌더러, 장면, 프레임 루프를 만든다. `backend` 는 `'webgpu'`(기본. `WebGPURenderer`, WebGPU 가 없으면 WebGL2 백엔드) 또는 `'webgl'`(`WebGLRenderer`, GL 컨텍스트를 직접 쓰는 쪽용)이다.
+
+| 멤버 | 뜻 |
+|---|---|
+| `renderer`, `scene`, `canvas` | three 객체 |
+| `ready`, `isReady()` | 초기화가 끝나면 true 로 풀리는 Promise 와 지금 상태. 끝나기 전에는 그리지 않는다 |
+| `backend()` | 실제로 그리는 백엔드 `'webgpu' \| 'webgl2' \| 'webgl'`(초기화 전 null) |
+| `size()` | 캔버스의 CSS 크기 `{ W, H }` |
+| `invalidate()` | 다음 프레임에 그리게 한다. 바뀐 것이 없으면 그리지 않는다 |
+| `onUpdate(fn)` | 매 프레임 `fn(dt 초, now ms)` 를 등록 순서대로 부른다. true 를 돌려주면 그 프레임을 그린다 |
+| `onResize(fn)`, `onAfterRender(fn)` | 크기가 바뀌면 `fn(W, H)`, 그린 뒤 `fn()`. 셋 다 해제 함수를 돌려준다 |
+| `setCamera(camera)`, `setRender(fn)`, `setDriver(fn)` | 기본 그리기의 카메라, `renderer.render` 대신 부를 그리기(후처리), 그리기를 맡을 쪽(HTML-in-Canvas 의 paint) |
+| `maxAnisotropy()`, `pixelStep()` | 텍스처 이방성 상한, 지금 해상도 단계 |
+
+해상도 단계는 `PIXEL_STEPS`(1, 0.82, 0.68, 0.55)다. 처음 2초와 120ms 를 넘는 한 번의 멈춤을 빼고 30ms 를 넘는 프레임이 12번 연달아 오면 한 단계 내리고, 400ms 동안 그리지 않으면 1 로 올려 한 번 더 그린다.
+
+### 카메라 `gfx/camera.js`
+
+`createOrbitCamera(engine, { fov, fitAspect, distance, yaw, pitch, target, maxAzimuth, maxPolar })` 은 원근 카메라와 궤도 조작을 엔진에 붙이고 `{ camera, controls, fit(spec, { reset }), setFitAspect(v), lookAt(target), dispose() }` 를 돌려준다.
+
+- `fit(spec)`: `spec = { width, height, depth, yaw, pitch, margin, target, points, reframe }`(세계 단위). 너비·높이가 화면에 다 드는 거리로 카메라를 옮기고, 화면 비율이 바뀌면 다시 맞춘다. `points`(세계 좌표 꼭짓점)가 있으면 모두 화면에 드는 거리를 하한으로 쓴다. `reframe` 이면 바라보는 점과 좌우 방향을 꼭짓점에 맞춰 다시 고른다. `reset` 이면 방향을 `yaw`, `pitch` 로 되돌린다.
+- 순수 함수 `fitDistance(points, dir, target, tanHalfFov, aspect, margin, up)`, `centerOfPoints(points)`.
+
 ### 화면 공간 글자
 
 면에 속하지 않는 글자(노드 이름, 공중 간선의 가중치, 축 눈금)는 3차원 무대 위에 겹친 2차원 캔버스에 그린다. 늘 정면을 보고 장치 픽셀에 맞춰 그리며, 글꼴 제약이 없다(한글 포함).
