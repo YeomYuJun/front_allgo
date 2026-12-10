@@ -232,5 +232,83 @@ export function createCameraMotion(stage) {
     place(pose.target, pose.dir, pose.dist)
   }
 
-  return { capture, drive, dolly, pose: () => pose }
+  /* 입체 자세의 방향을 궤도 각으로 돌린다(dTheta 는 방위각, dPhi 는 극각, 라디안). 각은 limits 안으로 묶는다 */
+  function turn(dTheta, dPhi, limits) {
+    if (!pose) capture()
+    const [theta, phi] = orbitOf(pose.dir)
+    pose.dir = dirOf(clampOrbit(theta + dTheta, phi + dPhi, limits))
+  }
+
+  /* 지금 카메라의 궤도 각 [방위각, 극각] */
+  function orbit() {
+    const cam = stage.camera, t = stage.controls.target
+    return orbitOf([cam.position.x - t.x, cam.position.y - t.y, cam.position.z - t.z])
+  }
+
+  /* 바라보는 점과 거리는 두고 카메라를 궤도 각 [theta, phi] 자리로 옮긴다 */
+  function setOrbit(theta, phi) {
+    const cam = stage.camera, t = stage.controls.target
+    const dist = cam.position.distanceTo(t)
+    place([t.x, t.y, t.z], dirOf([theta, phi]), dist)
+  }
+
+  /* 입체 자세 그대로 카메라를 놓는다 */
+  function placePose() { if (pose) place(pose.target, pose.dir, pose.dist) }
+
+  /* 입체 자세의 방향을 정면(+z)으로 되돌린다. 바라보는 점과 거리는 둔다 */
+  function faceFront() { if (!pose) capture(); pose.dir = [0, 0, 1] }
+
+  return { capture, drive, dolly, turn, orbit, setOrbit, placePose, faceFront, pose: () => pose }
+}
+
+/* 방향(바라보는 점에서 카메라 쪽) [x, y, z] 의 궤도 각 [방위각, 극각]. three 의 Spherical 과 같다: 방위각은 +z 에서 +x 쪽, 극각은 +y 에서 잰다 */
+export function orbitOf(d) {
+  const r = Math.hypot(d[0], d[1], d[2]) || 1
+  return [Math.atan2(d[0], d[2]), Math.acos(Math.max(-1, Math.min(1, d[1] / r)))]
+}
+
+/* 궤도 각 [방위각, 극각] 의 단위 방향 */
+export function dirOf([theta, phi]) {
+  return [Math.sin(phi) * Math.sin(theta), Math.cos(phi), Math.sin(phi) * Math.cos(theta)]
+}
+
+/* limits { minTheta, maxTheta, minPhi, maxPhi } 안으로 묶은 [방위각, 극각] */
+export function clampOrbit(theta, phi, limits = {}) {
+  const c = (v, lo, hi) => Math.max(lo ?? -Infinity, Math.min(hi ?? Infinity, v))
+  return [c(theta, limits.minTheta, limits.maxTheta), c(phi, limits.minPhi, limits.maxPhi)]
+}
+
+/* 판 법선들(단위 [x, y, z])과 궤도 각 [theta, phi] 의 시선이 이루는 각(라디안) */
+export function viewAngles(normals, theta, phi) {
+  const v = dirOf([theta, phi])
+  return normals.map((n) => Math.acos(Math.max(-1, Math.min(1, Math.abs(n[0] * v[0] + n[1] * v[1] + n[2] * v[2])))))
+}
+
+// 글자가 읽히는 판의 기울기 상한과 맞출 때 겨누는 기울기(라디안)
+export const READ_LIMIT = (60 * Math.PI) / 180, READ_AIM = (58 * Math.PI) / 180
+
+/*
+ * 판 대부분(과반)이 시선과 READ_LIMIT 을 넘게 기울어 있으면, 과반이 READ_AIM 안에 드는 궤도 각 중 지금 각에서 가장 가까운 것.
+ * 이미 과반이 READ_LIMIT 안이면 null. 찾지 못해도 null. limits 는 clampOrbit 의 것, step 은 찾는 간격(라디안)
+ */
+export function readableOrbit(normals, theta, phi, limits = {}, step = 0.01) {
+  if (!normals.length) return null
+  const half = normals.length / 2
+  // 같은 법선은 한 번만 재고 그 수를 곱한다
+  const groups = new Map()
+  for (const n of normals) { const k = n.map((v) => v.toFixed(3)).join(','); const g = groups.get(k); if (g) g.w++; else groups.set(k, { n, w: 1 }) }
+  const uniq = [...groups.values()]
+  const okCount = (t, p, lim) => { const a = viewAngles(uniq.map((g) => g.n), t, p); let s = 0; a.forEach((x, i) => { if (x <= lim) s += uniq[i].w }); return s }
+  if (okCount(theta, phi, READ_LIMIT) > half) return null
+  const [t0, t1] = [limits.minTheta ?? theta - Math.PI, limits.maxTheta ?? theta + Math.PI]
+  const [p0, p1] = [limits.minPhi ?? 0.01, limits.maxPhi ?? Math.PI - 0.01]
+  let best = null, cost = Infinity
+  for (let t = t0; t <= t1 + 1e-9; t += step) {
+    for (let p = p0; p <= p1 + 1e-9; p += step) {
+      const c = Math.abs(t - theta) + Math.abs(p - phi)
+      if (c >= cost) continue
+      if (okCount(t, p, READ_AIM) > half) { best = [t, p]; cost = c }
+    }
+  }
+  return best
 }

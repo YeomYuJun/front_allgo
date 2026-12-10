@@ -6,7 +6,7 @@
 import * as THREE from 'three'
 import { createSceneModel } from '../model.js'
 import { createSprings } from '../spring.js'
-import { advanceSpring } from '../../gfx/springs.js'
+import { advanceSpring, createVectorSpring } from '../../gfx/springs.js'
 import { createPicker } from '../../gfx/pick.js'
 import { zOrder } from '../draw.js'
 import { contains } from '../hit.js'
@@ -17,7 +17,7 @@ import { createStage } from './stage.js'
 import { signature } from './plateGeometry.js'
 import { createPlateView } from './plateView.js'
 import { createLook } from './look.js'
-import { probeScene, frameBoxes, centerOf, boundsCenter, arrangePlates, stackPlates, framePoints, VIEW_DEEP, VIEW_FLAT, VIEW_FLOOR, liftScale, gapScale, tiltOf, flatPose, createCameraMotion } from './motion.js'
+import { probeScene, frameBoxes, centerOf, boundsCenter, arrangePlates, stackPlates, framePoints, VIEW_DEEP, VIEW_FLAT, VIEW_FLOOR, readableOrbit, liftScale, gapScale, tiltOf, flatPose, createCameraMotion } from './motion.js'
 import { createSolids } from './solids.js'
 import { screenItems, screenOcclusion } from './screenText.js'
 import { createLabelLayer, viewProjection } from '../../gfx/labelLayer.js'
@@ -44,6 +44,14 @@ const DEPTH_REST = 5e-3
 const WHEEL_DEPTH = 0.0011, WHEEL_ZOOM = 0.002
 const DEPTH_MAX = 2
 const TILT_DONE = 0.999
+// 평면 근처에서 끌 때: 끈 거리 1px 마다 올리는 높이 배수와 올리는 상한
+const DRAG_DEPTH_RATE = 0.005, DRAG_DEPTH_GOAL = 1
+// 평면 쪽 끌기의 회전 배율(궤도 조작에 대한 비율). 160px 끌기가 처음 입체 자세 근처(방위각 20~30도)에 머문다
+const FLAT_TURN = 0.3
+// 이보다 평면에 가까울 때 시작한 끌기는 정면에서부터 돈다
+const FLAT_START = 0.02
+// 끌기를 놓은 뒤 읽기 좋은 각도로 맞추는 스프링의 각진동수(1/초, 감쇠비 1)
+const SNAP_W = 5
 // 살아 있는 DOM 판과 줄 상자 사이 간격(px), 높이 배수 1 에서 카메라 쪽으로 여는 각(라디안)
 const DOM_GAP = 40
 const DOM_OPEN = 0.35
@@ -82,6 +90,8 @@ export function createStageRenderer(opts = {}) {
   let lastCam = null, camMoving = false
   // 화면 공간 글자층, 글자 불투명도, 카메라를 끄는 중인지, 지난 글자 그리기 시각, 그린 글자 수
   let labelLayer = null, labelFade = 1, dragging = false, labelT = 0, labelCount = 0
+  // 평면 근처에서 시작한 끌기({ last: [x, y] }), 끌기를 놓은 뒤 각도 맞춤을 기다리는지, 맞추는 중인 궤도 각 스프링
+  let flatDrag = null, snapPending = false, snap = null
   let layoutKey = null, origin = { x: 0, y: 0 }
   // 눕는 줄 번호와 누운 판 뒤로 옮기는 선 줄의 자리(motion.js 의 arrangePlates)
   let arrange = { upLines: new Set(), moves: new Map() }
@@ -125,14 +135,33 @@ export function createStageRenderer(opts = {}) {
     if (!prefersReducedMotion()) { shownDepth.x = 0; opening = true }
     const on = (el, type, fn, o) => { el.addEventListener(type, fn, o); detach.push(() => el.removeEventListener(type, fn, o)) }
     let downAt = null
-    on(glCanvas, 'pointerdown', (e) => { downAt = [e.clientX, e.clientY]; dragged = false })
+    on(glCanvas, 'pointerdown', (e) => {
+      downAt = [e.clientX, e.clientY]; dragged = false
+      // 평면 쪽(궤도 조작이 꺼진 동안)에서 왼쪽 단추로 시작한 끌기는 무대가 직접 받는다
+      if (e.button === 0 && tilt < TILT_DONE) {
+        flatDrag = { last: [e.clientX, e.clientY], fresh: tilt < FLAT_START }
+        snap = null; snapPending = false
+      }
+    })
     on(glCanvas, 'pointermove', (e) => {
       if (downAt && Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 4) dragged = true
       const r = glCanvas.getBoundingClientRect()
       pointer = [e.clientX - r.left, e.clientY - r.top]
+      if (flatDrag && (e.buttons & 1)) {
+        const dx = e.clientX - flatDrag.last[0], dy = e.clientY - flatDrag.last[1]
+        flatDrag.last = [e.clientX, e.clientY]
+        if (dragged) {
+          // 평면에서 시작한 끌기는 정면에서부터 돈다(기억해 둔 입체 자세의 방향을 쓰지 않는다)
+          if (flatDrag.fresh) { flatDrag.fresh = false; cam.faceFront() }
+          dragFromFlat(dx, dy, r.height || 1)
+        }
+      }
       if (!e.buttons) forward('mousemove', e)
     })
-    on(glCanvas, 'pointerup', () => { downAt = null })
+    on(glCanvas, 'pointerup', () => {
+      downAt = null
+      if (flatDrag) { flatDrag = null; dragging = false; if (dragged) snapPending = true; stage.invalidate() }
+    })
     on(glCanvas, 'pointerleave', (e) => { pointer = null; forward('mouseleave', e) })
     on(glCanvas, 'click', (e) => {
       if (dragged) return
@@ -152,8 +181,8 @@ export function createStageRenderer(opts = {}) {
     // 면에 속하지 않는 글자는 무대 위 2차원 글자층에 그린다. 카메라를 끄는 동안은 흐리게 한다
     if (parent) {
       labelLayer = createLabelLayer(parent)
-      on(stage.controls, 'start', () => { dragging = true; stage.invalidate() })
-      on(stage.controls, 'end', () => { dragging = false; stage.invalidate() })
+      on(stage.controls, 'start', () => { dragging = true; snap = null; snapPending = false; stage.invalidate() })
+      on(stage.controls, 'end', () => { dragging = false; if (dragged) snapPending = true; stage.invalidate() })
       detach.push(stage.onAfterRender(drawLabels))
     }
     if (typeof opts.onMount === 'function') opts.onMount(glCanvas)
@@ -285,6 +314,45 @@ export function createStageRenderer(opts = {}) {
       const y = e.moveY === null || e.moveY === undefined ? e.baseY : e.baseY + (e.moveY - e.baseY) * t
       e.view.setPose({ x: e.x, y, offset: e.off.x + (e.moveZ || 0) * t, opacity: Math.max(0, Math.min(1, e.op.x)), up: e.up, lay: e.up ? t : 0 })
     }
+  }
+
+  /* 궤도 조작이 허용하는 각의 범위(gfx 카메라의 OrbitControls 설정) */
+  function orbitLimits() {
+    const c = stage.controls
+    return { minTheta: c.minAzimuthAngle, maxTheta: c.maxAzimuthAngle, minPhi: c.minPolarAngle, maxPhi: c.maxPolarAngle }
+  }
+
+  /*
+   * 평면 쪽에서 끈 만큼 높이 배수를 기본값 쪽으로 올리고, 입체 자세를 끈 방향으로 돌린다.
+   * 회전은 궤도 조작의 FLAT_TURN 배다. 방위각은 궤도 조작과 같은 방향이고, 극각은 위로 끌면 위에서 내려다보는 쪽으로 가며 정면(90도)을 넘지 않는다
+   */
+  function dragFromFlat(dx, dy, h) {
+    dragging = true
+    const next = Math.min(Math.max(depth, DRAG_DEPTH_GOAL), depth + Math.hypot(dx, dy) * DRAG_DEPTH_RATE)
+    if (next !== depth) { depth = next; if (typeof opts.onDepth === 'function') opts.onDepth(depth) }
+    const lim = orbitLimits()
+    cam.turn((-2 * Math.PI * dx * FLAT_TURN) / h, (2 * Math.PI * dy * FLAT_TURN) / h, { ...lim, maxPhi: Math.min(lim.maxPhi, Math.PI / 2) })
+    // 이미 입체 자세에 닿아 카메라를 섞지 않는 동안에는 돌린 자세를 바로 놓는다
+    if (tilt >= TILT_DONE && !depthMoving) cam.placePose()
+    stage.invalidate()
+  }
+
+  /*
+   * 끌기를 놓은 뒤: 보이는 판 대부분이 시선과 60도를 넘게 기울어 있으면 가장 가까운 읽기 좋은 궤도 각으로 맞춘다.
+   * 움직임 줄이기 설정이면 움직이지 않고 바로 놓는다
+   */
+  function startSnap() {
+    // 궤도 조작의 감쇠로 남은 회전을 한 번에 적용해 비운다. 남겨 두면 맞춘 뒤에 카메라를 다시 민다
+    const c = stage.controls
+    if (c.enableDamping) { c.enableDamping = false; c.update(); c.enableDamping = true }
+    const normals = []
+    for (const e of views.values()) if (e.op.x >= PICK_OPACITY && e.view.group.visible) normals.push(e.up ? [0, 1, 0] : [0, 0, 1])
+    const [theta, phi] = cam.orbit()
+    const goal = readableOrbit(normals, theta, phi, orbitLimits())
+    if (!goal) return
+    if (prefersReducedMotion()) { cam.setOrbit(...goal); return }
+    snap = createVectorSpring([theta, phi], { w: SNAP_W, zeta: 1, rest: 1e-4 })
+    snap.set(goal)
   }
 
   /* 높이 배수를 목표로 움직이고, 입체 자세가 아니면 평면 자세와 섞어 카메라를 놓는다 */
@@ -528,6 +596,9 @@ export function createStageRenderer(opts = {}) {
         for (const e of views.values()) e.view.setLineResolution(W, H)
       }
       stepDepth(view, dt)
+      // 끌기를 놓은 뒤 카메라가 멈추면 읽기 좋은 각도인지 보고, 맞추는 중이면 한 걸음 옮긴다
+      if (snap) { const going = snap.step(dt); cam.setOrbit(...snap.value); if (!going) snap = null }
+      else if (snapPending && !flatDrag && tilt >= TILT_DONE && !depthMoving && !camMoving) { snapPending = false; startSnap() }
       // 카메라(궤도 조작의 감쇠, 평면-입체 연출)가 지난 draw 뒤로 움직였는지
       const pose = [...stage.camera.position.toArray(), ...stage.controls.target.toArray()]
       camMoving = !lastCam || pose.some((v, i) => Math.abs(v - lastCam[i]) > 1e-5)
@@ -585,7 +656,8 @@ export function createStageRenderer(opts = {}) {
         peek: [...peek],
         labelFade: Math.round(labelFade * 100) / 100,
         depth: r2(shownDepth.x),
-        settled: !!stage && !springs.moving() && !depthMoving && !plateMoving && !camMoving,
+        settled: !!stage && !springs.moving() && !depthMoving && !plateMoving && !camMoving && !snap && !snapPending,
+        orbit: stage ? cam.orbit().map(r2) : null,
         busy: [springs.moving() ? 'nodes' : '', depthMoving ? 'depth' : '', plateMoving ? 'plates' : '', camMoving ? 'camera' : ''].filter(Boolean),
         dom: domInfo(),
       }
