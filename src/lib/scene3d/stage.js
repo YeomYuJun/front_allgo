@@ -1,0 +1,211 @@
+// 무대(stage): 면을 붙인 평면(패널)들을 3차원에 놓고 그리는 three 장면.
+// 패널의 위치와 불투명도는 목표값으로 주고 무대가 매 프레임 다가가게 한다. 바뀐 것이 있을 때만 그린다.
+
+import * as THREE from 'three'
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+import { approach, uvToPx } from './layout3d.js'
+
+const EPS = 1e-3
+// 한 프레임에 dt 로 쓰는 시간의 상한(초). 탭이 가려졌다 돌아올 때 한 번에 뛰지 않게 한다
+const MAX_DT = 0.1
+
+/*
+ * canvas: 그릴 캔버스(호스트 요소의 크기를 따른다). opts: { fov, fitAspect, distance, yaw, pitch, target, maxAzimuth, reducedMotion }
+ * yaw, pitch 는 처음 카메라 방향(라디안). reducedMotion 이면 패널을 보간 없이 바로 옮긴다.
+ */
+export function createStage(canvas, opts = {}) {
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true })
+  renderer.setClearColor(0x000000, 0)
+  const scene = new THREE.Scene()
+  const baseFov = opts.fov ?? 32
+  let fitAspect = opts.fitAspect ?? 1.5
+  const camera = new THREE.PerspectiveCamera(baseFov, 1, 0.1, 100)
+  const distance = opts.distance ?? 6
+  const yaw = opts.yaw ?? -0.62, pitch = opts.pitch ?? 0.3
+  camera.position.set(
+    distance * Math.sin(-yaw) * Math.cos(pitch),
+    distance * Math.sin(pitch),
+    distance * Math.cos(-yaw) * Math.cos(pitch),
+  )
+  const controls = new OrbitControls(camera, canvas)
+  // 카메라가 바라보는 점. 처음 카메라 자리도 이 점을 기준으로 잡는다
+  if (Array.isArray(opts.target)) {
+    controls.target.fromArray(opts.target)
+    camera.position.add(controls.target)
+  }
+  controls.enableDamping = true
+  controls.dampingFactor = 0.12
+  controls.minDistance = distance * 0.35
+  controls.maxDistance = distance * 2.5
+  controls.enablePan = false
+  // 패널의 앞면만 보이게 한다. 뒤로 돌아가면 글자가 좌우로 뒤집혀 읽을 수 없다
+  const spin = opts.maxAzimuth ?? 1.2
+  controls.minAzimuthAngle = -spin
+  controls.maxAzimuthAngle = spin
+  controls.minPolarAngle = Math.PI / 2 - 0.75
+  controls.maxPolarAngle = Math.PI / 2 + 0.75
+
+  const panels = []
+  const afterRender = []
+  const raycaster = new THREE.Raycaster()
+  const maxAniso = renderer.capabilities.getMaxAnisotropy()
+  let W = 0, H = 0
+  let dirty = true, alive = true, raf = null, last = 0
+  let driver = null
+  const reduced = !!opts.reducedMotion
+
+  function resize(force = false) {
+    const w = canvas.clientWidth, h = canvas.clientHeight
+    if (!w || !h || (!force && w === W && h === H)) return
+    W = w; H = h
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
+    renderer.setSize(w, h, false)
+    camera.aspect = w / h
+    // 가로가 좁으면 세로 화각을 넓혀 fitAspect 비율의 화면에서 보이던 가로 범위가 그대로 보이게 한다
+    const widen = Math.max(1, fitAspect / camera.aspect)
+    camera.fov = (Math.atan(Math.tan((baseFov * Math.PI) / 360) * widen) * 360) / Math.PI
+    camera.updateProjectionMatrix()
+    dirty = true
+  }
+
+  /*
+   * 패널을 더한다. texture: 붙일 텍스처, width/height: 장면 단위 크기, flipV: 텍스처의 위아래를 뒤집어 붙일지.
+   * 반환 패널: { mesh, width, height, data, setTarget({ position, rotation, opacity }, immediate) }
+   */
+  function addPanel({ texture, width, height, flipV = false, data = null }) {
+    if (texture.anisotropy !== undefined) texture.anisotropy = Math.min(8, maxAniso)
+    const geometry = new THREE.PlaneGeometry(width, height)
+    if (flipV) {
+      const uv = geometry.attributes.uv
+      for (let i = 0; i < uv.count; i++) uv.setY(i, 1 - uv.getY(i))
+    }
+    const material = new THREE.MeshBasicMaterial({ map: texture, transparent: true, side: THREE.DoubleSide, depthWrite: false })
+    const mesh = new THREE.Mesh(geometry, material)
+    scene.add(mesh)
+    const panel = {
+      mesh, width, height, data,
+      target: { position: [0, 0, 0], rotation: [0, 0, 0], opacity: 1 },
+      setTarget(t, immediate = false) {
+        if (t.position) panel.target.position = t.position.slice()
+        if (t.rotation) panel.target.rotation = t.rotation.slice()
+        if (typeof t.opacity === 'number') panel.target.opacity = t.opacity
+        if (immediate || reduced) settle(panel)
+        dirty = true
+      },
+    }
+    mesh.userData.panel = panel
+    panels.push(panel)
+    dirty = true
+    return panel
+  }
+
+  function removePanel(panel) {
+    const i = panels.indexOf(panel)
+    if (i < 0) return
+    panels.splice(i, 1)
+    scene.remove(panel.mesh)
+    panel.mesh.geometry.dispose()
+    panel.mesh.material.dispose()
+    dirty = true
+  }
+
+  function settle(panel) {
+    panel.mesh.position.fromArray(panel.target.position)
+    panel.mesh.rotation.fromArray(panel.target.rotation)
+    panel.mesh.material.opacity = panel.target.opacity
+  }
+
+  /* 패널들을 목표에 다가가게 한다. 아직 움직이는 패널이 있으면 true */
+  function advance(dt) {
+    let moving = false
+    for (const p of panels) {
+      const m = p.mesh
+      const pos = [m.position.x, m.position.y, m.position.z]
+      const rot = [m.rotation.x, m.rotation.y, m.rotation.z]
+      let far = Math.abs(m.material.opacity - p.target.opacity) > EPS
+      for (let k = 0; k < 3; k++) {
+        if (Math.abs(pos[k] - p.target.position[k]) > EPS || Math.abs(rot[k] - p.target.rotation[k]) > EPS) far = true
+      }
+      if (!far) { settle(p); continue }
+      moving = true
+      m.position.set(...pos.map((v, k) => approach(v, p.target.position[k], dt)))
+      m.rotation.set(...rot.map((v, k) => approach(v, p.target.rotation[k], dt)))
+      m.material.opacity = approach(m.material.opacity, p.target.opacity, dt)
+    }
+    return moving
+  }
+
+  function renderNow() {
+    renderer.render(scene, camera)
+    for (const fn of afterRender) fn()
+  }
+
+  function loop(now) {
+    if (!alive) return
+    raf = requestAnimationFrame(loop)
+    resize()
+    const dt = Math.min(MAX_DT, last ? (now - last) / 1000 : 0)
+    last = now
+    const moved = controls.update()
+    const moving = advance(dt)
+    if (!(dirty || moved || moving)) return
+    dirty = false
+    // 그리기를 대신 맡은 쪽(HTML-in-Canvas 의 paint 이벤트)이 있으면 요청만 하고, 없으면 바로 그린다
+    if (driver) driver()
+    else renderNow()
+  }
+
+  /*
+   * 화면 좌표(clientX, clientY)에 놓인 가장 앞의 패널. 흐리게 그린 패널(불투명도 minOpacity 미만)은 건너뛴다.
+   * 반환: { panel, uv: [u, v], x, y } (x, y 는 패널의 pxWidth x pxHeight 그림 좌표). 없으면 null
+   */
+  function pick(clientX, clientY, { minOpacity = 0.5 } = {}) {
+    const r = canvas.getBoundingClientRect()
+    if (!r.width || !r.height) return null
+    const ndc = new THREE.Vector2(((clientX - r.left) / r.width) * 2 - 1, -(((clientY - r.top) / r.height) * 2 - 1))
+    raycaster.setFromCamera(ndc, camera)
+    const hits = raycaster.intersectObjects(panels.map((p) => p.mesh), false)
+    for (const h of hits) {
+      const panel = h.object.userData.panel
+      if (!panel || !h.uv || panel.mesh.material.opacity < minOpacity) continue
+      const pw = panel.data && panel.data.pxWidth ? panel.data.pxWidth : 1
+      const ph = panel.data && panel.data.pxHeight ? panel.data.pxHeight : 1
+      const [x, y] = uvToPx(h.uv.x, h.uv.y, pw, ph)
+      return { panel, uv: [h.uv.x, h.uv.y], x, y }
+    }
+    return null
+  }
+
+  const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(() => { resize(); dirty = true }) : null
+  if (ro) ro.observe(canvas)
+  resize()
+  raf = requestAnimationFrame(loop)
+
+  return {
+    canvas, renderer, scene, camera, controls, panels,
+    addPanel, removePanel, pick, renderNow,
+    invalidate() { dirty = true },
+    /* 장면의 가로 범위가 다 보이는 화면 비율을 바꾼다(내용의 가로세로 비에 맞춘다) */
+    setFitAspect(v) { if (v > 0 && v !== fitAspect) { fitAspect = v; resize(true) } },
+    /* 카메라가 바라보는 점을 옮긴다. 카메라도 같은 만큼 옮겨 보는 방향과 거리는 그대로 둔다 */
+    lookAt(target) {
+      const next = new THREE.Vector3().fromArray(target)
+      camera.position.add(next.clone().sub(controls.target))
+      controls.target.copy(next)
+      dirty = true
+    },
+    size() { return { W, H } },
+    /* 그린 뒤에 부를 함수(히트 테스트 좌표 맞춤 등) */
+    onAfterRender(fn) { afterRender.push(fn); return () => { const i = afterRender.indexOf(fn); if (i >= 0) afterRender.splice(i, 1) } },
+    /* 그리기를 맡을 함수. null 이면 무대가 직접 그린다 */
+    setDriver(fn) { driver = fn || null; dirty = true },
+    dispose() {
+      alive = false
+      if (raf) cancelAnimationFrame(raf)
+      if (ro) ro.disconnect()
+      controls.dispose()
+      for (const p of panels.slice()) removePanel(p)
+      renderer.dispose()
+    },
+  }
+}
