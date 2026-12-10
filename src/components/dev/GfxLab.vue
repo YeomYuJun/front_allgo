@@ -1,12 +1,16 @@
 <script setup>
 // 개발 전용 gfx 확인 화면. 장면 노드 없이 packages/scenekit/gfx 모듈만으로 그래픽 기본 요소를 하나씩 보인다.
-// 아직 들어오지 않은 모듈은 항목만 두고 대기로 표시한다. 기준 도형(상자 격자)은 이 화면이 three 로 직접 만든다.
+// 아직 들어오지 않은 모듈은 항목만 두고 대기로 표시한다. 기준 도형(상자 격자)의 도형은 이 화면이 three 로 만들고 재질은 gfx 를 쓴다.
 import { ref, shallowRef, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import * as THREE from 'three'
 import { createEngine } from '@allgomath/scenekit/gfx/engine.js'
 import { createOrbitCamera } from '@allgomath/scenekit/gfx/camera.js'
 import { detailLevel, screenLength } from '@allgomath/scenekit/gfx/labels.js'
 import { createLabelLayer, viewProjection } from '@allgomath/scenekit/gfx/labelLayer.js'
+import { createLights } from '@allgomath/scenekit/gfx/lights.js'
+import { createPost, preToneMapped } from '@allgomath/scenekit/gfx/post.js'
+import { matteMaterial, wallMaterial } from '@allgomath/scenekit/gfx/materials.js'
+import { createPicker } from '@allgomath/scenekit/gfx/pick.js'
 
 // 항목과 그 항목을 그리는 gfx 모듈. live 가 아니면 그 모듈을 맡은 작업이 넣은 뒤 이 화면에 붙인다
 const ITEMS = [
@@ -15,10 +19,10 @@ const ITEMS = [
   { id: 'surfaces', title: '면', module: 'gfx/surfaces.js', owner: '배정 없음' },
   { id: 'solids', title: '구·상자', module: 'gfx/solids.js', owner: '선, 입체, 점 작업' },
   { id: 'camera', title: '카메라·화각', module: 'gfx/camera.js', live: true },
-  { id: 'lights', title: '빛·그림자', module: 'gfx/lights.js', owner: '빛, 후처리, 재질 작업' },
-  { id: 'post', title: '후처리', module: 'gfx/post.js', owner: '빛, 후처리, 재질 작업' },
+  { id: 'lights', title: '빛·그림자', module: 'gfx/lights.js, gfx/materials.js', live: true },
+  { id: 'post', title: '후처리', module: 'gfx/post.js, gfx/materials.js', live: true },
   { id: 'labels', title: '글자', module: 'gfx/labels.js, gfx/labelLayer.js', live: true },
-  { id: 'pick', title: '판정', module: 'gfx/pick.js', owner: '스프링, 판정, 글자층 작업' },
+  { id: 'pick', title: '판정', module: 'gfx/pick.js', live: true },
 ]
 
 const q = new URLSearchParams(location.search)
@@ -30,71 +34,125 @@ const fov = ref(32)
 const yaw = ref(-0.62)
 const pitch = ref(0.42)
 const showBounds = ref(true)
+// 빛이 오는 쪽(방위각, 고도, 라디안)
+const sunAz = ref(-0.7)
+const sunEl = ref(0.9)
+const bloomOn = ref(true)
 const engineInfo = shallowRef({})
-const labelInfo = shallowRef({ px: 0, level: 0, placed: 0, total: 0 })
+const labelInfo = shallowRef({ px: 0, level: 0, placed: 0, total: 0, hidden: 0 })
+const pickInfo = shallowRef(null)
 
 // 기준 도형: N x N 상자 격자. 높이는 자리로 정한 값(0..1)이다
 const N = 6
 const CELL = 0.5
+const TOP = 1.6
 const heights = Array.from({ length: N * N }, (_, i) => 0.15 + (((i * 37) % 11) / 10) * 0.85)
+// 상자 색: 낮은 상자에서 높은 상자로 두 색을 섞는다(선형 색)
+const LOW = new THREE.Color('#3a5bd9'), HIGH = new THREE.Color('#e86fb6')
+// 후처리 항목에서 발광하는 상자(높이가 이 값 이상)
+const GLOW_MIN = 0.9
+const BLOOM = { strength: 0.9, radius: 0.12 }
 
 let engine = null
 let cam = null
 let labels = null
+let lights = null
+let post = null
+let picker = null
 let world = null
+let boxes = []
 let boundsHelper = null
 let offAfter = null
+let hovered = null
 let draws = 0
+const mats = { matte: [], glow: null, hover: null }
 
 function buildWorld() {
   const g = new THREE.Group()
   const geo = new THREE.BoxGeometry(CELL * 0.86, 1, CELL * 0.86)
-  // 빛 모듈이 들어오기 전에는 빛과 무관하게 면 방향으로 칠하는 재질을 쓴다
-  const mat = new THREE.MeshNormalMaterial()
+  // wallMaterial 은 정점 색을 쓰므로 흰 정점 색을 단 같은 도형을 따로 둔다
+  const glowGeo = geo.clone()
+  glowGeo.setAttribute('color', new THREE.Float32BufferAttribute(new Array(glowGeo.attributes.position.count * 3).fill(1), 3))
+  mats.glow = wallMaterial({ glow: { color: new THREE.Color('#ffb84a'), intensity: 0.8 } })
+  mats.hover = matteMaterial({ color: new THREE.Color('#ffd36b'), roughness: 0.5 })
+  boxes = []
   for (let i = 0; i < N * N; i++) {
-    const h = heights[i] * 1.6
+    const h = heights[i] * TOP
+    const mat = matteMaterial({ color: LOW.clone().lerp(HIGH, heights[i]), roughness: 0.7 })
+    mats.matte.push(mat)
     const m = new THREE.Mesh(geo, mat)
     m.scale.y = h
     m.position.set(((i % N) - (N - 1) / 2) * CELL, h / 2, (Math.floor(i / N) - (N - 1) / 2) * CELL)
     m.name = `b${i}`
+    m.castShadow = true
+    m.receiveShadow = true
+    m.userData = { index: i, part: 'box', geo, glowGeo }
     g.add(m)
+    boxes.push(m)
   }
-  const grid = new THREE.GridHelper(N * CELL, N, 0x5d6a80, 0x2c3442)
-  g.add(grid)
+  g.add(new THREE.GridHelper(N * CELL, N, 0x5d6a80, 0x2c3442))
   return g
+}
+
+// 항목에 맞춰 상자 재질을 고른다: 후처리 항목은 높은 상자를 발광 재질로, 판정 항목은 포인터 아래 상자를 강조색으로
+function applyMaterials() {
+  for (const m of boxes) {
+    const i = m.userData.index
+    const glow = itemId.value === 'post' && heights[i] >= GLOW_MIN
+    m.geometry = glow ? m.userData.glowGeo : m.userData.geo
+    m.material = glow ? mats.glow : itemId.value === 'pick' && m === hovered ? mats.hover : mats.matte[i]
+  }
+  if (engine) engine.invalidate()
+}
+
+// 캔버스를 지우는 색: 톤 매핑을 거친 뒤 캔버스 바탕색(CSS)이 되는 선형 색
+function applyClearColor() {
+  const m = /rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)/.exec(getComputedStyle(hostRef.value).backgroundColor || '')
+  const srgb = m ? [m[1], m[2], m[3]].map((v) => Number(v) / 255) : [0.063, 0.082, 0.114]
+  const lin = srgb.map((v) => new THREE.Color().setRGB(v, v, v, THREE.SRGBColorSpace).r)
+  const c = preToneMapped(lin)
+  engine.renderer.setClearColor(new THREE.Color(c[0], c[1], c[2]), 1)
+}
+
+function worldBounds() { return new THREE.Box3().setFromObject(world) }
+
+// 광원 방향(방위각, 고도)에서 빛이 오는 쪽 벡터
+function sunDir() {
+  const a = sunAz.value, e = sunEl.value
+  return [Math.sin(a) * Math.cos(e), Math.sin(e), Math.cos(a) * Math.cos(e)]
+}
+
+// 빛 묶음을 지금 방향으로 다시 만든다(방향은 만들 때의 인자다)
+function makeLights() {
+  if (lights) lights.dispose()
+  const d = sunDir()
+  lights = createLights(engine.renderer, engine.scene, {
+    sky: new THREE.Color('#f2f5ff'), groundColor: new THREE.Color('#5d6a80'), hemi: 1.1, sun: 2.3,
+    shadowSize: 2048, shadowBias: -0.0004, normalBias: 0.012, groundShadow: 0.45, gap: 0.02,
+    dirStand: d, dirFloor: d,
+  })
+  lights.fit(worldBounds(), { floor: true })
+  engine.invalidate()
+}
+
+// 그리기: 블룸을 켜면 후처리를 거치고, 끄면 renderer.render 로 그린다. 그림자 맵이 낡았으면 먼저 맞춘다
+function render() {
+  if (lights && lights.dirty()) lights.fit(worldBounds(), { floor: true })
+  if (post && bloomOn.value) post.render()
+  else engine.renderer.render(engine.scene, cam.camera)
 }
 
 // 카메라가 담을 범위(세계 단위)와 그 꼭짓점
 function frameSpec() {
-  const w = N * CELL, top = 1.6
+  const w = N * CELL
   const pts = []
-  for (const x of [-w / 2, w / 2]) for (const y of [0, top]) for (const z of [-w / 2, w / 2]) pts.push([x, y, z])
-  return { width: w, height: top, depth: w / 2, yaw: yaw.value, pitch: pitch.value, margin: 1.12, points: pts, target: [0, top / 2, 0] }
-}
-
-function makeCamera() {
-  if (cam) cam.dispose()
-  cam = createOrbitCamera(engine, { fov: fov.value, yaw: yaw.value, pitch: pitch.value, maxAzimuth: 1.4, maxPolar: 1.2 })
-  // 휠 확대는 OrbitControls 가 이벤트 안에서 바로 반영하므로 change 이벤트로 다시 그리게 한다
-  cam.controls.addEventListener('change', () => engine.invalidate())
-  cam.fit(frameSpec())
+  for (const x of [-w / 2, w / 2]) for (const y of [0, TOP]) for (const z of [-w / 2, w / 2]) pts.push([x, y, z])
+  return { width: w, height: TOP, depth: w / 2, yaw: yaw.value, pitch: pitch.value, margin: 1.12, points: pts, target: [0, TOP / 2, 0] }
 }
 
 function fit() { if (cam) cam.fit(frameSpec()) }
 
-// 엔진이 캔버스 크기를 읽었으면 바로, 아니면 처음 크기를 읽은 뒤에 fn 을 부른다
-function whenSized(fn) {
-  const { W, H } = engine.size()
-  if (W && H) { fn(); return }
-  let done = false
-  const off = engine.onResize(() => {
-    if (done) return
-    done = true
-    queueMicrotask(() => { off(); fn() })
-  })
-}
-
-// 글자: 상자마다 기준점(윗면 가운데)에 높이 값과 이름을 단다. 표시 수준은 칸 한 변의 화면 길이로 정한다
+// 글자: 상자마다 기준점(윗면 가운데)에 높이 값과 이름을 단다. 표시 수준은 칸 한 변의 화면 길이로 정하고, 다른 상자에 가려지면 흐리게 그린다
 function drawLabels() {
   if (!labels || !cam) return
   if (itemId.value !== 'labels') { labels.clear(); return }
@@ -105,14 +163,33 @@ function drawLabels() {
   const level = detailLevel(px, { small: 14, full: 56 })
   const items = []
   if (level > 0) {
-    for (let i = 0; i < N * N; i++) {
-      const m = world.children[i]
+    for (const m of boxes) {
+      const i = m.userData.index
       const v = heights[i].toFixed(2)
-      items.push({ id: m.name, at: [m.position.x, m.scale.y, m.position.z], text: level === 2 ? `${m.name} ${v}` : v, size: 12, priority: heights[i], anchor: 'above' })
+      items.push({ id: m.name, box: m, at: [m.position.x, m.scale.y + 0.02, m.position.z], text: level === 2 ? `${m.name} ${v}` : v, size: 12, priority: heights[i], anchor: 'above' })
     }
   }
-  const placed = labels.draw(items, { matrix, W, H, dpr: Math.min(window.devicePixelRatio || 1, 2) })
-  labelInfo.value = { px: Math.round(px), level, placed: placed.length, total: items.length }
+  let hidden = 0
+  const occluded = (it) => { const h = picker.occluded(cam.camera, it.at, { skip: it.box }); if (h) hidden++; return h }
+  const placed = labels.draw(items, { matrix, W, H, dpr: Math.min(window.devicePixelRatio || 1, 2), occluded })
+  labelInfo.value = { px: Math.round(px), level, placed: placed.length, total: items.length, hidden }
+}
+
+// 판정: 포인터 아래의 물체를 광선 한 번으로 찾는다
+function onPointerMove(e) {
+  if (itemId.value !== 'pick' || !cam || !picker) return
+  const r = canvasRef.value.getBoundingClientRect()
+  const { W, H } = engine.size()
+  const hits = picker.cast(cam.camera, e.clientX - r.left, e.clientY - r.top, W, H)
+  const top = hits[0] || null
+  const next = top ? top.object : null
+  pickInfo.value = top ? { name: top.object.name, part: top.part, uv: top.uv && top.uv.map((v) => Math.round(v * 100) / 100), point: top.point.map((v) => Math.round(v * 100) / 100), distance: Math.round(top.distance * 100) / 100, count: hits.length } : null
+  if (next !== hovered) { hovered = next; applyMaterials() }
+}
+
+function onPointerLeave() {
+  pickInfo.value = null
+  if (hovered) { hovered = null; applyMaterials() }
 }
 
 function readEngine() {
@@ -123,7 +200,7 @@ function readEngine() {
     size: engine.size(),
     pixelStep: engine.pixelStep(),
     draws,
-    fov: c ? Math.round(c.fov * 10) / 10 : null,
+    fov: cam ? cam.fov() : null,
     distance: c ? Math.round(c.position.distanceTo(cam.controls.target) * 100) / 100 : null,
   }
 }
@@ -133,18 +210,30 @@ onMounted(() => {
   engine = createEngine(canvasRef.value)
   world = buildWorld()
   engine.scene.add(world)
-  boundsHelper = new THREE.Box3Helper(new THREE.Box3(new THREE.Vector3(-N * CELL / 2, 0, -N * CELL / 2), new THREE.Vector3(N * CELL / 2, 1.6, N * CELL / 2)), 0xf5c542)
+  boundsHelper = new THREE.Box3Helper(new THREE.Box3(new THREE.Vector3(-N * CELL / 2, 0, -N * CELL / 2), new THREE.Vector3(N * CELL / 2, TOP, N * CELL / 2)), 0xf5c542)
+  boundsHelper.visible = itemId.value === 'camera' && showBounds.value
   engine.scene.add(boundsHelper)
   labels = createLabelLayer(hostRef.value)
+  picker = createPicker()
+  picker.set(boxes)
+  cam = createOrbitCamera(engine, { fov: fov.value, yaw: yaw.value, pitch: pitch.value, maxAzimuth: 1.4, maxPolar: 1.2 })
+  cam.fit(frameSpec())
   offAfter = engine.onAfterRender(() => { draws++; drawLabels() })
-  // fit 은 캔버스 크기가 정해진 뒤에 불러야 처음 방향과 바라보는 점이 맞는다
-  engine.ready.then(() => whenSized(() => { makeCamera(); readEngine() }))
+  engine.ready.then((ok) => {
+    if (!ok) return
+    makeLights()
+    post = createPost(engine.renderer, engine.scene, cam.camera, { exposure: 1, ...BLOOM })
+    applyClearColor()
+    engine.setRender(render)
+    applyMaterials()
+    readEngine()
+  })
   timer = setInterval(readEngine, 300)
   // 확인용: 자동화 도구가 항목을 바꾸고 상태를 읽는다
   window.__gfxLab = {
     engine, camera: () => cam,
     show(id) { itemId.value = id },
-    info: () => ({ item: itemId.value, engine: engineInfo.value, labels: labelInfo.value }),
+    info: () => ({ item: itemId.value, engine: engineInfo.value, labels: labelInfo.value, pick: pickInfo.value, bloom: bloomOn.value, sun: lights ? lights.sun.position.toArray().map((v) => Math.round(v * 100) / 100) : null }),
   }
 })
 
@@ -152,15 +241,19 @@ onBeforeUnmount(() => {
   clearInterval(timer)
   if (offAfter) offAfter()
   if (labels) labels.dispose()
+  if (post) post.dispose()
+  if (lights) lights.dispose()
   if (cam) cam.dispose()
   if (engine) engine.dispose()
   delete window.__gfxLab
 })
 
-watch(fov, () => { if (engine && engine.isReady()) makeCamera() })
+watch(fov, (v) => { if (cam) cam.setFov(v) })
 watch([yaw, pitch], fit)
-watch(showBounds, (v) => { if (boundsHelper) { boundsHelper.visible = v; engine.invalidate() } })
-watch(itemId, () => { if (engine) engine.invalidate() })
+watch([showBounds, itemId], () => { if (boundsHelper) { boundsHelper.visible = itemId.value === 'camera' && showBounds.value; engine.invalidate() } })
+watch(itemId, () => { pickInfo.value = null; hovered = null; applyMaterials() })
+watch([sunAz, sunEl], () => { if (engine && engine.isReady()) makeLights() })
+watch(bloomOn, () => { if (engine) engine.invalidate() })
 </script>
 
 <template>
@@ -177,12 +270,12 @@ watch(itemId, () => { if (engine) engine.invalidate() })
       </nav>
       <div class="gl-stage">
         <div ref="hostRef" class="gl-canvas">
-          <canvas ref="canvasRef"></canvas>
+          <canvas ref="canvasRef" @pointermove="onPointerMove" @pointerleave="onPointerLeave"></canvas>
           <div v-if="!item.live" class="gl-wait">
             <b>{{ item.title }}</b>: <code>{{ item.module }}</code> 이 아직 없습니다. 맡은 작업: {{ item.owner }}. 모듈이 들어오면 이 자리에 붙입니다.
           </div>
         </div>
-        <p class="gl-hint">끌어서 돌리기 · 휠로 확대 · 기준 도형은 빛과 무관한 면 방향 재질(MeshNormalMaterial)로 칠한 상자 {{ N * N }}개</p>
+        <p class="gl-hint">끌어서 돌리기 · 휠로 확대 · 기준 도형은 상자 {{ N * N }}개(matteMaterial), 빛은 gfx/lights.js, 그리기는 gfx/post.js</p>
 
         <div v-if="itemId === 'camera'" class="gl-panel">
           <label>화각 <input v-model.number="fov" type="range" min="12" max="80" step="1" /> {{ fov }}도</label>
@@ -191,11 +284,24 @@ watch(itemId, () => { if (engine) engine.invalidate() })
           <label><input v-model="showBounds" type="checkbox" /> 담을 범위 상자</label>
           <button type="button" @click="fit">범위 맞춤</button>
           <span class="gl-read">카메라 화각 {{ engineInfo.fov }}도 · 바라보는 점까지 {{ engineInfo.distance }}</span>
-          <p class="gl-note">화각을 바꾸면 createOrbitCamera 를 그 화각으로 다시 만들고 fit 을 부른다. fit 이 화각을 처음 값으로 되돌리므로 화각만 바꾸는 함수는 없다.</p>
+        </div>
+        <div v-else-if="itemId === 'lights'" class="gl-panel">
+          <label>빛 방위각 <input v-model.number="sunAz" type="range" min="-3.1" max="3.1" step="0.05" /> {{ sunAz.toFixed(2) }}</label>
+          <label>고도 <input v-model.number="sunEl" type="range" min="0.2" max="1.5" step="0.05" /> {{ sunEl.toFixed(2) }}</label>
+          <p class="gl-note">반구광, 그림자를 만드는 방향광, 그림자만 그리는 바닥면. 방향을 바꾸면 createLights 를 그 방향으로 다시 만들고 fit 으로 그림자 범위를 맞춘다.</p>
+        </div>
+        <div v-else-if="itemId === 'post'" class="gl-panel">
+          <label><input v-model="bloomOn" type="checkbox" /> 블룸</label>
+          <span class="gl-read">높이 {{ GLOW_MIN }} 이상 상자는 wallMaterial 의 glow 로 발광한다. 블룸 원천은 glow 출력뿐이다</span>
+          <p class="gl-note">끄면 renderer.render 로 그린다(톤 매핑은 그대로). WebGL2 백엔드에서도 WebGPURenderer 라 블룸이 붙는다.</p>
         </div>
         <div v-else-if="itemId === 'labels'" class="gl-panel">
-          <span class="gl-read">칸 한 변 {{ labelInfo.px }}px · 표시 수준 {{ labelInfo.level }}(0 글자 없음, 1 값, 2 이름까지) · 놓은 글자 {{ labelInfo.placed }} / {{ labelInfo.total }}</span>
-          <p class="gl-note">확대하거나 멀어지면 표시 수준이 바뀐다. 겹치는 글자는 값이 작은 것부터 뺀다. 가려짐 판정은 gfx/pick.js 가 들어오면 붙인다.</p>
+          <span class="gl-read">칸 한 변 {{ labelInfo.px }}px · 표시 수준 {{ labelInfo.level }}(0 글자 없음, 1 값, 2 이름까지) · 놓은 글자 {{ labelInfo.placed }} / {{ labelInfo.total }} · 가려져 흐린 글자 {{ labelInfo.hidden }}</span>
+          <p class="gl-note">확대하거나 멀어지면 표시 수준이 바뀐다. 겹치는 글자는 값이 작은 것부터 뺀다. 가려짐은 gfx/pick.js 의 occluded 로 판정한다.</p>
+        </div>
+        <div v-else-if="itemId === 'pick'" class="gl-panel">
+          <span class="gl-read" v-if="pickInfo">포인터 아래: {{ pickInfo.name }} · part {{ pickInfo.part }} · uv {{ pickInfo.uv }} · 점 {{ pickInfo.point }} · 거리 {{ pickInfo.distance }} · 광선이 지난 물체 {{ pickInfo.count }}</span>
+          <span class="gl-read" v-else>상자 위에 포인터를 올리면 이름이 나온다</span>
         </div>
       </div>
     </section>
