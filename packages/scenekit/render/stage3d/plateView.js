@@ -153,13 +153,14 @@ export function createPlateView(ctx, { id, line, sheet, face, box }) {
 
   /*
    * x, y: 판 가운데의 세계 좌표. offset: 판의 법선 방향 벌림(선 판은 z, 누운 판은 y).
-   * up 이면 판을 x 축으로 돌려 바닥에 눕힌다
+   * up 이면 판을 x 축으로 돌려 바닥에 눕힌다. lay(0..1)를 주면 up 대신 그 비율만큼 눕힌다(0 은 선 판)
    */
-  function setPose({ x, y, offset = 0, opacity: op = 1, up = false }) {
-    group.rotation.x = up ? -Math.PI / 2 : 0
+  function setPose({ x, y, offset = 0, opacity: op = 1, up = false, lay }) {
+    const a = (typeof lay === 'number' ? lay : up ? 1 : 0) * (Math.PI / 2)
+    group.rotation.x = -a
     group.position.x = x
-    group.position.y = y + (up ? offset : 0)
-    group.position.z = up ? 0 : offset
+    group.position.y = y + offset * Math.sin(a)
+    group.position.z = offset * Math.cos(a)
     opacity = op
     for (const m of Object.values(meshes)) if (m) m.material.opacity = op
     group.visible = op > 0.01

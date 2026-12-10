@@ -84,7 +84,7 @@ export function createKitRenderer() {
  * 설정과 기록에 따라 매 호출 렌더러 하나에 맡기는 렌더러.
  * setting: 'legacy' | 'kit'. 키트로 그리는 기록은 WebGL2 가 되고 mode 가 '3d' 이면 3차원 무대(stage3d/stageRenderer.js)로,
  * 아니면 2차원 캔버스로 그린다. hit, sceneAt 는 키트로 그릴 때만 값을 낸다.
- * opts: { mode: '3d' | '2d'(기본 '3d'), depth: 높이 배수 }
+ * opts: { mode: '3d' | '2d'(기본 '3d'), depth: 높이 배수, onDepth(v): 무대 위 휠로 높이 배수가 바뀌었을 때 }
  */
 export function createAutoRenderer(setting, opts = {}) {
   const kit = createKitRenderer()
@@ -98,7 +98,7 @@ export function createAutoRenderer(setting, opts = {}) {
   const use = (view) => {
     const name = pickRenderer(view && view.input, setting)
     last = name === 'kit' && can3d && mode === '3d' ? 'stage' : name
-    if (last === 'stage' && !stage) stage = createStageRenderer({ depth })
+    if (last === 'stage' && !stage) stage = createStageRenderer({ depth, onDepth: (v) => { depth = v; if (typeof opts.onDepth === 'function') opts.onDepth(v) } })
     showStage(last === 'stage')
     return last === 'stage' ? stage : last === 'kit' ? kit : legacy
   }
@@ -119,7 +119,7 @@ export function createAutoRenderer(setting, opts = {}) {
     setDepth(v) { depth = Math.max(0, Math.min(2, Number(v) || 0)); if (stage) stage.setDepth(depth) },
     resetView() { if (stage) stage.resetView() },
     /* 확인용: 3차원 무대의 카메라와 판 상태. 무대를 쓰지 않으면 null */
-    info() { return stage ? stage.info() : null },
+    info(o) { return stage ? stage.info(o) : null },
     dispose() { if (stage) stage.dispose(); stage = null },
   }
 }

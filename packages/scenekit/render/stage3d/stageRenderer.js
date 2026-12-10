@@ -1,22 +1,21 @@
 // 무대 렌더러(3차원). frameLab 의 renderer 계약 { draw(ctx, view), stat(view) } 에 hit, sceneAt, toCanvas 를 더한 것으로 kitRenderer 와 같은 자리에 쓴다.
 // 장면 노드는 model.js 의 장면 모델이 만든다. 구성 줄마다(축이 셋인 값은 층마다) 판 하나(plateView.js)를 세계 좌표에 놓는다.
-// 재질은 look.js, 카메라 범위는 motion.js 가 맡는다.
+// 노드와 판은 스프링(spring.js)으로 움직이고, 재질은 look.js, 카메라 범위와 평면-입체 연출은 motion.js 가 맡는다.
 // 세계 좌표: 장면 px 에 UNIT 을 곱한다. x 오른쪽, y 위, z 보는 쪽. 평면 구조는 z = 0 의 판 한 장이다.
 
 import * as THREE from 'three'
 import { createSceneModel } from '../model.js'
-import { createTransition } from '../transition.js'
+import { createSprings, advanceSpring } from '../spring.js'
 import { zOrder } from '../draw.js'
 import { contains } from '../hit.js'
 import { prefersReducedMotion } from '../motion.js'
 import { directOn, refsOf, focusSet, applyFocus } from '../../scene/direct.js'
 import { emphasisLift, splitPlates, liftOf } from '../../scene/depth.js'
 import { createStage } from './stage.js'
-import { approach } from './layout3d.js'
 import { signature } from './plateGeometry.js'
 import { createPlateView } from './plateView.js'
 import { createLook } from './look.js'
-import { probeScene, frameBoxes } from './motion.js'
+import { probeScene, frameBoxes, liftScale, gapScale, tiltOf, flatPose, createCameraMotion } from './motion.js'
 
 // 장면 1px 의 세계 길이
 export const UNIT = 0.01
@@ -26,7 +25,14 @@ const PLATE_PAD = 10
 const SHEET_GAP = 0.17, SHEET_GAP_MIN = 28, SHEET_GAP_MAX = 84
 // 포인터로 가리킬 수 있는 판의 불투명도 하한
 const PICK_OPACITY = 0.35
-const EPS = 1e-3
+// 판의 벌림과 불투명도 스프링(각진동수, 감쇠비)
+const PLATE_W = 13, PLATE_ZETA = 1
+// 높이 배수 스프링: 휠과 슬라이더, 처음 열 때
+const DEPTH_W = 13, OPEN_W = 5.5, DEPTH_ZETA = 1
+// 휠 한 단위(deltaY)가 바꾸는 높이 배수와 Ctrl+휠의 확대 비율
+const WHEEL_DEPTH = 0.0011, WHEEL_ZOOM = 0.002
+const DEPTH_MAX = 2
+const TILT_DONE = 0.999
 
 export function supportsStage() {
   if (typeof document === 'undefined' || typeof WebGL2RenderingContext === 'undefined') return false
@@ -34,21 +40,26 @@ export function supportsStage() {
 }
 
 /*
- * opts: { depth(높이 배수, 기본 1), onMount(glCanvas) }
+ * opts: { depth(높이 배수, 기본 1), onMount(glCanvas), onDepth(v)(휠로 높이 배수를 바꿨을 때) }
  * 반환: frameLab renderer + { hit, sceneAt, toCanvas, setDepth, depth, resetView, dispose, is3d }
  */
 export function createStageRenderer(opts = {}) {
   const model = createSceneModel()
-  const tr = createTransition()
+  const springs = createSprings()
   const look = createLook()
-  let stage = null, glCanvas = null, host = null, plateCtx = null
-  let c = null, shown = [], lastShown = null
+  let stage = null, glCanvas = null, host = null, plateCtx = null, cam = null
+  let c = null, shown = []
+  // depth 는 목표 높이 배수, shownDepth 는 지금 보이는 값(스프링)
   let depth = typeof opts.depth === 'number' ? opts.depth : 1
-  let lastDepth = depth
+  const shownDepth = { x: depth, v: 0 }
+  let opening = false, depthMoving = false, tilt = 1, plateMoving = false
+  // 범위를 막 새로 맞췄는지, 평면 쪽 카메라를 놓은 화면 크기
+  let justFramed = false, placedFor = ''
   let layoutKey = null, origin = { x: 0, y: 0 }
   let lastT = 0
   let dragged = false
-  // 판 id -> { view(판 보기), focus, sig, x, baseY, up, offset, opacity, targetZ, targetOpacity, placed }
+  let pointer = null
+  // 판 id -> { view(판 보기), focus, sig, x, baseY, up, off({ x, v }), op({ x, v }), targetZ, targetOpacity, placed }
   const views = new Map()
   // 줄 번호 -> 사용자가 눌러 앞으로 가져온 층 번호
   const peek = new Map()
@@ -74,16 +85,23 @@ export function createStageRenderer(opts = {}) {
     stage = createStage(glCanvas, { reducedMotion: prefersReducedMotion(), maxAzimuth: 1.25, maxPolar: 1.25 })
     stage.controls.enablePan = true
     stage.controls.screenSpacePanning = true
+    // 휠은 높이 배수에 쓰고 확대는 Ctrl+휠로 직접 한다
+    stage.controls.enableZoom = false
+    cam = createCameraMotion(stage)
     plateCtx = { stage, look, unit: UNIT }
-    const on = (el, type, fn) => { el.addEventListener(type, fn); detach.push(() => el.removeEventListener(type, fn)) }
+    // 처음 열면 평면에서 목표 높이까지 한 번 벌어진다
+    if (!prefersReducedMotion()) { shownDepth.x = 0; opening = true }
+    const on = (el, type, fn, o) => { el.addEventListener(type, fn, o); detach.push(() => el.removeEventListener(type, fn, o)) }
     let downAt = null
     on(glCanvas, 'pointerdown', (e) => { downAt = [e.clientX, e.clientY]; dragged = false })
     on(glCanvas, 'pointermove', (e) => {
       if (downAt && Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 4) dragged = true
+      const r = glCanvas.getBoundingClientRect()
+      pointer = [e.clientX - r.left, e.clientY - r.top]
       if (!e.buttons) forward('mousemove', e)
     })
     on(glCanvas, 'pointerup', () => { downAt = null })
-    on(glCanvas, 'pointerleave', (e) => forward('mouseleave', e))
+    on(glCanvas, 'pointerleave', (e) => { pointer = null; forward('mouseleave', e) })
     on(glCanvas, 'click', (e) => {
       if (dragged) return
       // 앞으로 나오지 않은 층을 누르면 그 층을 앞으로 가져온다. 그 밖의 클릭은 원래 캔버스의 것으로 넘긴다
@@ -97,7 +115,23 @@ export function createStageRenderer(opts = {}) {
       forward('click', e)
     })
     on(glCanvas, 'dblclick', () => resetView())
+    on(glCanvas, 'wheel', onWheel, { passive: false })
     if (typeof opts.onMount === 'function') opts.onMount(glCanvas)
+  }
+
+  /* 휠: 높이 배수를 바꾼다. 끝에 닿아 더 바뀌지 않으면 페이지 스크롤로 넘긴다. Ctrl+휠은 입체 자세에서 확대 */
+  function onWheel(e) {
+    if (e.ctrlKey) {
+      e.preventDefault()
+      if (tilt >= TILT_DONE && !depthMoving) cam.dolly(Math.exp(e.deltaY * WHEEL_ZOOM))
+      return
+    }
+    const next = Math.max(0, Math.min(DEPTH_MAX, depth + e.deltaY * WHEEL_DEPTH))
+    if (next === depth) return
+    e.preventDefault()
+    depth = next
+    if (stage) stage.invalidate()
+    if (typeof opts.onDepth === 'function') opts.onDepth(depth)
   }
 
   function focusSheetOf(line) {
@@ -119,7 +153,7 @@ export function createStageRenderer(opts = {}) {
     if (e) { e.view.box = box; return e }
     const view = createPlateView(plateCtx, { id, line: plate.line, sheet: plate.sheet, face: plate.face, box })
     view.setLineResolution(lineRes.x, lineRes.y)
-    e = { view, focus: plate.focus, sig: null, x: 0, baseY: 0, up: false, offset: 0, opacity: 1, targetZ: 0, targetOpacity: 1, placed: false }
+    e = { view, focus: plate.focus, sig: null, x: 0, baseY: 0, up: false, off: { x: 0, v: 0 }, op: { x: 1, v: 0 }, targetZ: 0, targetOpacity: 1, placed: false }
     views.set(id, e)
     return e
   }
@@ -130,11 +164,19 @@ export function createStageRenderer(opts = {}) {
     return null
   }
 
-  function sync(W, H, now) {
+  function sync(W, H, dt) {
     const plates = splitPlates(shown)
-    // 줄마다 그리는 층(ghost 가 아닌 층)
-    const focusOf = new Map()
-    for (const p of plates.values()) if (p.sheet !== null && p.focus) focusOf.set(p.line, p.sheet)
+    const e0 = shownDepth.x
+    const lift = liftScale(e0)
+    // 줄마다 그리는 층(ghost 가 아닌 층)과 층 번호 목록
+    const focusOf = new Map(), sheetsOf = new Map()
+    for (const p of plates.values()) {
+      if (p.sheet === null) continue
+      if (p.focus) focusOf.set(p.line, p.sheet)
+      if (!sheetsOf.has(p.line)) sheetsOf.set(p.line, [])
+      sheetsOf.get(p.line).push(p.sheet)
+    }
+    for (const list of sheetsOf.values()) list.sort((a, b) => a - b)
     const seen = new Set()
     for (const [id, plate] of plates) {
       const box = boxFor(plate, W, H)
@@ -142,8 +184,8 @@ export function createStageRenderer(opts = {}) {
       seen.add(id)
       const e = ensureView(id, plate, box)
       e.focus = plate.focus
-      const sig = signature(plate.nodes) ^ Math.round(depth * 1000)
-      if (sig !== e.sig) { e.sig = sig; e.view.update(plate.nodes, depth); stage.invalidate() }
+      const sig = signature(plate.nodes) ^ Math.round(lift * 1000)
+      if (sig !== e.sig) { e.sig = sig; e.view.update(plate.nodes, lift); stage.invalidate() }
       // 자리: 줄 상자의 가운데. 층은 앞으로 온 층을 z = 0 에 두고 번호 차이만큼 앞뒤로 벌린다
       const cx = (box.x + box.w / 2 - origin.x) * UNIT, cy = (origin.y - box.y - box.h / 2) * UNIT
       // face 가 'up' 이면 판을 바닥에 눕힌다. 그때 층은 위아래로 쌓는다
@@ -151,10 +193,13 @@ export function createStageRenderer(opts = {}) {
       let z = 0, op = 1
       if (plate.sheet !== null) {
         const f = peek.has(plate.line) ? peek.get(plate.line) : focusOf.has(plate.line) ? focusOf.get(plate.line) : plate.sheet
-        const gap = Math.max(SHEET_GAP_MIN, Math.min(SHEET_GAP_MAX, Math.min(box.w, box.h) * SHEET_GAP)) * UNIT * depth
+        const list = sheetsOf.get(plate.line)
+        const u = list.length > 1 ? list.indexOf(plate.sheet) / (list.length - 1) : 1
+        const open = gapScale(e0, u)
+        const gap = Math.max(SHEET_GAP_MIN, Math.min(SHEET_GAP_MAX, Math.min(box.w, box.h) * SHEET_GAP)) * UNIT * open
         const d = plate.sheet - f
         z = d * gap
-        op = d === 0 ? 1 : depth <= 0.05 ? 0 : d > 0 ? 0.05 : Math.max(0.25, 0.78 - 0.07 * (-d - 1))
+        op = d === 0 ? 1 : open <= 0.05 ? 0 : d > 0 ? 0.05 : Math.max(0.25, 0.78 - 0.07 * (-d - 1))
       }
       e.x = cx
       e.baseY = cy
@@ -162,23 +207,48 @@ export function createStageRenderer(opts = {}) {
       e.targetZ = z
       e.targetOpacity = op
       e.view.setRenderOrder(plate.sheet === null ? 0 : plate.sheet * 4)
-      if (!e.placed) { e.placed = true; e.offset = z; e.opacity = op }
+      if (!e.placed) { e.placed = true; e.off = { x: z, v: 0 }; e.op = { x: op, v: 0 } }
     }
     for (const id of [...views.keys()]) if (!seen.has(id)) { removeView(id); stage.invalidate() }
 
-    // 판의 깊이와 불투명도를 목표로 다가가게 한다
-    const dt = Math.min(0.1, lastT ? (now - lastT) / 1000 : 0)
-    lastT = now
+    // 판의 벌림과 불투명도를 스프링으로 목표에 다가가게 한다
     const still = prefersReducedMotion()
+    plateMoving = false
     for (const e of views.values()) {
-      const dz = Math.abs(e.offset - e.targetZ), dop = Math.abs(e.opacity - e.targetOpacity)
-      if (dz > EPS || dop > EPS) {
-        e.offset = still ? e.targetZ : approach(e.offset, e.targetZ, dt)
-        e.opacity = still ? e.targetOpacity : approach(e.opacity, e.targetOpacity, dt)
-        stage.invalidate()
-      } else { e.offset = e.targetZ; e.opacity = e.targetOpacity }
-      e.view.setPose({ x: e.x, y: e.baseY, offset: e.offset, opacity: e.opacity, up: e.up })
+      if (still) { e.off = { x: e.targetZ, v: 0 }; e.op = { x: e.targetOpacity, v: 0 } } else {
+        const a = advanceSpring(e.off, e.targetZ, dt, PLATE_W, PLATE_ZETA)
+        const b = advanceSpring(e.op, e.targetOpacity, dt, PLATE_W, PLATE_ZETA)
+        if (a || b) { plateMoving = true; stage.invalidate() }
+      }
+      // 바닥에 눕는 판은 평면 쪽으로 갈수록 세워 2차원 배치와 같아진다
+      e.view.setPose({ x: e.x, y: e.baseY, offset: e.off.x, opacity: Math.max(0, Math.min(1, e.op.x)), up: e.up, lay: e.up ? tiltOf(e0) : 0 })
     }
+  }
+
+  /* 높이 배수를 목표로 움직이고, 입체 자세가 아니면 평면 자세와 섞어 카메라를 놓는다 */
+  function stepDepth(view, dt) {
+    const prevTilt = tilt
+    if (prefersReducedMotion()) { shownDepth.x = depth; shownDepth.v = 0; depthMoving = false; opening = false } else {
+      depthMoving = advanceSpring(shownDepth, depth, dt, opening ? OPEN_W : DEPTH_W, DEPTH_ZETA)
+      if (!depthMoving) opening = false
+    }
+    if (depthMoving) stage.invalidate()
+    tilt = tiltOf(shownDepth.x)
+    const { W, H } = stage.size()
+    const sized = `${W}x${H}`
+    // 카메라를 다시 놓는 때: 높이 배수가 움직이는 동안, 범위를 새로 맞춘 뒤, 화면 크기가 바뀐 뒤, 입체 자세에 막 닿았을 때
+    const drive = (tilt < TILT_DONE && (depthMoving || justFramed || sized !== placedFor)) || (prevTilt < TILT_DONE && tilt >= TILT_DONE)
+    // 입체 자세에서 벗어나기 시작할 때 사용자가 돌려 둔 카메라를 입체 자세로 기억한다
+    if (drive && prevTilt >= TILT_DONE && !justFramed) cam.capture()
+    justFramed = false
+    stage.controls.enabled = tilt >= TILT_DONE
+    if (!drive) return
+    placedFor = sized
+    const flat = flatPose(stage.camera.fov, model.fitFor(view.W, view.H), view.W, view.H, origin, UNIT)
+    const c2 = stage.controls
+    c2.minDistance = Math.min(c2.minDistance, flat.dist * 0.9)
+    c2.maxDistance = Math.max(c2.maxDistance, flat.dist * 1.1)
+    cam.drive(flat, tilt)
   }
 
   /* 캔버스 좌표 (x, y) 에 놓인 가장 앞의 판과 그 판 그림에서의 자리. 불투명도가 minOpacity 미만인 판은 건너뛴다 */
@@ -189,7 +259,7 @@ export function createStageRenderer(opts = {}) {
     raycaster.setFromCamera(new THREE.Vector2((x / W) * 2 - 1, -((y / H) * 2 - 1)), stage.camera)
     const meshes = []
     for (const e of views.values()) {
-      if (e.opacity < minOpacity) continue
+      if (e.op.x < minOpacity) continue
       meshes.push(...e.view.meshes())
     }
     for (const h of raycaster.intersectObjects(meshes, false)) {
@@ -226,19 +296,28 @@ export function createStageRenderer(opts = {}) {
       const head = Math.min(view.head || 0, c.replay.total)
       if (c !== prev || head !== c.head) peek.clear()
       const now = performance.now()
+      const dt = Math.min(0.1, lastT ? (now - lastT) / 1000 : 0)
+      lastT = now
       const scene = emphasisLift(model.decorated(head, view.W, view.H))
-      const blended = tr.frame({ id: c, head, scene, now, playing: !!view.playing, speed: view.speed || 1, reduced: prefersReducedMotion() })
+      // 여러 칸이 한 번에 바뀌면 포인터 아래 자리에서 먼 칸일수록 늦게 바뀐다
+      let at = null
+      if (pointer && c === prev && head !== c.head) { const got = pickPlate(pointer[0], pointer[1]); if (got) at = [got.x, got.y] }
+      const moved = springs.frame({ id: c, head, scene, now, playing: !!view.playing, speed: view.speed || 1, reduced: prefersReducedMotion(), origin: at })
       c.head = head
       const focus = directOn() && c.record === 'kit' ? focusSet(refsOf(c.comp), c.replay.at(head).touched) : null
-      shown = applyFocus(blended, focus)
+      shown = applyFocus(moved, focus)
 
       const key = `${view.W}x${view.H}`
       if (c !== prev || key !== layoutKey || c.layoutFor !== key) {
         layoutKey = key
         c.layoutFor = key
-        // 깊이가 있는 장면인지는 고른 프레임들에서 본다
-        const probe = probeScene(model, c.replay.total, view.W, view.H, depth)
-        origin = frameBoxes(stage, model.lineBoxes(view.W, view.H).filter(Boolean), view.W, view.H, { ...probe, depth, pad: PLATE_PAD, unit: UNIT })
+        // 깊이가 있는 장면인지는 고른 프레임들에서 본다. 입체 자세는 높이 배수 1 이상의 장면으로 잡는다
+        const hi = Math.max(depth, 1)
+        const probe = probeScene(model, c.replay.total, view.W, view.H, hi)
+        origin = frameBoxes(stage, model.lineBoxes(view.W, view.H).filter(Boolean), view.W, view.H, { ...probe, depth: hi, pad: PLATE_PAD, unit: UNIT })
+        cam.capture()
+        justFramed = true
+        tilt = 1
         for (const e of views.values()) e.sig = null
         stage.renderer.setClearColor(look.clearColor(glCanvas.parentElement), 1)
       }
@@ -247,10 +326,9 @@ export function createStageRenderer(opts = {}) {
         lineRes.set(W, H)
         for (const e of views.values()) e.view.setLineResolution(W, H)
       }
-      if (depth !== lastDepth) { lastDepth = depth; for (const e of views.values()) e.sig = null }
-      if (shown !== lastShown || tr.active(now)) stage.invalidate()
-      lastShown = shown
-      sync(view.W, view.H, now)
+      stepDepth(view, dt)
+      if (springs.moving()) stage.invalidate()
+      sync(view.W, view.H, dt)
     },
 
     stat(view) { return model.stat(view) },
@@ -272,24 +350,35 @@ export function createStageRenderer(opts = {}) {
       return [((p.x + 1) / 2) * W, ((1 - p.y) / 2) * H]
     },
 
-    /* 높이 배수(0 이면 모든 높이와 층 간격이 0 이라 평면으로 보인다) */
-    setDepth(v) { depth = Math.max(0, Math.min(2, Number(v) || 0)); if (stage) stage.invalidate() },
+    /* 높이 배수 목표(0 이면 모든 높이와 층 간격이 0 이라 평면으로 보인다). 보이는 값은 스프링으로 따라간다 */
+    setDepth(v) { depth = Math.max(0, Math.min(DEPTH_MAX, Number(v) || 0)); if (stage) stage.invalidate() },
     depth() { return depth },
     resetView,
     canvas() { return glCanvas },
-    /* 확인용: 지금 놓인 판 수와 떠오른 면이 있는 판 수 */
-    info() {
+    /*
+     * 확인용: 카메라, 판 상태, 움직임이 멈췄는지(settled), 보이는 높이 배수.
+     * o.keys 가 정규식 문자열이면 key 가 맞는 그린 노드의 자리와 높이를 함께 낸다
+     */
+    info(o = {}) {
       const list = [...views.values()]
-      return {
+      const r2 = (v) => Math.round(v * 100) / 100
+      const out = {
         backend: stage ? stage.backend() : null,
-        camera: stage ? stage.camera.position.toArray().map((v) => Math.round(v * 100) / 100) : null,
+        camera: stage ? stage.camera.position.toArray().map(r2) : null,
         target: stage ? stage.controls.target.toArray() : null,
         size: stage ? stage.size() : null,
-        zs: list.map((e) => [e.view.id, Math.round((e.offset || 0) * 100) / 100, Math.round(e.opacity * 100) / 100]),
+        zs: list.map((e) => [e.view.id, r2(e.off.x || 0), r2(e.op.x)]),
         plates: views.size,
         raised: list.filter((e) => e.view.meshes().length > 1).length,
         sheets: list.filter((e) => e.view.sheet !== null).length,
+        depth: r2(shownDepth.x),
+        settled: !!stage && !springs.moving() && !depthMoving && !plateMoving,
       }
+      if (o.keys) {
+        const re = new RegExp(o.keys)
+        out.nodes = shown.filter((n) => re.test(n.key)).map((n) => ({ key: n.key, x: r2(n.x ?? n.cx ?? 0), lift: r2(n.lift || 0), text: n.text, flash: r2(n.flash || 0) }))
+      }
+      return out
     },
 
     dispose() {
@@ -297,7 +386,7 @@ export function createStageRenderer(opts = {}) {
       for (const id of [...views.keys()]) removeView(id)
       if (stage) stage.dispose()
       if (glCanvas && glCanvas.parentElement) glCanvas.parentElement.removeChild(glCanvas)
-      stage = null; glCanvas = null; host = null; plateCtx = null
+      stage = null; glCanvas = null; host = null; plateCtx = null; cam = null
     },
   }
 }

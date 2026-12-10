@@ -143,7 +143,7 @@ function onKey(e) {
 
 onMounted(() => {
   runner = createSandboxRunner()
-  renderer = createAutoRenderer('kit', { mode: mode.value, depth: depth.value })
+  renderer = createAutoRenderer('kit', { mode: mode.value, depth: depth.value, onDepth: (v) => { depth.value = Math.round(v * 100) / 100 } })
   lab = createFrameLab(canvasRef.value, {
     renderer, speed: speed.value, getInput: () => input,
     onStat: (s) => { stat.value = s; playing.value = !!(lab && lab.isPlaying()); current.value = renderer.current() },
@@ -194,7 +194,7 @@ watch(depth, (v) => renderer && renderer.setDepth(v))
           <div v-if="whatIf.state === 'running'" class="sl-wi-badge">다시 실행 중</div>
           <div v-else-if="runFailed" class="sl-wi-badge bad">{{ whatIf.state === 'bad-format' ? '입력 형식 오류' : whatIf.state === 'timeout' ? '시간 초과' : '다시 실행 실패' }} · 이전 기록을 보여 줍니다</div>
         </div>
-        <p class="sl-hint" v-if="current === 'stage'">끌어서 돌리기 · 휠로 확대 · 오른쪽 단추로 옮기기 · 두 번 눌러 처음 방향</p>
+        <p class="sl-hint" v-if="current === 'stage'">끌어서 돌리기 · 휠로 평면과 입체 사이 · Ctrl+휠로 확대 · 오른쪽 단추로 옮기기 · 두 번 눌러 처음 방향</p>
         <p class="sl-hint" v-if="edit">{{ edit.label }}: 판의 칸을 누르면 입력에서 그 칸을 바꾸고 풀이를 다시 돌립니다</p>
         <div class="sl-bar">
           <button type="button" @click="toggle">{{ playing ? '멈춤' : '재생' }}</button>

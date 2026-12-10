@@ -38,6 +38,39 @@ describe('springs', () => {
     expect(out[0].lift).toBeCloseTo(0, 1)
   })
 
+  it('moves swapped cells from each other and lifts one over the other', () => {
+    const s = createSprings()
+    const id = {}
+    const row = (a, b) => [cell(0, { text: a }), cell(1, { text: b })]
+    for (let t = 0; t <= 2000; t += 16) s.frame({ id, head: 0, scene: row('5', '2'), now: t })
+    let crossed = false, out, peak = [0, 0]
+    for (let t = 2016; t <= 4000; t += 16) {
+      out = s.frame({ id, head: 1, scene: row('2', '5'), now: t })
+      if (out[0].x > out[1].x) crossed = true
+      peak = [Math.max(peak[0], out[0].lift), Math.max(peak[1], out[1].lift)]
+    }
+    expect(crossed).toBe(true)
+    expect(out[0].x).toBeCloseTo(0, 1)
+    expect(out[0].flash || 0).toBe(0)
+    // 오른쪽으로 가는 칸(1번 자리로 간 5)이 더 높이 뜬다
+    expect(peak[1]).toBeGreaterThan(peak[0])
+  })
+
+  it('counts numeric text and delays changes by distance from the active cell', () => {
+    const s = createSprings()
+    const id = {}
+    const scene = (a, b, c) => [cell(0, { text: a, tag: 'active' }), cell(1, { text: b }), cell(5, { text: c })]
+    for (let t = 0; t <= 2000; t += 16) s.frame({ id, head: 0, scene: scene('0', '10', '10'), now: t })
+    let out = s.frame({ id, head: 1, scene: scene('0', '20', '30'), now: 2016 })
+    // 가까운 칸이 먼저 바뀌고 먼 칸은 아직 옛 값이다
+    for (let t = 2032; t <= 2160; t += 16) out = s.frame({ id, head: 1, scene: scene('0', '20', '30'), now: t })
+    expect(Number(out[1].text)).toBeGreaterThan(10)
+    expect(out[2].text).toBe('10')
+    for (let t = 2176; t <= 3500; t += 16) out = s.frame({ id, head: 1, scene: scene('0', '20', '30'), now: t })
+    expect(out[1].text).toBe('20')
+    expect(out[2].text).toBe('30')
+  })
+
   it('snaps when motion is reduced', () => {
     const s = createSprings()
     const out = s.frame({ id: {}, scene: [cell(0, { lift: 30 })], now: 0, reduced: true })
