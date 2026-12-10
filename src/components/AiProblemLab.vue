@@ -589,7 +589,11 @@ function panelNo(key) {
   return String(order.indexOf(key) + 1).padStart(2, '0')
 }
 // 오른쪽 열의 순서. 재생할 기록이 있으면 탭 패널이 맨 위라 풀이 코드가 캔버스 옆에 온다
-const sideOrder = computed(() => (canReplay.value ? ['tabs', 'panels'] : ['panels', 'tabs']))
+const sideOrder = computed(() => {
+  if (!canReplay.value) return ['panels', 'tabs']
+  // 크게 보기에서는 탭 패널만 둔다
+  return expanded.value ? ['tabs'] : ['tabs', 'panels']
+})
 const GRADE_LABEL = { FULL: '전체 기록', PARTIAL: '일부 기록', NONE: '코드만' }
 
 onBeforeUnmount(() => {
@@ -1014,7 +1018,8 @@ onBeforeUnmount(() => {
 .ap-meta{display:flex;justify-content:space-between;gap:12px;margin-top:12px;font-size:12px;color:var(--fg-mute);}
 
 .workspace{display:grid;grid-template-columns:1.55fr 1fr;gap:24px;margin-top:30px;align-items:start;}
-.workspace.expanded{grid-template-columns:minmax(0,1fr);}
+/* 크게 보기: 캔버스 열을 넓히고 오른쪽 열에는 탭 패널(코드)만 남긴다 */
+.workspace.expanded{grid-template-columns:minmax(0,1.7fr) minmax(340px,1fr);}
 .main-col{display:flex;flex-direction:column;gap:22px;min-width:0;}
 .controls{display:flex;flex-direction:column;gap:16px;min-width:0;}
 .viewport,.panel{border:1px solid var(--line);border-radius:var(--r-panel);background:var(--panel);overflow:hidden;position:relative;min-width:0;}
@@ -1142,7 +1147,7 @@ onBeforeUnmount(() => {
 :deep(.hint.bad){color:var(--danger);}
 
 @media (max-width:960px){
-  .workspace{grid-template-columns:minmax(0,1fr);}
+  .workspace,.workspace.expanded{grid-template-columns:minmax(0,1fr);}
   .ap-cex{grid-template-columns:minmax(0,1fr);}
 }
 @media (max-width:760px){
