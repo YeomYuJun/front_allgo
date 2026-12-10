@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { runKitGate } from '../kitGate.js'
 import { fakeRun } from './fakeSandbox.js'
-import { createKitRenderer } from '../../viz/kitRenderer.js'
+import { createKitRenderer } from '@allgomath/scenekit/render/kitRenderer.js'
 
 /* 게이트를 통과한 봉투를 키트 렌더러로 프레임마다 장면으로 만든다. 반환: 프레임별 노드 배열 */
 function scenes(g, composition) {

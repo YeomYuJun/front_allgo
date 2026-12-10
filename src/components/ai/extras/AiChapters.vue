@@ -2,7 +2,7 @@
 // 장 목록. 연출 설정(VITE_AI_DIRECT, 개발 서버는 ?direct=on)이 켜진 키트 기록에서 구성 notes 마다 장을 나눠 보인다.
 // 장은 지금 재생 중인 봉투(envelope, 직접 입력 재생 포함)로 계산한다. 장을 누르면 그 장의 첫 프레임으로 옮긴다. "장마다 멈춤" 이 켜져 있으면 재생 중 장 경계에서 멈춘다.
 import { computed, ref, watch } from 'vue'
-import { chapters, directOn } from '../../../lib/viz/direct.js'
+import { chapters, directOn } from '@allgomath/scenekit/scene/direct.js'
 
 const props = defineProps({
   S: { type: Object, required: true },

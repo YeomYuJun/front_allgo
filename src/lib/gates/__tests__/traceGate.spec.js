@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { runTraceGate, tracerPrelude, stripModule, observeSamples, repairDetail, failureCodeOf } from '../traceGate.js'
-import { shapeOfValue } from '../../tracer/observe.js'
+import { shapeOfValue } from '@allgomath/scenekit/trace/observe.js'
 import { runFormatGate } from '../formatGate.js'
 import { runSolutionGate } from '../solutionGate.js'
 import { DEMO } from '../../../services/aiFake.js'

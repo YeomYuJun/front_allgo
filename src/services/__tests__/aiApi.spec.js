@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { createAiApi, pollJob, gateSignals, AiApiError, usableArtifacts } from '../aiApi.js'
-import { setCustomSetting } from '../../lib/viz/customSetting.js'
+import { setCustomSetting } from '../../lib/customSetting.js'
 
 function recorder(responses) {
   const calls = []

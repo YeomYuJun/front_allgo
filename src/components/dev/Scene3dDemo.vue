@@ -2,10 +2,10 @@
 // 개발 전용 3차원 장면 확인 화면. 3차원 DP 표의 층마다 키트 격자를 면으로 그려 깊이 방향으로 쌓는다.
 // HTML-in-Canvas 를 지원하는 브라우저에서는 코드 패널(DOM)을 같은 장면의 패널로 그리고, 아니면 옆에 보통 DOM 으로 둔다.
 import { ref, computed, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
-import { createStage } from '../../lib/scene3d/stage.js'
-import { createKitSurface, valuesOf } from '../../lib/scene3d/kitSurface.js'
-import { stackLayout } from '../../lib/scene3d/layout3d.js'
-import { supportsHtmlInCanvas, createHtmlPanel } from '../../lib/scene3d/htmlPanel.js'
+import { createStage } from '@allgomath/scenekit/render/stage3d/stage.js'
+import { createKitSurface, valuesOf } from '@allgomath/scenekit/render/stage3d/kitSurface.js'
+import { stackLayout } from '@allgomath/scenekit/render/stage3d/layout3d.js'
+import { supportsHtmlInCanvas, createHtmlPanel } from '@allgomath/scenekit/render/stage3d/htmlPanel.js'
 import { prefersReducedMotion } from '../../lib/motion.js'
 import demo, { CODE } from './scene3d/lcs3.js'
 

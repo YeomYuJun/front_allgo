@@ -3,13 +3,13 @@
 // 프레임이 없거나 규모 한도 또는 뷰 선언 크기 한도를 넘은 예제는 빼고 남은 예제로 판정한다.
 // run(lang, { code, stdin, timeoutMs, seed, prelude }) 는 sandbox 실행 함수다(host.js 의 createSandboxRunner).
 
-import schemaSrc from '../tracer/schema.js?raw'
-import stateSrc from '../tracer/state.js?raw'
-import runtimeSrc from '../tracer/runtime.js?raw'
-import observeSrc from '../tracer/observe.js?raw'
-import { instrument, observeCode } from '../tracer/insert.js'
-import { validateTrace, LIMITS, FATAL_CODES } from '../tracer/schema.js'
-import { OBSERVE_LIMITS } from '../tracer/observe.js'
+import schemaSrc from '@allgomath/scenekit/trace/schema.js?raw'
+import stateSrc from '@allgomath/scenekit/trace/state.js?raw'
+import runtimeSrc from '@allgomath/scenekit/trace/runtime.js?raw'
+import observeSrc from '@allgomath/scenekit/trace/observe.js?raw'
+import { instrument, observeCode } from '@allgomath/scenekit/trace/insert.js'
+import { validateTrace, LIMITS, FATAL_CODES } from '@allgomath/scenekit/trace/schema.js'
+import { OBSERVE_LIMITS } from '@allgomath/scenekit/trace/observe.js'
 import { EXAMPLE_TIMEOUT_MS } from './solutionGate.js'
 
 export const TARGET_FRAMES = 1500

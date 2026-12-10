@@ -3,7 +3,7 @@
 // 기록의 실제 변화와 대조한다. 키트 렌더러로 그릴 때만 동작한다(기존 렌더러는 hit, sceneAt 이 없다). 모델 호출이 없다.
 import { ref, reactive, computed, watch, onBeforeUnmount } from 'vue'
 import AppButton from '../../ui/AppButton.vue'
-import { findCandidates, nextCandidate, isAnswer, srcLabel } from '../../../lib/viz/predict.js'
+import { findCandidates, nextCandidate, isAnswer, srcLabel } from '@allgomath/scenekit/scene/predict.js'
 
 const props = defineProps({
   S: { type: Object, required: true },

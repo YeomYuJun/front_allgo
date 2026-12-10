@@ -4,14 +4,14 @@ import { createSandboxRunner, consumeAbnormalExit } from '../lib/sandbox/host.js
 import { runFormatGate, runConstraintCheck } from '../lib/gates/formatGate.js'
 import { runSolutionGate, parseJs, compareOutput, judgeOutputs, maxRunTimeout, EXAMPLE_TIMEOUT_MS } from '../lib/gates/solutionGate.js'
 import { runTraceGate, tracerPrelude, observeSamples, repairDetail, failureCodeOf, categoriesOf } from '../lib/gates/traceGate.js'
-import { validateTrace, FATAL_CODES } from '../lib/tracer/schema.js'
+import { validateTrace, FATAL_CODES } from '@allgomath/scenekit/trace/schema.js'
 import { runTranslationGate } from '../lib/gates/translationGate.js'
 import { runKitGate } from '../lib/gates/kitGate.js'
 import { splitNotShown, kitGrade } from '../lib/evalClassify.js'
 import { runMistakeGate } from '../lib/gates/mistakeGate.js'
-import { attachCustomScenes } from '../lib/viz/custom.js'
-import { parseLine } from '../lib/viz/compose.js'
-import { getComponent } from '../lib/viz/registry.js'
+import { attachCustomScenes } from '@allgomath/scenekit/scene/custom.js'
+import { parseLine } from '@allgomath/scenekit/scene/compose.js'
+import { getComponent } from '@allgomath/scenekit/scene/registry.js'
 
 // AI Problem Lab 단계 상태기(docs/10 2절). 서버에는 단계 요청과 작업 조회만 하고,
 // 게이트 A~D 는 브라우저 sandbox 에서 돌린다. 화면은 state 만 읽는다.

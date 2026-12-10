@@ -6,8 +6,8 @@ import { createAiApi, pollJob, AiApiError } from '../src/services/aiApi.js'
 import { createSandboxRunner } from '../src/lib/sandbox/host.js'
 // 옛 코드(기준선)에도 복사해 쓰므로 새 export 는 namespace 로 받아 없으면 대체 경로를 쓴다
 import * as traceGateMod from '../src/lib/gates/traceGate.js'
-import { initStates, applyFrame } from '../src/lib/tracer/state.js'
-import { buildViewDecl, mergeViewDecl, shapeOf } from '../src/lib/tracer/schema.js'
+import { initStates, applyFrame } from '@allgomath/scenekit/trace/state.js'
+import { buildViewDecl, mergeViewDecl, shapeOf } from '@allgomath/scenekit/trace/schema.js'
 
 const api = createAiApi()
 const runner = createSandboxRunner()

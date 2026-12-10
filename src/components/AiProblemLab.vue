@@ -13,7 +13,7 @@ import { useAiPipeline, MAX_REPAIRS, KEEP_RESULTS, CUSTOM_INPUT_MAX } from '../c
 import { useLabHotkeys } from '../composables/useLabHotkeys.js'
 import { aiApi, createAiApi } from '../services/aiApi.js'
 import { createFrameLab } from '../lib/frameLab.js'
-import { createAutoRenderer, rendererSetting } from '../lib/viz/kitRenderer.js'
+import { createAutoRenderer, rendererSetting } from '@allgomath/scenekit/render/kitRenderer.js'
 import AiExtras from './ai/AiExtras.vue'
 import { createTurnstileWidget } from '../lib/turnstile.js'
 

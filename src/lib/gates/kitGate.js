@@ -4,17 +4,18 @@
 // 규모 한도, REC_TOO_LARGE, tree 뷰 선언 크기 한도를 넘은 예제와 프레임이 없는 예제는 빼고 남은 예제로 판정한다.
 // 통과하면 불변식(claims)을 예제와 무작위 입력으로 따로 실행해 거른다. 그 결과는 판정에 쓰지 않는다.
 
-import { instrument } from '../tracer/insert.js'
-import { validateTrace, LIMITS, FATAL_CODES } from '../tracer/schema.js'
-import { createReplay } from '../tracer/replay.js'
+import { instrument } from '@allgomath/scenekit/trace/insert.js'
+import { validateTrace, LIMITS, FATAL_CODES } from '@allgomath/scenekit/trace/schema.js'
+import { createReplay } from '@allgomath/scenekit/trace/replay.js'
 import { EXAMPLE_TIMEOUT_MS } from './solutionGate.js'
 import {
   tracerPrelude, categoriesOf, clip, onlyShapeTooLarge,
   INSERT_CHECK, TARGET_FRAMES, REPAIR_VIOLATIONS,
 } from './traceGate.js'
-import { checkComposition, bindLines, recNamesOf, treeViewsOf } from '../viz/compose.js'
-import { checkClaims } from '../viz/claims.js'
-import { customEnabled, customLookup, buildCustomScenes } from '../viz/custom.js'
+import { checkComposition, bindLines, recNamesOf, treeViewsOf } from '@allgomath/scenekit/scene/compose.js'
+import { checkClaims } from './claims.js'
+import { customLookup, buildCustomScenes } from '@allgomath/scenekit/scene/custom.js'
+import { customEnabled } from '../customSetting.js'
 
 // 키트 모드 삽입 위반의 검사 이름. 기존 대응표에 rec 형식 위반을 더한다
 export const KIT_INSERT_CHECK = { ...INSERT_CHECK, REC_FORM: 'callForm', REC_NONE: 'callForm' }

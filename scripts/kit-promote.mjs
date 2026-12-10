@@ -1,6 +1,6 @@
 // 모델이 쓴 구성 요소(custom)의 승격 초안 도구. 평가 결과 폴더의 results.json 에서 문제 id 의 최종 구성이 쓴 custom 하나를 찾아
 // <결과 폴더>/promote/<name>.js(구성 요소 틀에 모델 코드를 옮긴 초안)와 <name>.spec.js(테스트 초안)를 쓴다.
-// 저장소의 src/lib/viz/components/ 로 옮기는 것은 사람이 검토한 뒤 한다. Claude API 를 부르지 않는다.
+// 저장소의 packages/scenekit/scene/components/ 로 옮기는 것은 사람이 검토한 뒤 한다. Claude API 를 부르지 않는다.
 // 사용법: node scripts/kit-promote.mjs <결과 폴더> <문제 id> <name>
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -30,13 +30,13 @@ const comment = (s) => String(s || '').replace(/\s+/g, ' ').replace(/\*\//g, '* 
 /* 구성 요소 초안(계약 4의 틀). 모델 코드는 draw(value, box) 의 본문으로 그대로 옮긴다 */
 export function componentDraft({ id, name, code, why, scene }) {
   const indented = code.split('\n').map((l) => `  ${l}`).join('\n')
-  return `// 승격 초안: 평가 문제 ${comment(id)} 의 custom 구성 요소 '${name}'. 검토한 뒤 src/lib/viz/components/${name}.js 로 옮긴다.
+  return `// 승격 초안: 평가 문제 ${comment(id)} 의 custom 구성 요소 '${name}'. 검토한 뒤 packages/scenekit/scene/components/${name}.js 로 옮긴다.
 // 모델이 적은 이유: ${comment(why)}
 // 원래 구성 줄: ${comment((scene || []).join(' / ')) || '-'}
 // 검토할 것: legacyType, 옵션(공통 옵션을 받을지), 색 이름, key 의 안정성, 노드 수, 빈 값 처리.
 
 import { titleNodes } from '../common.js'
-import { TITLE_H } from '../../traceViews/style.js'
+import { TITLE_H } from '../text.js'
 
 /* 모델이 쓴 코드. value 는 { kind, value }, box 는 제목 아래 영역 { x, y, w, h }. 노드 배열을 돌려준다 */
 function draw(value, box) {
@@ -69,14 +69,14 @@ export default {
 `
 }
 
-/* 테스트 초안. src/lib/viz/components/__tests__/ 에 둘 때의 상대 경로로 import 한다 */
+/* 테스트 초안. packages/scenekit/scene/components/__tests__/ 에 둘 때의 상대 경로로 import 한다 */
 export function specDraft({ name }) {
-  return `// 승격 초안 ${name} 의 테스트. 검토한 뒤 src/lib/viz/components/__tests__/${name}.spec.js 로 옮긴다.
+  return `// 승격 초안 ${name} 의 테스트. 검토한 뒤 packages/scenekit/scene/components/__tests__/${name}.spec.js 로 옮긴다.
 // VALUE 에 평가 결과의 기록 값({ kind, value })을 넣으면 노드 검사가 돈다.
 
 import { describe, it, expect } from 'vitest'
 import comp from '../${name}.js'
-import { checkScene } from '../../core/node.js'
+import { checkScene } from '../../node.js'
 import { makeEnv } from '../../registry.js'
 
 const VALUE = null

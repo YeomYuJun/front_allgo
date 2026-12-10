@@ -3,12 +3,12 @@
 import { ref, shallowRef, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { createFrameLab } from '../../lib/frameLab.js'
 import { prefersReducedMotion } from '../../lib/motion.js'
-import { getComponent, makeReader, makeEnv } from '../../lib/viz/registry.js'
-import { buildScene } from '../../lib/viz/layout.js'
-import { createTransition } from '../../lib/viz/core/transition.js'
-import { drawScene } from '../../lib/viz/core/draw.js'
-import { checkScene } from '../../lib/viz/core/node.js'
-import { hitSrc } from '../../lib/viz/core/hit.js'
+import { getComponent, makeReader, makeEnv } from '@allgomath/scenekit/scene/registry.js'
+import { buildScene } from '@allgomath/scenekit/scene/layout.js'
+import { createTransition } from '@allgomath/scenekit/render/transition.js'
+import { drawScene } from '@allgomath/scenekit/render/draw.js'
+import { checkScene } from '@allgomath/scenekit/scene/node.js'
+import { hitSrc } from '@allgomath/scenekit/render/hit.js'
 
 const mods = import.meta.glob('./demos/*.js', { eager: true })
 const DEMOS = Object.values(mods).flatMap((m) => m.default)

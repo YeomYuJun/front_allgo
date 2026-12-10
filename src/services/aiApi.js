@@ -1,5 +1,5 @@
 import axios from 'axios'
-import { customEnabled } from '../lib/viz/customSetting.js'
+import { customEnabled } from '../lib/customSetting.js'
 
 // AI Problem Lab 서버(allgomath-ai, /api/ai/**) 호출 래퍼. 계약은 allgomath-ai/README.md 의 API 절.
 // 상대 경로 /api/ai 를 쓰는 전용 인스턴스다. 개발 서버는 이 경로를 :8081 로 프록시한다.

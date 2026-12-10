@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import nodePath from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 
@@ -93,9 +94,13 @@ function sandboxBuildCheck() {
   }
 }
 
+// 시각화 패키지. 저장소 안의 packages/scenekit 를 패키지 이름으로 가져온다
+const SCENEKIT = fileURLToPath(new URL('./packages/scenekit', import.meta.url))
+
 // https://vitejs.dev/config/
 export default defineConfig({
   plugins: [vue(), sandboxHeaders(), sandboxBuildCheck()],
+  resolve: { alias: { '@allgomath/scenekit': SCENEKIT } },
   server: {
     port: 5173,
     proxy: {

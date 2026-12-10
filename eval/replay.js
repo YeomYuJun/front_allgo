@@ -6,10 +6,14 @@ import '../src/assets/css/fonts.css'
 import { createSandboxRunner } from '../src/lib/sandbox/host.js'
 import { runTraceGate } from '../src/lib/gates/traceGate.js'
 import { runKitGate } from '../src/lib/gates/kitGate.js'
-import { createGenericRenderer } from '../src/lib/traceViews/genericRenderer.js'
-import { createKitRenderer } from '../src/lib/viz/kitRenderer.js'
-import { sceneMetrics } from '../src/lib/viz/core/metrics.js'
+import { createGenericRenderer } from '@allgomath/scenekit/render/legacy/genericRenderer.js'
+import { createKitRenderer } from '@allgomath/scenekit/render/kitRenderer.js'
+import { sceneMetrics } from '@allgomath/scenekit/render/metrics.js'
 import { bg } from '../src/lib/theme.js'
+import { setDirect, directSetting } from '@allgomath/scenekit/scene/direct.js'
+
+// 연출 설정은 주소의 ?direct= 로 받는다
+setDirect(directSetting(import.meta.env.VITE_AI_DIRECT, location.search, true) === 'on')
 
 const runner = createSandboxRunner()
 
