@@ -3,6 +3,7 @@ import { accentHex, bg } from '../lib/theme.js'
 import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import * as THREE from 'three'
+import { setLinePoints } from '../three/linePoints.js'
 import AlgorithmLayout from './ui/AlgorithmLayout.vue'
 import AlgoViewport from './ui/AlgoViewport.vue'
 import ControlPanel from './ui/ControlPanel.vue'
@@ -94,7 +95,7 @@ function initialPair() {
 function world(p) { return [p[0] * SCALE, PIVOT_Y + p[1] * SCALE] }
 
 function setArm(line, pts) {
-  line.geometry.setFromPoints(pts.map((p) => new THREE.Vector3(p[0], p[1], 0)))
+  setLinePoints(line, pts.map((p) => new THREE.Vector3(p[0], p[1], 0)))
 }
 
 function pushTrail(arr, x, y) {

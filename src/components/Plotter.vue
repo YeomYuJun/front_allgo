@@ -2,6 +2,7 @@
 import { accentHex, bg } from '../lib/theme.js'
 import { ref, computed, watch } from 'vue'
 import * as THREE from 'three'
+import { setLinePoints } from '../three/linePoints.js'
 import AlgorithmLayout from './ui/AlgorithmLayout.vue'
 import AlgoViewport from './ui/AlgoViewport.vue'
 import ControlPanel from './ui/ControlPanel.vue'
@@ -183,10 +184,10 @@ async function previewNow() {
     animating = false
     shown = descentPath.length
     const pts = descentPath.map(pathPoint)
-    previewLine.geometry.setFromPoints(pts)
+    setLinePoints(previewLine, pts)
     previewLine.computeLineDistances()
     previewLine.visible = true
-    pathLine.geometry.setFromPoints([])
+    setLinePoints(pathLine, [])
     headMarker.visible = false
     startMarker.position.copy(pts[0])
     startMarker.visible = true
@@ -231,7 +232,7 @@ function update() {
   const pts = []
   for (let i = 0; i < drawn; i++) pts.push(pathPoint(descentPath[i]))
   if (pts.length) {
-    pathLine.geometry.setFromPoints(pts)
+    setLinePoints(pathLine, pts)
     headMarker.position.copy(pts[pts.length - 1]); headMarker.visible = true
     startMarker.position.copy(pathPoint(descentPath[0])); startMarker.visible = true
   }
@@ -248,7 +249,7 @@ async function animateDescent() {
   if (!descentPath) await previewNow()
   if (!descentPath) return
   previewLine.visible = false
-  pathLine.geometry.setFromPoints([])
+  setLinePoints(pathLine, [])
   shown = 0
   animating = true
 }
@@ -260,7 +261,7 @@ function resetDescent() {
   animating = false
   shown = 0
   previewStatus.value = null
-  if (pathLine) pathLine.geometry.setFromPoints([])
+  if (pathLine) setLinePoints(pathLine, [])
   if (previewLine) previewLine.visible = false
   if (startMarker) startMarker.visible = false
   if (headMarker) headMarker.visible = false

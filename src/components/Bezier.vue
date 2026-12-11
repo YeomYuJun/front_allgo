@@ -2,6 +2,7 @@
 import { accentHex, bg } from '../lib/theme.js'
 import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import * as THREE from 'three'
+import { setLinePoints } from '../three/linePoints.js'
 import AlgorithmLayout from './ui/AlgorithmLayout.vue'
 import AlgoViewport from './ui/AlgoViewport.vue'
 import ControlPanel from './ui/ControlPanel.vue'
@@ -99,7 +100,7 @@ async function recompute() {
   computing = true
   try {
     const res = await compute({ controlPoints: cp, samples: SAMPLES })
-    curveLine.geometry.setFromPoints(res.curve.map((p) => vec(p)))
+    setLinePoints(curveLine, res.curve.map((p) => vec(p)))
     degreeText.value = String(res.degree)
     lengthText.value = curveLength(res.curve).toFixed(2)
   } catch (e) {
@@ -128,7 +129,7 @@ function update() {
     const idx = i + 1
     if (showCast.value && idx <= layers.length - 2) {
       castLayers[i].visible = true
-      castLayers[i].geometry.setFromPoints(layers[idx].map((p) => vec(p)))
+      setLinePoints(castLayers[i], layers[idx].map((p) => vec(p)))
       castLayers[i].material.opacity = 0.2 + (idx / layers.length) * 0.5
     } else {
       castLayers[i].visible = false
@@ -138,7 +139,7 @@ function update() {
   const [tx, ty] = world(tip)
   pen.position.set(tx, ty, 0.02)
   penGlow.position.set(tx, ty, 0.02)
-  polyLine.geometry.setFromPoints(cp.map((p) => vec(p)))
+  setLinePoints(polyLine, cp.map((p) => vec(p)))
   renderCtrlPoints()
   tText.value = t.value.toFixed(2)
 }

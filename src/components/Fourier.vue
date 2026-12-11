@@ -2,6 +2,7 @@
 import { accentHex, bg } from '../lib/theme.js'
 import { ref, computed, watch } from 'vue'
 import * as THREE from 'three'
+import { setLinePoints } from '../three/linePoints.js'
 import AlgorithmLayout from './ui/AlgorithmLayout.vue'
 import AlgoViewport from './ui/AlgoViewport.vue'
 import ControlPanel from './ui/ControlPanel.vue'
@@ -129,7 +130,7 @@ function update() {
     y -= SCALE * harmonics[k].a * Math.sin(harmonics[k].n * t)
     chain.push(new THREE.Vector3(x, y, 0))
   }
-  chainLine.geometry.setFromPoints(chain)
+  setLinePoints(chainLine, chain)
   pen.position.set(x, y, 0)
   penGlow.position.set(x, y, 0)
 
@@ -142,9 +143,9 @@ function update() {
     recon.push(new THREE.Vector3(wx, waveBuf[i], 0))
     target.push(new THREE.Vector3(wx, -idealWave(wave.value, t - i * dt) * SCALE, 0))
   }
-  reconLine.geometry.setFromPoints(recon)
-  targetLine.geometry.setFromPoints(target)
-  connectorLine.geometry.setFromPoints([new THREE.Vector3(x, y, 0), new THREE.Vector3(WAVE_X0, waveBuf[0], 0)])
+  setLinePoints(reconLine, recon)
+  setLinePoints(targetLine, target)
+  setLinePoints(connectorLine, [new THREE.Vector3(x, y, 0), new THREE.Vector3(WAVE_X0, waveBuf[0], 0)])
 }
 
 // R: 위상과 그려 둔 파형을 처음으로 되돌린다. 재생 상태가 없어 Space 는 넘기지 않는다.

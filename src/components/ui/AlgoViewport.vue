@@ -21,6 +21,8 @@ onMounted(() => {
   try {
     if (!localStorage.getItem(hintKey())) showHint.value = true
   } catch { /* storage unavailable: skip hint */ }
+  // 누르지 않아도 8초 뒤에는 안내를 걷어 그림을 가리지 않게 한다
+  if (showHint.value) setTimeout(() => { showHint.value = false }, 8000)
 })
 
 function dismissHint() {

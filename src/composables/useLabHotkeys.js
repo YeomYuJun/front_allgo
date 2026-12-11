@@ -14,7 +14,9 @@ export function useLabHotkeys({ onPlayPause, onReset, onStepBack, onStepForward 
 
   function onKeyDown(e) {
     if (isTyping(e) || e.metaKey || e.ctrlKey || e.altKey) return
-    if (e.code === 'Space' && onPlayPause) { e.preventDefault(); onPlayPause() }
+    // 버튼이나 링크에 포커스가 있으면 Space 는 그 요소를 누르는 키로 남긴다
+    const onControl = !!e.target?.closest?.('button, a, [role="tab"], [role="switch"]')
+    if (e.code === 'Space' && onPlayPause) { if (onControl) return; e.preventDefault(); onPlayPause() }
     else if (e.code === 'KeyR' && onReset) { e.preventDefault(); onReset() }
     else if (e.code === 'ArrowLeft' && onStepBack) { e.preventDefault(); onStepBack() }
     else if (e.code === 'ArrowRight' && onStepForward) { e.preventDefault(); onStepForward() }
