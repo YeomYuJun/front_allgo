@@ -14,7 +14,7 @@ const props = defineProps({
 })
 
 // 그림의 좌표는 화면 px 와 같다. W 는 패널 폭을 따라가 좁은 화면에서도 글자 크기가 그대로다
-const W = ref(440), H = 208, PAD_L = 48, PAD_B = 48, PAD_T = 12, PAD_R = 12
+const W = ref(440), H = 208, PAD_L = 48, PAD_B = 48, PAD_T = 12, PAD_R = 20
 const chartRef = ref(null)
 let watcher = null
 watch(chartRef, (el) => {
@@ -40,9 +40,12 @@ const FAIL_TEXT = {
 }
 
 const STOP_TEXT = {
-  timeout: '다음 크기에서 시간 제한을 넘어 멈췄습니다.',
-  limit: '횟수가 측정 한도를 넘어 멈췄습니다.',
-  generate: '문제 분석 결과로 더 큰 입력을 만들지 못해 멈췄습니다.',
+  enough: '늘어나는 정도가 일정해져 여기까지 쟀습니다.',
+  timeout: '다음 크기에서 시간 제한을 넘어 여기까지 쟀습니다.',
+  limit: '횟수가 측정 한도를 넘어 여기까지 쟀습니다.',
+  generate: '문제 분석 결과로 더 큰 입력을 만들지 못해 여기까지 쟀습니다.',
+  run: '다음 크기에서는 풀이가 끝까지 실행되지 않아 여기까지 쟀습니다.',
+  output: '다음 크기에서는 횟수를 세는 코드를 넣은 뒤 출력이 달라져 여기까지 쟀습니다.',
 }
 
 async function measure() {
@@ -98,10 +101,16 @@ function tickText(v) {
   return e <= 3 ? String(v) : `1e${e}`
 }
 
-const exponentText = computed(() => {
+/* 잰 기울기 k 로 "n 이 10배면 몇 배" 를 쓴다. 배수는 유효 숫자 두 자리로 줄인다 */
+const growthText = computed(() => {
   const k = result.value && result.value.exponent
   if (k == null) return null
-  return `횟수가 대략 ${result.value.name || 'n'}^${k.toFixed(2)} 에 비례해 늘어납니다`
+  if (k < 0.05) return `${varName.value} 값이 커져도 횟수는 거의 늘지 않습니다`
+  return `${varName.value} 값이 10배가 되면 횟수는 약 ${Number((10 ** k).toPrecision(2)).toLocaleString('ko-KR')}배가 됩니다`
+})
+const exponentText = computed(() => {
+  const k = result.value && result.value.exponent
+  return k == null || k < 0.05 ? null : `잰 횟수는 대략 ${varName.value}^${k.toFixed(2)}에 비례합니다.`
 })
 
 const varName = computed(() => (result.value && result.value.name) || 'n')
@@ -128,8 +137,8 @@ const varName = computed(() => (result.value && result.value.name) || 'n')
         </circle>
       </svg>
     </div>
-    <p v-if="exponentText" class="sum">{{ exponentText }}</p>
-    <p v-if="state === 'done' && result.stopped" class="note">{{ STOP_TEXT[result.stopped] }}</p>
+    <p v-if="growthText" class="sum">{{ growthText }}</p>
+    <p v-if="state === 'done' && (exponentText || result.stopped)" class="note">{{ [exponentText, STOP_TEXT[result.stopped]].filter(Boolean).join(' ') }}</p>
     <p v-if="state === 'fail'" class="note" role="status">{{ FAIL_TEXT[result && result.error ? result.error.kind : 'run'] || FAIL_TEXT.run }}</p>
   </AiPanel>
 </template>

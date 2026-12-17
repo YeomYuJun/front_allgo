@@ -84,4 +84,18 @@ describe('measureGrowth', () => {
     const d = await measureGrowth({ ir: DEMO.ir, code: DEMO.solution.code, run: differ, scales })
     expect([d.ok, d.error.kind]).toEqual([false, 'output'])
   })
+
+  it('keeps the measured points with their sizes when a larger input fails', async () => {
+    let calls = 0
+    const breaks = async (lang, req) => (++calls > 4 ? { status: 'error', stdout: '', extra: null } : fakeRun(lang, req))
+    const r = await measureGrowth({ ir: DEMO.ir, code: DEMO.solution.code, run: breaks, scales })
+    expect([r.ok, r.stopped, r.error]).toEqual([true, 'run', null])
+    expect(r.points.map((p) => p.n)).toEqual([10, 100])
+    expect(r.exponent).toBeCloseTo(1, 1)
+  })
+
+  it('stops once six points agree on the slope', async () => {
+    const r = await measureGrowth({ ir: DEMO.ir, code: DEMO.solution.code, run: fakeRun, scales: [0.0001, 0.0003, 0.001, 0.002, 0.004, 0.008, 0.016, 0.03] })
+    expect([r.stopped, r.points.length]).toEqual(['enough', 6])
+  })
 })

@@ -10,6 +10,11 @@ export const GROWTH_SCALES = [0.00001, 0.00003, 0.0001, 0.0003, 0.001, 0.003, 0.
 export const GROWTH_TIMEOUT_MS = 3000
 // 한 점의 총 횟수가 이 값을 넘으면 다음 크기로 가지 않는다
 export const MAX_TOTAL = 2e8
+// 점이 ENOUGH 개 이상이고 최근 점들의 기울기가 STEADY 안에서만 변하면 더 큰 크기를 재지 않는다
+export const ENOUGH = 6
+export const STEADY = 0.05
+// 기울기는 큰 쪽의 점 FIT 개로 구한다. 작은 입력에서는 고정 비용이 섞여 기울기가 낮게 나온다
+const FIT = 4
 
 const LOOPS = new Set(['ForStatement', 'ForInStatement', 'ForOfStatement', 'WhileStatement', 'DoWhileStatement'])
 const FUNCS = new Set(['FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression'])
@@ -82,10 +87,26 @@ export function fitExponent(points) {
   return den ? num / den : null
 }
 
+/* 점마다 가로값 n 을 채우고 작은 것부터 늘어놓는다. 반환: { name, points, exponent } */
+function settle(points) {
+  const name = primaryVar(points)
+  const usable = points.map((p) => ({ ...p, n: name && p.sizes[name] !== undefined ? p.sizes[name] : null })).filter((p) => p.n !== null).sort((a, b) => a.n - b.n)
+  return { name, points: usable, exponent: fitExponent(usable.slice(-FIT)) }
+}
+
+/* 마지막 점을 더해도 기울기가 거의 그대로인가 */
+function steady(points) {
+  const { points: ps } = settle(points)
+  if (ps.length < ENOUGH) return false
+  const now = fitExponent(ps.slice(-FIT)), before = fitExponent(ps.slice(-FIT - 1, -1))
+  return now !== null && before !== null && Math.abs(now - before) < STEADY
+}
+
 /*
  * 크기별 횟수 측정. run(lang, { code, stdin, timeoutMs, seed, prelude }) 는 sandbox 실행 함수다.
  * 반환: { ok, points: [{ scale, n, sizes, loops, calls, total, timeMs }], name, exponent, stopped, error }
- * stopped: 'timeout' | 'limit' | 'generate' | null(끝까지 감). error 가 있으면 ok 는 false 다.
+ * stopped: 'enough' | 'timeout' | 'limit' | 'generate' | 'run' | 'output' | null(끝까지 감).
+ * 도중에 실패해도 그때까지의 점을 돌려준다. 점이 둘 이상이면 ok 이고, 둘 미만이면 ok 는 false 이고 error 가 있다.
  */
 export async function measureGrowth({
   ir, code, run, seed = 'growth', scales = GROWTH_SCALES, timeoutMs = GROWTH_TIMEOUT_MS, onPoint = () => {},
@@ -95,7 +116,7 @@ export async function measureGrowth({
   const names = [...countVars(ir)]
   const prelude = countPrelude()
   const points = []
-  let stopped = null
+  let stopped = null, error = null
   const seen = new Set()
   for (let i = 0; i < scales.length; i++) {
     let input
@@ -114,19 +135,20 @@ export async function measureGrowth({
     seen.add(key)
     const plain = await run('js', { code, stdin: input, timeoutMs, seed })
     if (plain.status === 'timeout') { stopped = 'timeout'; break }
-    if (plain.status !== 'ok') return { ok: false, points, name: primaryVar(points), exponent: null, stopped, error: { kind: 'run', scale: scales[i], status: plain.status } }
+    if (plain.status !== 'ok') { stopped = 'run'; error = { kind: 'run', scale: scales[i], status: plain.status }; break }
     const r = await run('js', { code: counted.code, stdin: input, timeoutMs, seed, prelude })
     if (r.status === 'timeout') { stopped = 'timeout'; break }
     if (r.status !== 'ok' || !r.extra || r.stdout !== plain.stdout) {
-      return { ok: false, points, name: primaryVar(points), exponent: null, stopped, error: { kind: 'output', scale: scales[i], status: r.status } }
+      stopped = 'output'
+      error = { kind: 'output', scale: scales[i], status: r.status }
+      break
     }
     const p = { scale: scales[i], n: null, sizes, loops: r.extra.loops, calls: r.extra.calls, total: r.extra.loops + r.extra.calls, timeMs: plain.timeMs ?? null }
     points.push(p)
     onPoint(p)
     if (p.total > MAX_TOTAL) { stopped = 'limit'; break }
+    if (i < scales.length - 1 && steady(points)) { stopped = 'enough'; break }
   }
-  const name = primaryVar(points)
-  for (const p of points) p.n = name && p.sizes[name] !== undefined ? p.sizes[name] : null
-  const usable = points.filter((p) => p.n !== null).sort((a, b) => a.n - b.n)
-  return { ok: true, points: usable, name, exponent: fitExponent(usable), stopped, error: null }
+  const r = settle(points), ok = !error || r.points.length > 1
+  return { ok, ...r, stopped, error: ok ? null : error }
 }

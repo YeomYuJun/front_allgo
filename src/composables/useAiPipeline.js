@@ -288,7 +288,8 @@ export const BUSY_TOTAL_MS = 120000
 // busyWaitMs: 대기열 초과·속도 제한 뒤 실제로 기다리는 시간(시험용). null 이면 계산한 대기를 쓴다. 합계 한도는 계산한 대기로 센다
 // scene: 키트 경로 설정(SCENES). null 이면 resolveScene 의 규칙으로 정한다
 // mistake: 틀린 변형 설정(MISTAKES). null 이면 resolveMistake 의 규칙으로 정한다
-export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, activeWaitMs = null, busyWaitMs = null, scene = null, mistake = null } = {}) {
+// recent: 접수한 문제를 적어 두는 저장소 { put, update }(lib/recentProblems.js). null 이면 적지 않는다
+export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, activeWaitMs = null, busyWaitMs = null, scene = null, mistake = null, recent = null } = {}) {
   const sceneMode = resolveScene({
     explicit: scene,
     search: typeof location !== 'undefined' ? location.search : '',
@@ -309,6 +310,8 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
   let sandbox = runner
   let cached = {}
   let replayReported = false
+  // 이어받은 실행 번호를 서버가 모를 때 쓸 이번 접수의 실행 번호
+  let spareRun = null
   // 서버가 새 계약을 거절한 적이 있으면 이 페이지에서는 옛 본문과 옛 순서를 쓴다
   let legacy = false
   // 완료한 실행의 상태 사본. 최신이 앞이다
@@ -423,7 +426,16 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
       if (withText) { b.statement = state.problem.statement; b.samples = state.problem.samples; b.cid = clientId() }
       const on = basedOn()
       if (on) b.basedOn = on
-      const r = await whenFree(my, () => api.requestStage(state.hash, name, b))
+      const r = await whenFree(my, async () => {
+        try {
+          return await api.requestStage(state.hash, name, b)
+        } catch (e) {
+          if (!(e instanceof AiApiError && e.code === 'RUN_NOT_FOUND') || !spareRun) throw e
+          b.runId = state.runId = spareRun
+          spareRun = null
+          return api.requestStage(state.hash, name, b)
+        }
+      })
       check(my)
       if (r.runId) state.runId = r.runId
       const jobs = await Promise.all(r.jobs.map((j) => waitJob(my, j.jobId)))
@@ -1015,6 +1027,7 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
       state.phase = 'done'
       state.finishedAt = Date.now()
       setActivity('')
+      if (recent) recent.update(state.hash, { done: true, summary: state.ir && state.ir.restatement ? String(state.ir.restatement).slice(0, 80) : null })
       if (state.gates.B && state.gates.B.requiresGateD) requestPython()
       if (mistakeMode === 'on') requestMistake(my)
     } catch (e) {
@@ -1070,7 +1083,8 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
   }
 
   /* problem: { statement, samples: [{ input, output }], site?, number?, title? }
-     opts.turnstileToken: 접수를 보낼 때마다 부르는 함수(토큰 또는 null 을 돌려준다) */
+     opts.turnstileToken: 접수를 보낼 때마다 부르는 함수(토큰 또는 null 을 돌려준다)
+     opts.runId: 끝내지 못하고 나간 실행의 번호. 이어서 쓰면 새 문제 횟수가 다시 줄지 않는다 */
   async function start(problem, opts = {}) {
     const my = ++gen
     resetRun({ ...problem, samples: problem.samples.map((s) => ({ input: s.input, output: s.output })) })
@@ -1090,7 +1104,10 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
     if (my !== gen) return
     state.hash = r.problemHash
     if (r.runId) state.runId = r.runId
+    spareRun = null
+    if (opts.runId && r.cache !== 'miss') { spareRun = r.runId; state.runId = opts.runId }
     state.cache = r.cache
+    if (recent) recent.put({ hash: state.hash, statement: problem.statement, samples: state.problem.samples, site: problem.site || null, number: problem.number || null, title: problem.title || null, runId: state.runId, done: false })
     cached = r.artifacts || {}
     await pipeline(my, { firstJobId: r.jobId })
   }
@@ -1317,11 +1334,19 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
     return api.sendFeedback(state.hash, payload)
   }
 
+  /* 페이지를 떠날 때. 진행 중인 분석은 이어 가고, 그 밖에는 실행 영역만 지우고 화면 상태는 남긴다 */
+  function detach() {
+    if (state.phase === 'running') return
+    if (state.python.state === 'loading') state.python.state = 'idle'
+    if (state.mistake.state === 'loading') state.mistake.state = 'idle'
+    dispose()
+  }
+
   function dispose() {
     gen++
     if (sandbox) sandbox.dispose()
     sandbox = null
   }
 
-  return { state, quota, kept, scene: sceneMode, refreshQuota, start, correct, cancel, leave, reopen, runCustom, canRunCustom: () => !!customTarget(), requestPython, requestMistake: () => requestMistake(), reportReplay, sendFeedback, dispose }
+  return { state, quota, kept, scene: sceneMode, refreshQuota, start, correct, cancel, leave, reopen, runCustom, canRunCustom: () => !!customTarget(), requestPython, requestMistake: () => requestMistake(), reportReplay, sendFeedback, detach, dispose }
 }

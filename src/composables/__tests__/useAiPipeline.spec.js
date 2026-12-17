@@ -242,6 +242,46 @@ describe('useAiPipeline with the fake server', () => {
     expect(p.state.gates.C.ok).toBe(true)
   }, 30000)
 
+  it('records an accepted problem and continues an unfinished run with its run id, or the new one if the server forgot it', async () => {
+    for (const forgotten of [false, true]) {
+      const http = createFakeAiHttp({ scenario: 'ok', delayMs: 0 })
+      const sent = [], log = []
+      const wrapped = {
+        get: http.get,
+        async post(url, body) {
+          if (/\/stages\//.test(url)) {
+            sent.push(body.runId)
+            if (body.runId === 'old-run') {
+              if (forgotten) throw Object.assign(new Error('gone'), { response: { status: 404, data: { error: 'RUN_NOT_FOUND' } } })
+              body = { ...body, runId: lastRun }
+            }
+          }
+          const r = await http.post(url, body)
+          if (url === '/problems') { lastRun = r.data.runId; r.data = { ...r.data, cache: 'partial' } }
+          return r
+        },
+      }
+      let lastRun = null
+      const recent = { put: (e) => log.push(['put', e.hash, e.runId, e.done]), update: (h, e) => log.push(['update', h, e.done]) }
+      const p = useAiPipeline({ api: createAiApi({ http: wrapped }), runner: { run: fakeRun, dispose() {} }, pollMs: 0, recent })
+      await p.start(problem, { runId: 'old-run' })
+      expect([p.state.phase, p.state.end]).toEqual(['done', null])
+      expect(sent[0]).toBe('old-run')
+      expect(log).toEqual([['put', p.state.hash, 'old-run', false], ['update', p.state.hash, true]])
+      if (forgotten) expect(sent[1]).toBe(lastRun)
+    }
+  }, 30000)
+
+  it('keeps a running analysis and a finished result when the page goes away', async () => {
+    const p = pipelineFor('ok')
+    const run = p.start(problem)
+    p.detach()
+    await run
+    expect(p.state.phase).toBe('done')
+    p.detach()
+    expect([p.state.phase, p.state.envelopes.length]).toEqual(['done', 3])
+  }, 30000)
+
   it('runs the verified solution on a custom input and returns its output, brute check and trace', async () => {
     const p = pipelineFor('ok')
     await p.start(problem)

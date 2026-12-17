@@ -10,9 +10,10 @@ import Readout from './ui/Readout.vue'
 import SegControl from './ui/SegControl.vue'
 import Stepper from './ui/Stepper.vue'
 import ToggleControl from './ui/ToggleControl.vue'
-import { useAiPipeline, MAX_REPAIRS, KEEP_RESULTS, CUSTOM_INPUT_MAX } from '../composables/useAiPipeline.js'
+import { MAX_REPAIRS, CUSTOM_INPUT_MAX } from '../composables/useAiPipeline.js'
+import { aiSession } from '../composables/aiSession.js'
 import { useLabHotkeys } from '../composables/useLabHotkeys.js'
-import { aiApi, createAiApi } from '../services/aiApi.js'
+import { RECENT_MAX } from '../lib/recentProblems.js'
 import { createFrameLab } from '../lib/frameLab.js'
 import { createAutoRenderer, rendererSetting } from '@allgomath/scenekit/render/kitRenderer.js'
 import { supportsLiveDom } from '@allgomath/scenekit/render/stage3d/liveDom.js'
@@ -22,23 +23,21 @@ import { TIME } from '../lib/motionTime.js'
 import { createTurnstileWidget } from '../lib/turnstile.js'
 
 // AI Problem Lab: 문제 입력 -> 단계 진행 -> 실행 기록 재생(docs/10, docs/12 4~6절).
-// 개발 서버에서 ?fake=ok|repair|fail|trace|none|escalate|revise 를 붙이면 allgomath-ai 대신 가짜 응답을 쓴다.
-// 가짜 모듈은 개발 빌드에서만 동적으로 불러오므로 운영 번들에 들어가지 않는다.
-const fakeScenario = import.meta.env.DEV && typeof location !== 'undefined' ? new URLSearchParams(location.search).get('fake') : null
-const demo = ref(null)
-const apiReady = fakeScenario
-  ? import('../services/aiFake.js').then((m) => { demo.value = m.DEMO; return createAiApi({ http: m.createFakeAiHttp({ scenario: fakeScenario }) }) })
-  : Promise.resolve(aiApi())
-// 메서드 호출을 실제 api 가 준비된 뒤로 미루는 얇은 대리 객체
-const api = new Proxy({}, { get: (_, k) => (k === 'then' ? undefined : async (...args) => (await apiReady)[k](...args)) })
-// 흔한 실수는 버튼을 눌렀을 때만 요청한다(pipe.requestMistake). 빌드 설정 VITE_AI_MISTAKE 를 따르지 않는다
-const pipe = useAiPipeline({ api, mistake: 'off' })
+// 실행 상태(pipe)는 페이지 밖에 있어 다른 페이지를 다녀와도 이어진다
+const { api, demo, pipe, recent, saved } = aiSession()
 const S = pipe.state
 
 const LIMIT = { statement: 12000, sample: 4000, samples: 5 }
 
 // ---------- 입력 ----------
 const form = reactive({ url: '', statement: '', samples: [{ input: '', output: '' }], site: null, number: null, title: null })
+function fillForm(p) {
+  form.statement = p.statement
+  form.samples = p.samples.map((s) => ({ input: s.input, output: s.output }))
+  form.site = p.site || null; form.number = p.number || null; form.title = p.title || null
+}
+// 다른 페이지를 다녀온 뒤에도 "입력으로" 가 같은 문제를 보이게 한다
+if (S.problem) fillForm(S.problem)
 const fetchState = reactive({ busy: false, message: '', tone: 'neutral' })
 
 const canStart = computed(() => {
@@ -53,9 +52,7 @@ function removeSample(i) { if (form.samples.length > 1) form.samples.splice(i, 1
 
 function fillDemo() {
   if (!demo.value) return
-  form.statement = demo.value.statement
-  form.samples = demo.value.samples.map((s) => ({ ...s }))
-  form.site = null; form.number = null; form.title = null
+  fillForm(demo.value)
 }
 
 async function fetchUrl() {
@@ -105,7 +102,8 @@ onBeforeUnmount(() => turnstile.remove())
 // 입력 화면으로 돌아올 때마다 다시 읽는다(접수와 첫 단계 요청에서 줄어든다)
 watch(() => S.phase, (p) => { if (p === 'input') pipe.refreshQuota() })
 
-function start() {
+// runId: 끝내지 못하고 나간 실행의 번호. 이어서 쓰면 새 문제 횟수가 다시 줄지 않는다
+function start(runId = null) {
   if (!canStart.value) return
   tab.value = 'statement'
   lang.value = 'js'
@@ -117,7 +115,7 @@ function start() {
     statement: form.statement,
     samples: form.samples.map((s) => ({ input: s.input, output: s.output })),
     site: form.site, number: form.number, title: form.title,
-  }, { turnstileToken: () => turnstile.take() })
+  }, { turnstileToken: () => turnstile.take(), runId })
   toTop()
 }
 
@@ -129,7 +127,7 @@ async function toTop() {
 
 const calm = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
 
-// 입력 화면으로 나간다. 완료한 결과는 pipe.kept 에 남아 "최근 결과" 에서 다시 열 수 있다
+// 입력 화면으로 나간다. 완료한 결과는 pipe.kept 에 남아 "최근 문제" 에서 바로 열린다
 function backToInput(withNewSample = false) {
   resetCustom()
   pipe.leave()
@@ -137,7 +135,23 @@ function backToInput(withNewSample = false) {
   toTop()
 }
 
-const kept = pipe.kept
+// ---------- 최근 문제 ----------
+const dayOf = (at) => new Date(at).toLocaleDateString('ko-KR', { month: 'long', day: 'numeric' })
+const recentRows = computed(() => recent.items.map((e) => ({
+  hash: e.hash,
+  name: e.title || e.summary || e.statement.trim().slice(0, 80),
+  meta: [e.number, e.at ? dayOf(e.at) : '', e.done ? '' : '분석을 끝내지 못함'].filter(Boolean).join(', '),
+  action: e.done ? '다시 열기' : '이어서 분석',
+})))
+/* 이 탭에 결과가 남아 있으면 바로 열고, 아니면 같은 문제를 다시 접수한다 */
+function openRecent(hash) {
+  const here = pipe.kept.find((k) => k.hash === hash)
+  if (here) { reopenResult(here.id); return }
+  const e = saved.get(hash)
+  if (!e) return
+  fillForm(e)
+  start(e.runId || null)
+}
 function reopenResult(id) {
   resetCustom()
   if (!pipe.reopen(id)) return
@@ -389,13 +403,16 @@ watch(canvasRef, (el, old) => {
   if (el) mountLab(el)
 })
 
+// focusSample 은 예제 번호다. 상한을 넘은 예제는 목록에서 빠지므로 meta.sample 로 찾는다
+function focusAt(envs) {
+  const focus = S.plan && Number.isInteger(S.plan.focusSample) ? S.plan.focusSample : 0
+  return Math.max(0, envs.findIndex((e) => sampleNo(e, -1) === focus))
+}
+sample.value = focusAt(S.envelopes)
 watch(() => S.envelopes, (envs) => {
   replayStarted = false
   if (!envs.length) return
-  // focusSample 은 예제 번호다. 상한을 넘은 예제는 목록에서 빠지므로 meta.sample 로 찾는다
-  const focus = S.plan && Number.isInteger(S.plan.focusSample) ? S.plan.focusSample : 0
-  const at = envs.findIndex((e) => sampleNo(e, -1) === focus)
-  sample.value = at >= 0 ? at : 0
+  sample.value = focusAt(envs)
   if (lab) lab.setTrace(envs[sample.value])
 })
 
@@ -489,7 +506,7 @@ const nowLine = computed(() => {
 })
 
 // ---------- 탭 ----------
-const tab = ref('statement')
+const tab = ref(canReplay.value ? 'code' : 'statement')
 const lang = ref('js')
 const tabOptions = computed(() => [
   { value: 'statement', label: '문제 원문' },
@@ -694,14 +711,13 @@ async function sendFeedback() {
 
 // 문제 패널은 번호나 제목이 있거나 결과에서 다시 쓴 문제가 있을 때 보인다
 const showProblem = computed(() => !!(S.problem && (S.problem.number || S.problem.title || (S.phase === 'done' && S.ir))))
-const GRADE_LABEL = { FULL: '전체 기록', PARTIAL: '일부 기록', NONE: '코드만' }
 
 onBeforeUnmount(() => {
   if (clock) clearInterval(clock)
   window.removeEventListener('keydown', onKey)
   if (barWatch) barWatch.disconnect()
   unmountLab()
-  pipe.dispose()
+  pipe.detach()
 })
 </script>
 
@@ -774,23 +790,25 @@ onBeforeUnmount(() => {
           </div>
           <div class="go">
             <div v-if="turnstile.enabled" ref="turnstileEl"></div>
-            <AppButton :disabled="!canStart" @click="start">시각화 만들기</AppButton>
+            <AppButton :disabled="!canStart" @click="start()">시각화 만들기</AppButton>
             <Hint v-if="!canStart">문제와 예제 하나 이상을 적으면 시작할 수 있습니다.</Hint>
           </div>
           <Hint v-if="S.notice" class="warn">직전 실행이 비정상적으로 끝났습니다. 같은 문제를 다시 시작하기 전에 다른 탭을 닫아 메모리를 확보해 주세요.</Hint>
           <dl class="facts">
             <div><dt>분석</dt><dd>문제와 예제를 Claude API(Anthropic, 미국)로 보냅니다.</dd></div>
-            <div><dt>저장</dt><dd>문제 원문은 서버에 남기지 않습니다.</dd></div>
+            <div><dt>저장</dt><dd>문제 원문은 서버에 남기지 않고, 이 브라우저에만 최근 {{ RECENT_MAX }}개를 남깁니다.</dd></div>
             <div><dt>실행</dt><dd>코드는 이 브라우저 안의 격리된 영역에서만 실행됩니다.</dd></div>
             <div><dt>정답</dt><dd>채점 결과를 보장하지 않고, 무엇으로 검사했는지를 보여 줍니다.</dd></div>
           </dl>
         </AiPanel>
-        <AiPanel v-if="kept.length" title="최근 결과">
-          <Hint>이 탭에서 만든 결과를 최근 {{ KEEP_RESULTS }}개까지 그대로 다시 엽니다. 서버 요청과 새 문제 횟수는 쓰지 않습니다. 탭을 닫거나 새로 고치면 지워집니다.</Hint>
+        <AiPanel v-if="recentRows.length" title="최근 문제">
+          <template #action><AppButton variant="plain" @click="saved.clear()">모두 지우기</AppButton></template>
+          <Hint>이 브라우저에 최근 {{ RECENT_MAX }}개까지 저장합니다. 이미 분석된 문제는 다시 열어도 새 문제 횟수가 줄지 않습니다.</Hint>
           <ul class="kept">
-            <li v-for="k in kept" :key="k.id">
-              <div><b>{{ k.title || k.summary || '제목 없는 문제' }}</b><span>{{ [k.number, GRADE_LABEL[k.grade]].filter(Boolean).join(', ') }}</span></div>
-              <AppButton variant="plain" @click="reopenResult(k.id)">다시 열기</AppButton>
+            <li v-for="k in recentRows" :key="k.hash">
+              <div><b>{{ k.name }}</b><span>{{ k.meta }}</span></div>
+              <AppButton variant="plain" @click="openRecent(k.hash)">{{ k.action }}</AppButton>
+              <button type="button" class="del" :aria-label="`${k.name} 지우기`" @click="saved.remove(k.hash)">지우기</button>
             </li>
           </ul>
         </AiPanel>
@@ -834,7 +852,7 @@ onBeforeUnmount(() => {
           <template v-else>
             <div class="pic" :class="{ big: expanded && canReplay }" :style="{ '--bar': `${barH}px` }">
               <template v-if="canReplay">
-                <div class="host" role="img" aria-label="실행 기록 시각화"><canvas ref="canvasRef" @mousemove="onCanvasMove" @mouseleave="hover = null"></canvas></div>
+                <div class="host" :class="{ lit: viewKind === 'stage' }" role="img" aria-label="실행 기록 시각화"><canvas ref="canvasRef" @mousemove="onCanvasMove" @mouseleave="hover = null"></canvas></div>
                 <p class="rec">{{ recordName }}</p>
                 <ul v-if="legend.length" class="legend" aria-label="색의 뜻"><li v-for="l in legend" :key="l.tag"><i :class="`sw-${l.tag}`"></i>{{ l.label }}</li></ul>
                 <div class="low">
@@ -1023,12 +1041,12 @@ onBeforeUnmount(() => {
 
           <AiPanel :title="S.phase === 'running' ? '진행' : '다음 단계'">
             <template v-if="S.phase === 'running'">
-              <Hint>단계마다 서버가 코드를 만들고, 이 브라우저가 그 코드를 실행해 검사합니다. 몇 분이 걸릴 수 있습니다.</Hint>
+              <Hint>단계마다 서버가 코드를 만들고, 이 브라우저가 그 코드를 실행해 검사합니다. 몇 분이 걸릴 수 있습니다. 이 사이트의 다른 페이지를 보고 와도 계속 진행됩니다.</Hint>
               <div class="row"><AppButton variant="ghost" @click="backToInput()">중단하고 입력으로</AppButton></div>
             </template>
             <template v-else>
               <Hint v-if="S.phase === 'ended'">예제를 하나 더 추가해 다시 시작할 수 있습니다. 같은 문제는 저장된 단계부터 이어집니다.</Hint>
-              <Hint v-else>풀이 코드 탭에서 Python 번역을, 직접 실행 탭에서 다른 입력의 출력을 볼 수 있습니다. 새 문제로 가도 이 결과는 입력 화면의 최근 결과에서 다시 열 수 있습니다.</Hint>
+              <Hint v-else>풀이 코드 탭에서 Python 번역을, 직접 실행 탭에서 다른 입력의 출력을 볼 수 있습니다. 새 문제로 가도 이 결과는 입력 화면의 최근 문제에서 다시 열 수 있습니다.</Hint>
               <div class="row">
                 <template v-if="S.phase === 'ended'">
                   <AppButton variant="ghost" :disabled="form.samples.length >= LIMIT.samples" @click="backToInput(true)">예제 추가</AppButton>
@@ -1132,7 +1150,7 @@ pre.dim{color:var(--fg-mute);}
 .hint.warn{color:var(--warn);}
 .hint.bad{color:var(--danger);}
 
-/* 시작, 최근 결과 */
+/* 시작, 최근 문제 */
 .quota{padding-top:12px;border-top:1px solid var(--line);}
 .quota div{display:flex;align-items:baseline;justify-content:space-between;gap:16px;font-size:16px;color:var(--fg-dim);}
 .quota b{font-size:18px;font-weight:600;font-variant-numeric:tabular-nums;color:var(--fg);}
@@ -1150,18 +1168,21 @@ pre.dim{color:var(--fg-mute);}
 .checks .x dd{color:var(--fg-mute);}
 .warns{display:grid;gap:4px;margin:0;padding-left:16px;list-style:disc;font-size:14px;line-height:1.7;color:var(--warn);}
 .kept{display:grid;grid-template-columns:minmax(0,1fr);margin:0;padding:0;list-style:none;}
-.kept li{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 0;border-top:1px solid var(--line);}
-.kept div{min-width:0;}
+.kept li{display:flex;align-items:center;gap:8px;padding:12px 0;border-top:1px solid var(--line);}
+.kept div{flex:1;min-width:0;}
+.kept .btn{flex:none;}
+.kept .del{flex:none;margin:0 -8px;}
 .kept b{display:block;overflow:hidden;font-size:16px;font-weight:600;line-height:1.5;text-overflow:ellipsis;white-space:nowrap;}
 .kept span{font-size:14px;line-height:1.7;color:var(--fg-mute);}
 
 /* 무대. 그림의 자리(.host)는 위아래 글자를 피하고 바로 새 크기가 된다. 움직이는 것은 무대의 높이뿐이다.
-   자리가 높이의 2.7배보다 넓으면 3차원 그림의 오른쪽 끝이 잘려 폭을 그만큼으로 줄인다. 빛이 끊겨 보이지 않게 가장자리를 흐린다 */
+   자리가 높이의 2.7배보다 넓으면 3차원 그림의 오른쪽 끝이 잘려 폭을 그만큼으로 줄인다.
+   3차원에서만 빛이 끊겨 보이지 않게 가장자리를 흐린다. 2차원은 글자가 가장자리까지 오므로 흐리지 않는다 */
 .stagebox{min-width:0;overflow:hidden;border-radius:var(--r-panel);background:var(--panel);}
 .pic{--h:max(50dvh,380px);--top:40px;--low:64px;--pic:calc(var(--h) - var(--top) - var(--low));position:relative;height:var(--h);overflow:hidden;transition:height var(--t-move) var(--ease);}
 .pic.big{--h:max(100dvh - var(--bar),380px);}
-.host{position:absolute;inset:var(--top) 0 auto;width:min(100%,var(--pic)*2.7);height:var(--pic);margin:0 auto;background:var(--panel);cursor:grab;
-  --fade:transparent,#000 24px,#000 calc(100% - 24px),transparent;mask-image:linear-gradient(var(--fade)),linear-gradient(90deg,var(--fade));mask-composite:intersect;}
+.host{position:absolute;inset:var(--top) 0 auto;width:min(100%,var(--pic)*2.7);height:var(--pic);margin:0 auto;background:var(--panel);cursor:grab;}
+.host.lit{--fade:transparent,#000 24px,#000 calc(100% - 24px),transparent;mask-image:linear-gradient(var(--fade)),linear-gradient(90deg,var(--fade));mask-composite:intersect;}
 .host:active{cursor:grabbing;}
 .host canvas{position:absolute;inset:0;width:100%;height:100%;}
 .rec,.legend,.low{position:absolute;z-index:1;pointer-events:none;}
