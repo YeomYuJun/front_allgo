@@ -148,7 +148,7 @@ const readoutItems = computed(() => [
         <Transport with-run :run-primary="dirty" :run-disabled="running"
           v-model:speed="speed" :speed-min="1" :speed-max="60" :speed-step="1"
           @run="run" @play="play" @pause="pause" @step="step" @reset="reset" />
-        <Hint v-if="dirty">Run을 눌러 정렬 트레이스를 받아 재생하세요.</Hint>
+        <Hint v-if="dirty">실행을 눌러 정렬 트레이스를 받아 재생하세요.</Hint>
         <Hint v-else>알고리즘·데이터를 바꾸면 자동으로 다시 실행됩니다.</Hint>
       </ControlPanel>
 

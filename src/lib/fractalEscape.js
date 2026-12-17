@@ -199,7 +199,7 @@ export function createFractalLab(canvas, opts = {}) {
     const ratio = (upp * targetPx) / step
     if (ratio > 5) step *= 5; else if (ratio > 2) step *= 2
     ctx.fillStyle = 'rgba(255,255,255,0.5)'
-    ctx.font = "10px 'Space Mono', monospace"
+    ctx.font = "10px 'Pretendard', sans-serif"
     for (let gx = Math.ceil(r.x0 / step) * step; gx <= r.x1; gx += step) {
       const sxp = (gx - r.x0) / (r.x1 - r.x0) * W
       ctx.beginPath(); ctx.moveTo(sxp, y0px - 4); ctx.lineTo(sxp, y0px + 4); ctx.stroke()

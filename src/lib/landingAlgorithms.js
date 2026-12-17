@@ -1,84 +1,43 @@
-const ROUTES = {
-  plotter: '/plotter',
-  fourier: '/fourier',
-  fractal: '/fractal',
-  montecarlo: '/monte-carlo',
-  bezier: '/bezier',
-  flowfield: '/flow',
-  life: '/cellular-automata',
-  lissajous: '/lissajous',
-  pendulum: '/double-pendulum',
-  voronoi: '/voronoi',
-  bfs: '/breadth-first-search',
-  dp: '/dynamic-programming',
-  dfs: '/depth-first-search',
-  greedy: '/greedy',
-  fouriertransform: '/fourier-transform',
-  sorting: '/sorting',
-}
-
-export const ALGOS = [
-  { key: 'plotter', idx: '01', name: '3D Function Plotter', meta: 'Surfaces & gradient descent in 3D',
-    eq: 'ƒ(x, y) = x² − y²', tags: ['3D', 'real-time', 'gradient'], route: ROUTES.plotter,
-    desc: 'Render saddle points and surfaces in 3D, then run gradient descent across the landscape.' },
-  { key: 'fourier', idx: '02', theme: 'cyan', name: 'Fourier Series', meta: 'Signals as sums of rotating epicycles',
-    eq: 'ƒ(t) = Σ aₙ·sin(nωt)', tags: ['signal', 'harmonics'], route: ROUTES.fourier,
-    desc: 'Decompose a waveform into rotating circles and watch the harmonics reconstruct the signal.' },
-  { key: 'fouriertransform', idx: '02-1', sub: true, theme: 'cyan', name: 'Fourier Transform (DFT)', meta: 'Winding machine + real DFT spectrum',
-    eq: 'X(f) = ∫ g(t) e^{-2πift} dt', tags: ['signal', 'spectrum'], route: ROUTES.fouriertransform,
-    desc: 'Wind a signal around the origin; the centre of mass spikes where the winding frequency matches a real component.' },
-  { key: 'fractal', idx: '03', name: 'Fractal', meta: 'Escape-time iteration on the complex plane',
-    eq: 'z ↦ z² + c', tags: ['escape-time', 'complex'], route: ROUTES.fractal,
-    desc: 'Iterate z ↦ z² + c at every point and colour it by how fast it escapes. Zoom into Mandelbrot, Julia and Burning Ship.' },
-  { key: 'montecarlo', idx: '04', theme: 'amber', name: 'Monte Carlo', meta: 'Integration by random sampling',
-    eq: 'π ≈ 4 · (inside / total)', tags: ['probability', 'sampling'], route: ROUTES.montecarlo,
-    desc: 'Estimate areas and integrals by scattering random samples and counting what lands inside.' },
-  { key: 'bezier', idx: '05', name: 'Bézier Curves', meta: 'Parametric curves via de Casteljau',
-    eq: 'B(t) = Σ (ₙᵢ)(1−t)ⁿ⁻ⁱtⁱ Pᵢ', tags: ['parametric', 'spline'], route: ROUTES.bezier,
-    desc: 'Shape smooth parametric curves and watch the de Casteljau construction trace each point.' },
-  { key: 'flowfield', idx: '06', name: 'Perlin Flow Field', meta: 'Particles steered by smooth noise',
-    eq: 'θ(x, y) = noise(x, y) · 2π', tags: ['noise', 'procedural'], route: ROUTES.flowfield,
-    desc: 'Steer thousands of particles through a smooth pseudo-random vector field to reveal organic flow.' },
-  { key: 'life', idx: '07', name: 'Cellular Automata', meta: "Conway's Game of Life",
-    eq: 'rule  B3 / S23', tags: ['automata', 'emergence'], route: ROUTES.life,
-    desc: 'Four simple birth-and-survival rules on a grid give rise to gliders, oscillators and chaos.' },
-  { key: 'lissajous', idx: '08', theme: 'cyan', name: 'Lissajous Figures', meta: 'Two perpendicular oscillations',
-    eq: 'x = sin(at+δ),  y = sin(bt)', tags: ['parametric', 'harmonic'], route: ROUTES.lissajous,
-    desc: 'Trace the interference of two perpendicular oscillations into slowly morphing harmonic loops.' },
-  { key: 'pendulum', idx: '09', name: 'Double Pendulum', meta: 'Deterministic chaos',
-    eq: 'θ̈ = ƒ(θ₁, θ₂, ω)', tags: ['chaos', 'dynamics'], route: ROUTES.pendulum,
-    desc: 'A minuscule change in the starting angle explodes into wildly different motion — pure chaos.' },
-  { key: 'voronoi', idx: '10', name: 'Voronoi Diagram', meta: 'Regions of nearest influence',
-    eq: 'V(pᵢ) = { x : |x−pᵢ| ≤ |x−pⱼ| }', tags: ['geometry', 'spatial'], route: ROUTES.voronoi,
-    desc: 'Partition the plane into cells of nearest influence — the geometric dual of Delaunay.' },
-  { key: 'bfs', idx: 'C1', theme: 'cyan', classic: true, draw: 'bfs', name: 'Breadth-First Search', meta: 'Shortest path on a grid maze',
-    eq: 'dist(v) = dist(u) + 1', tags: ['graph', 'pathfinding'], route: ROUTES.bfs,
-    desc: 'Flood a grid maze in expanding waves until the goal is reached, then retrace the shortest path.',
-    cardDesc: 'Shortest path through a maze, found by expanding even rings.' },
-  { key: 'dp', idx: 'C2', theme: 'cyan', classic: true, draw: 'dp', name: 'Dynamic Programming', meta: 'Grid-path DP with backtracking',
-    eq: 'dp[r][c] = a[r][c] + best(↑,←)', tags: ['optimization', 'grid'], route: ROUTES.dp,
-    desc: 'Fill a grid table cell by cell, then trace back the optimal max/min collecting path.',
-    cardDesc: 'Fill one grid table; the optimal route reads straight back out.' },
-  { key: 'dfs', idx: 'C3', theme: 'cyan', classic: true, draw: 'dfs', name: 'Depth-First Search', meta: 'Maze backtracking with an explicit stack',
-    eq: 'explore deep, backtrack on dead end', tags: ['graph', 'backtracking'], route: ROUTES.dfs,
-    desc: 'Dive as deep as possible, hit dead ends and unwind — the found path is rarely the shortest.',
-    cardDesc: 'Dive deep, hit dead ends, backtrack — finds a path, rarely the shortest.' },
-  { key: 'greedy', idx: 'C4', theme: 'cyan', classic: true, draw: 'greedy', name: 'Greedy Scheduling', meta: 'Interval scheduling / activity selection',
-    eq: 'keep if start ≥ last end', tags: ['greedy', 'optimization'], route: ROUTES.greedy,
-    desc: 'Scan tasks on a timeline and keep each that fits — only earliest-finish is provably optimal.',
-    cardDesc: 'Grab the earliest-finishing task that still fits the timeline.' },
+// 실험 16종의 이름, 경로, 한 줄 설명, 식. 홈의 목록과 소개 장면, 실험 페이지의 이전과 다음이 이 순서를 쓴다.
+// eq 는 v-html 로 그리는 정적 문자열이다. classic 은 목록에서 "대표 알고리즘" 으로 묶는다.
+export const ALL_LABS = [
+  { key: 'plotter', name: '3D Function Plotter', route: '/plotter',
+    desc: '곡면 위에서 경사하강법이 내려가는 경로를 그립니다', eq: 'z = x<sup>2</sup> − y<sup>2</sup>' },
+  { key: 'fourier', name: 'Fourier Series', route: '/fourier',
+    desc: '사인파를 하나씩 더하면 사각파에 가까워집니다', eq: 'f(t) = Σ a<sub>n</sub> sin(nt)' },
+  { key: 'fouriertransform', name: 'Fourier Transform (DFT)', route: '/fourier-transform',
+    desc: '신호를 원점 둘레에 감아 주파수 성분을 찾습니다', eq: 'X<sub>k</sub> = Σ x<sub>n</sub> e<sup>−2πikn/N</sup>' },
+  { key: 'fractal', name: 'Fractal', route: '/fractal',
+    desc: '점마다 식을 반복해 빠져나가는 속도로 칠합니다', eq: 'z<sup>2</sup> + c' },
+  { key: 'montecarlo', name: 'Monte Carlo', route: '/monte-carlo',
+    desc: '무작위로 찍은 점의 비율로 원주율을 구합니다', eq: 'π = 4 · P(x<sup>2</sup> + y<sup>2</sup> &lt; 1)' },
+  { key: 'bezier', name: 'Bézier Curves', route: '/bezier',
+    desc: '제어점 사이를 거듭 나누어 곡선 위의 점을 찾습니다', eq: 'B(t) = Σ b<sub>i,n</sub>(t) P<sub>i</sub>' },
+  { key: 'flowfield', name: 'Perlin Flow Field', route: '/flow',
+    desc: '노이즈가 정한 방향을 따라 입자가 흐릅니다', eq: 'θ = 2π · noise(x, y)' },
+  { key: 'life', name: 'Cellular Automata', route: '/cellular-automata',
+    desc: '이웃이 셋이면 태어나고, 둘이나 셋이면 살아남습니다', eq: 'B3/S23' },
+  { key: 'lissajous', name: 'Lissajous Figures', route: '/lissajous',
+    desc: '수직인 두 진동을 합쳐 곡선을 그립니다', eq: 'x = sin(at + δ), y = sin(bt)' },
+  { key: 'pendulum', name: 'Double Pendulum', route: '/double-pendulum',
+    desc: '처음 각도가 조금만 달라도 궤적이 갈라집니다', eq: 'θ″ = f(θ, θ′)' },
+  { key: 'voronoi', name: 'Voronoi Diagram', route: '/voronoi',
+    desc: '평면을 가장 가까운 점의 영역으로 나눕니다', eq: '|x − p<sub>i</sub>| ≤ |x − p<sub>j</sub>|' },
+  { key: 'sorting', name: 'Sorting', route: '/sorting',
+    desc: '원소가 제자리로 옮겨 가는 과정을 정렬마다 비교합니다', eq: 'n<sup>2</sup>, n log n' },
+  { key: 'bfs', name: 'Breadth-First Search', route: '/breadth-first-search', classic: true,
+    desc: '가까운 칸부터 한 겹씩 넓혀 최단 경로를 찾습니다', eq: 'dist(v) = dist(u) + 1' },
+  { key: 'dp', name: 'Dynamic Programming', route: '/dynamic-programming', classic: true,
+    desc: '표를 한 칸씩 채우고 거꾸로 따라가 최적 경로를 찾습니다',
+    eq: 'd<sub>r,c</sub> = a<sub>r,c</sub> + max(d<sub>r−1,c</sub>, d<sub>r,c−1</sub>)' },
+  { key: 'dfs', name: 'Depth-First Search', route: '/depth-first-search', classic: true,
+    desc: '끝까지 들어갔다가 막히면 되돌아옵니다', eq: '' },
+  { key: 'greedy', name: 'Greedy Scheduling', route: '/greedy', classic: true,
+    desc: '먼저 끝나는 작업부터 겹치지 않게 고릅니다', eq: 's<sub>i</sub> ≥ f<sub>j</sub>' },
 ]
-
-export const SORTS = [
-  { key: 'sorting', idx: '01', theme: 'amber', name: 'Sorting', meta: 'Bubble vs merge vs quick, comparison by comparison',
-    eq: 'O(n²)  vs  O(n log n)', tags: ['sorting', 'complexity'], route: ROUTES.sorting,
-    desc: 'Race three sorting strategies over the same array and count every comparison and swap live.' },
-]
-
-export const ALL_LABS = [...ALGOS, ...SORTS]
 
 // AI Problem Lab 은 랩 목록(ALL_LABS)과 프리렌더에 넣지 않는다.
-// 모드: 개발 서버와 VITE_AI_LAB=on 은 'on'(라우트와 랜딩 카드), VITE_AI_LAB=hidden 은 'hidden'(라우트만), 그 밖은 ''(라우트 없음).
+// 모드: 개발 서버와 VITE_AI_LAB=on 은 'on'(라우트와 홈의 링크), VITE_AI_LAB=hidden 은 'hidden'(라우트만), 그 밖은 ''(라우트 없음).
 // import.meta.env 를 직접 비교해야 빌드에서 상수로 접혀 꺼진 모드의 코드가 번들에서 빠진다.
 export const AI_LAB_MODE = import.meta.env.DEV || import.meta.env.VITE_AI_LAB === 'on'
   ? 'on'
@@ -86,7 +45,6 @@ export const AI_LAB_MODE = import.meta.env.DEV || import.meta.env.VITE_AI_LAB ==
 export const AI_LAB_ENABLED = AI_LAB_MODE !== ''
 
 export const AI_LABS = AI_LAB_MODE === 'on'
-  ? [{ key: 'ailab', idx: 'AI', name: 'AI Problem Lab', meta: 'Paste a problem, replay the verified solution step by step',
-      tags: ['trace replay', 'browser sandbox'], route: '/ai-problem-lab',
-      desc: 'A solution is written for the pasted problem, checked against brute force in this browser, then replayed as a trace.' }]
+  ? [{ key: 'ailab', name: 'AI Problem Lab', route: '/ai-problem-lab',
+      desc: '문제를 붙여 넣으면 풀이를 만들어 검증하고, 실행 과정을 한 단계씩 재생합니다' }]
   : []

@@ -9,16 +9,16 @@ const emit = defineEmits(['update:modelValue'])
 <template>
   <button type="button" role="switch" :aria-checked="modelValue" class="toggle" :class="{ on: modelValue }"
           @click="emit('update:modelValue', !modelValue)">
-    <span class="box" aria-hidden="true"></span>
+    <span class="box" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M4 8.2l2.6 2.6L12 5.4" /></svg></span>
     <span>{{ label }}</span>
   </button>
 </template>
 
 <style scoped>
-.toggle{display:flex;align-items:center;gap:9px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;cursor:pointer;font-size:12px;color:var(--fg-dim);transition:border-color .2s,color .2s;user-select:none;background:transparent;text-align:left;}
-.box{width:14px;height:14px;border:1px solid var(--line-2);border-radius:4px;display:grid;place-items:center;flex:none;transition:background .2s,border-color .2s;}
-.box::after{content:"";width:7px;height:7px;border-radius:1px;background:var(--acc);transform:scale(0);transition:transform .15s;}
-.toggle.on{color:var(--fg);border-color:color-mix(in srgb,var(--acc) 30%,transparent);}
-.toggle.on .box{border-color:var(--acc);}
-.toggle.on .box::after{transform:scale(1);}
+.toggle{display:inline-flex;align-items:center;gap:8px;min-height:44px;border-radius:var(--r-ctrl);font-size:14px;color:var(--fg-dim);text-align:left;white-space:nowrap;cursor:pointer;transition:color .2s;}
+.toggle:hover,.toggle.on{color:var(--fg);}
+.box{width:16px;height:16px;flex:none;border:1px solid var(--fg-mute);border-radius:var(--r-ctrl);overflow:hidden;}
+.box svg{display:block;width:16px;height:16px;margin:-1px;fill:none;stroke:var(--panel-2);stroke-width:2;visibility:hidden;}
+.on .box{border-color:var(--fg);background:var(--fg);}
+.on .box svg{visibility:visible;}
 </style>

@@ -129,5 +129,5 @@ watch(demoId, load)
 .bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .stage { flex: 1; min-height: 0; border: 1px solid var(--line-2); }
 .cv { width: 100%; height: 100%; display: block; }
-.err { color: var(--st-reject, #ff5c5c); }
+.err { color: var(--st-reject, #ff7a70); }
 </style>

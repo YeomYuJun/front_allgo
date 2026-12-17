@@ -1,4 +1,4 @@
-// 그리기 색과 글꼴의 출처. 이름은 CSS 사용자 정의 속성(--bg, --fg, --acc, --st-<tag> 등)이다.
+// 그리기 색과 글꼴의 출처. 이름은 CSS 사용자 정의 속성(--panel, --fg, --acc, --st-<tag> 등)이다.
 // 기본 출처는 문서 루트의 CSS 변수이고 값이 없으면 fallback 을 쓴다. setTokenSource 로 출처를 바꿀 수 있다.
 
 const cache = new Map()
@@ -24,14 +24,15 @@ export function resetTokenCache() { cache.clear() }
 export function tokenColor(name, fallback) { return source ? source(name, fallback) : fromCss(name, fallback) }
 
 export function accent() { return tokenColor('--acc', '#b6e33a') }
-export function bg() { return tokenColor('--bg', '#10151d') }
-export function cell() { return tokenColor('--canvas-cell', '#151c27') }
-export function wall() { return tokenColor('--canvas-wall', '#64728a') }
-export function fg() { return tokenColor('--fg', '#dce2ea') }
-export function fgDim() { return tokenColor('--fg-dim', '#a3aebd') }
-export function fgMute() { return tokenColor('--fg-mute', '#8592a3') }
+/* 그림의 바탕. 무대의 면(--panel)이다 */
+export function bg() { return tokenColor('--panel', '#0c1618') }
+export function cell() { return tokenColor('--canvas-cell', '#1a2c30') }
+export function wall() { return tokenColor('--canvas-wall', '#2f444a') }
+export function fg() { return tokenColor('--fg', '#e6edea') }
+export function fgDim() { return tokenColor('--fg-dim', '#b1c0bd') }
+export function fgMute() { return tokenColor('--fg-mute', '#94a5a2') }
 /* --line-2 는 rgba 값이라 그대로 돌려준다 */
-export function line2() { return tokenColor('--line-2', 'rgba(148,184,224,.18)') }
+export function line2() { return tokenColor('--line-2', 'rgba(160,210,210,.24)') }
 
 /* #rrggbb 를 alpha 를 붙인 rgba 문자열로. 형식이 다르면 fallbackHex 를 쓴다 */
 function hexA(hex, fallbackHex, alpha) {
@@ -39,12 +40,12 @@ function hexA(hex, fallbackHex, alpha) {
   return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${alpha})`
 }
 
-export function bgA(alpha) { return hexA(bg(), 0x10151d, alpha) }
+export function bgA(alpha) { return hexA(bg(), 0x0c1618, alpha) }
 
 // tag 색. 키는 idle(tag 없음)과 trace/schema.js 의 TAGS
 const ST_FALLBACK = {
-  idle: 0x151c27, done: 0x33404f, candidate: 0x54d0ff, active: 0xdce2ea,
-  compare: 0xffc857, path: 0xb6e33a, reject: 0xff5c5c,
+  idle: 0x1a2c30, done: 0x3a5358, candidate: 0x54d0ff, active: 0xe6edea,
+  compare: 0xffc857, path: 0xb6e33a, reject: 0xff7a70,
 }
 
 function hex6(n) { return `#${n.toString(16).padStart(6, '0')}` }

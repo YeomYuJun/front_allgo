@@ -13,11 +13,15 @@ html { overflow-y: auto; }
 body {
   background: var(--bg);
   color: var(--fg);
+  word-break: keep-all;
+  overflow-wrap: break-word;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
+
+h1, h2, h3, h4, p, dl, dd, figure { margin: 0; }
 
 a { color: inherit; text-decoration: none; }
 
@@ -38,9 +42,13 @@ button {
 }
 
 :focus-visible {
-  outline: 2px solid var(--acc);
+  outline: 2px solid var(--fg);
   outline-offset: 2px;
 }
+
+/* 경로가 바뀔 때 글만 잠깐 사라진다. 점 무대는 이 전환 밖에 있다 */
+.page-enter-active, .page-leave-active { transition: opacity var(--t-fade); }
+.page-enter-from, .page-leave-to { opacity: 0; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {

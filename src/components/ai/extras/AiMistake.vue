@@ -91,8 +91,8 @@ async function replay() {
 .ap-mistake { border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
 .ap-mistake.muted-only { padding: 8px 14px; }
 .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.row b { font-family: var(--mono); font-size: 12px; letter-spacing: .04em; }
-.muted { font-family: var(--mono); font-size: 12px; color: var(--fg-mute); }
+.row b { font-family: var(--num); font-size: 12px; letter-spacing: .04em; }
+.muted { font-family: var(--num); font-size: 12px; color: var(--fg-mute); }
 .idea, .why { margin: 0; color: var(--fg-dim); }
 pre { margin: 0; font-family: var(--mono); font-size: 12px; white-space: pre-wrap; word-break: break-all; max-height: 180px; overflow: auto; background: var(--bg-2, transparent); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
 .diff .no { display: inline-block; min-width: 3ch; color: var(--fg-mute); margin-right: 6px; text-align: right; }
@@ -101,6 +101,6 @@ pre { margin: 0; font-family: var(--mono); font-size: 12px; white-space: pre-wra
 .diff .del { color: var(--fg-mute); text-decoration: line-through; }
 .diff .gap { color: var(--fg-mute); }
 .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px; }
-.label { font-family: var(--mono); font-size: 11px; color: var(--fg-mute); margin-bottom: 4px; }
+.label { font-family: var(--num); font-size: 11px; color: var(--fg-mute); margin-bottom: 4px; }
 .wrong { border-color: var(--acc); }
 </style>

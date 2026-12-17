@@ -13,7 +13,6 @@ export const LEGAL = {
     explain: '',
     complexity: '',
     formula: '',
-    accent: '#c8ff00',
     bodyHtml: `
 <h2>1. 개요</h2>
 
@@ -30,8 +29,8 @@ export const LEGAL = {
     무작위로 생성된 UUID 1개. 최초 방문 시 브라우저에서 생성되며 일자별 방문자 수 집계에 사용합니다.</li>
   <li><strong>이용 화면 정보</strong><br />
     방문한 실험실의 경로(예: <code>/fractal</code>). 실험실별 이용 빈도 집계와 서비스 안정성 확인에 사용합니다.</li>
-  <li><strong>화면 설정</strong> (<code>agm_hint_*</code>)<br />
-    안내 문구를 닫았는지 여부. 브라우저에만 저장되며 서버로 전송되지 않습니다.</li>
+  <li><strong>화면 설정</strong> (<code>agm-hint:*</code>, <code>agm-home-seen</code>)<br />
+    안내 문구를 닫았는지, 홈의 실험 목록을 본 적이 있는지 여부. 브라우저에만 저장되며 서버로 전송되지 않습니다.</li>
 </ul>
 
 <p>방문자 식별자는 서버에 개별 값으로 저장되지 않습니다. 서버는 하루 동안 서로 다른 방문자가 몇 명이었는지 세는 용도로만 사용하며, 이때 쓰는 저장 방식(HyperLogLog)은 구조적으로 개별 식별자를 다시 꺼낼 수 없습니다.</p>

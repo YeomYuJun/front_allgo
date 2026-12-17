@@ -1,21 +1,9 @@
+// Plotter 의 함수 6종. value 는 백엔드의 이름, eq 는 무대 위의 식(v-html 로 그리는 정적 문자열)
 export const FUNCTIONS = [
-  { value: 'bowl', label: 'Paraboloid', expr: 'x²+y²' },
-  { value: 'saddle', label: 'Saddle', expr: 'x²−y²' },
-  { value: 'monkey', label: 'Monkey saddle', expr: 'x³−3xy²' },
-  { value: 'gaussian', label: 'Gaussian well', expr: '−e^−(x²+y²)' },
-  { value: 'ripple', label: 'Ripple', expr: '0.1(x²+y²)+0.2 sinx siny' },
-  { value: 'rosenbrock', label: 'Rosenbrock', expr: '(1−x)²+100(y−x²)²' },
+  { value: 'bowl', label: 'Paraboloid', eq: 'z = x² + y²' },
+  { value: 'saddle', label: 'Saddle', eq: 'z = x² − y²' },
+  { value: 'monkey', label: 'Monkey saddle', eq: 'z = x³ − 3xy²' },
+  { value: 'gaussian', label: 'Gaussian well', eq: 'z = −e<sup>−(x² + y²)</sup>' },
+  { value: 'ripple', label: 'Ripple', eq: 'z = 0.1(x² + y²) + 0.2 sin x sin y' },
+  { value: 'rosenbrock', label: 'Rosenbrock', eq: 'z = (1 − x)² + 100(y − x²)²' },
 ]
-
-export function normalize(h, zMin, zMax) {
-  if (zMax - zMin < 1e-9) return 0.5
-  return (h - zMin) / (zMax - zMin)
-}
-
-function lerp(a, b, t) { return a + (b - a) * t }
-
-// height ramp: low deep-teal to high lime. t in [0,1] -> [r,g,b] in [0,1]
-export function heightColor(t) {
-  const c = Math.max(0, Math.min(1, t))
-  return [lerp(0.26, 0.78, c), lerp(0.38, 1.0, c), lerp(0.44, 0.0, c)]
-}

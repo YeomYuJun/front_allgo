@@ -10,5 +10,5 @@ defineProps({
 </template>
 
 <style scoped>
-.hint{font-family:var(--sans);font-size:12px;line-height:1.6;color:var(--fg-mute);}
+.hint{font-family:var(--sans);font-size:14px;line-height:1.6;color:var(--fg-mute);}
 </style>

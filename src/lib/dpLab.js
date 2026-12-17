@@ -74,13 +74,13 @@ export function createDpLab(canvas, opts = {}) {
       if (onPath) { ctx.strokeStyle = ACC; ctx.lineWidth = 2; ctx.strokeRect(x + 1, y + 1, cell - 4, cell - 4) }
       // gold value (top-left small)
       ctx.fillStyle = onPath ? accentA(0.7) : 'rgba(154,158,164,0.7)'
-      ctx.font = `${Math.max(9, Math.round(cell * 0.2))}px 'Space Mono', monospace`
+      ctx.font = `${Math.max(9, Math.round(cell * 0.2))}px 'Pretendard', sans-serif`
       ctx.textAlign = 'left'; ctx.textBaseline = 'top'
       ctx.fillText(grid[r][c], x + 5, y + 4)
       // dp value (center) when filled
       if (isFilled && dp.length > 0) {
         ctx.fillStyle = onPath ? ACC : '#edeef0'
-        ctx.font = `600 ${Math.max(12, Math.round(cell * 0.34))}px 'Archivo', sans-serif`
+        ctx.font = `600 ${Math.max(12, Math.round(cell * 0.34))}px 'Pretendard', sans-serif`
         ctx.textAlign = 'center'; ctx.textBaseline = 'middle'
         ctx.fillText(dp[r][c], x + cell / 2, y + cell / 2 + 2)
         // choice arrow

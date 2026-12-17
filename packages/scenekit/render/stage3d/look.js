@@ -125,7 +125,7 @@ export function createLook() {
     touch() { if (lights) lights.touch() },
 
     /*
-     * 무대를 불투명하게 지울 색: el 에서 위로 올라가며 처음 만나는 불투명 배경색(없으면 테마의 --bg)이 톤 매핑 뒤 그대로 나오는 선형 색.
+     * 무대를 불투명하게 지울 색: el 에서 위로 올라가며 처음 만나는 불투명 배경색(없으면 테마의 --panel)이 톤 매핑 뒤 그대로 나오는 선형 색.
      * 반투명 판은 이 색 위에 섞인다(WebGPURenderer 는 선형 공간에서 섞은 뒤 sRGB 로 바꾸므로 투명한 캔버스에서는 반투명 면이 밝아진다)
      */
     clearColor(el) {
@@ -136,7 +136,7 @@ export function createLook() {
         const a = m[4] === undefined ? 1 : m[4].endsWith('%') ? parseFloat(m[4]) / 100 : parseFloat(m[4])
         if (a >= 0.99) { css = `rgb(${m[1]}, ${m[2]}, ${m[3]})`; break }
       }
-      const c = cssRgba(css) || [0.063, 0.082, 0.114, 1]
+      const c = cssRgba(css) || [0.047, 0.086, 0.094, 1]
       const v = preToneMapped(c.slice(0, 3).map(TO_LINEAR))
       return new THREE.Color(v[0], v[1], v[2])
     },

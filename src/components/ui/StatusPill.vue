@@ -9,8 +9,9 @@ defineProps({
 </template>
 
 <style scoped>
-.pill{display:inline-block;font-size:12px;border-radius:var(--r-chip);padding:2px 10px;border:1px solid var(--line-2);color:var(--fg-dim);white-space:nowrap;}
-.ok{color:var(--acc);border-color:color-mix(in srgb,var(--acc) 35%,transparent);}
-.warn{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 35%,transparent);}
-.bad{color:var(--danger);border-color:color-mix(in srgb,var(--danger) 35%,transparent);}
+/* 상태를 글자색과 같은 색의 옅은 면으로 알린다 */
+.pill{display:inline-block;font-size:14px;line-height:1.6;border-radius:var(--r-chip);padding:0 8px;color:var(--fg-dim);background:var(--fill);white-space:nowrap;}
+.ok{color:var(--fg);}
+.warn{color:var(--warn);background:var(--warn-ghost);}
+.bad{color:var(--danger);background:var(--danger-ghost);}
 </style>

@@ -1,34 +1,39 @@
 :root{
-  --bg:#10151d; --bg-2:#131a24; --panel:#161d28; --panel-2:#1b2431;
-  --canvas-cell:#151c27; --canvas-wall:#64728a;
-  --line:rgba(148,184,224,.10); --line-2:rgba(148,184,224,.18);
-  --glass:rgba(16,21,29,.72); --glass-strong:rgba(16,21,29,.92);
-  --fg:#dce2ea; --fg-dim:#a3aebd; --fg-mute:#8592a3;
-  --brand:#c8ff00; /* 로고, nav CTA 전용 */
-  --acc:#b6e33a; --acc-deep:#93bd22; --acc-ghost:rgba(182,227,58,.10);
-  --cta:var(--brand); --cta-ghost:rgba(200,255,0,.10);
-  --pal-lime:#b6e33a; --pal-cyan:#54d0ff; --pal-amber:#ffc857;
-  --pal-violet:#b18cff; --pal-mint:#6ee7a0; --pal-rose:#ff8fa3;
-  --theme-rot:0deg;
+  /* 면: 페이지, 페이지 안의 밝은 면, 무대, 조작대 */
+  --bg:#1d2d31; --bg-2:#22343a; --panel:#0c1618; --panel-2:#142226;
+  --canvas-cell:#1a2c30; --canvas-wall:#2f444a;
+  --line:rgba(160,210,210,.14); --line-2:rgba(160,210,210,.24);
+  --glass:rgba(29,45,49,.72); --glass-strong:rgba(29,45,49,.92);
+  --fg:#e6edea; --fg-dim:#b1c0bd; --fg-mute:#94a5a2;
+  /* 보조 버튼의 면: 기본, 가리킴, 고름. 목록에서 고른 줄은 --row-on */
+  --fill:rgba(160,210,210,.07); --fill-2:rgba(160,210,210,.14); --fill-on:rgba(220,226,234,.18); --row-on:rgba(230,237,234,.1);
+  /* 강조색의 기본값. 실제 값은 lib/palette.js 가 넣는다 */
+  --acc:#b6e33a; --acc-hover:#c4ec55; --acc-deep:#93bd22; --acc-ghost:color-mix(in srgb,var(--acc) 10%,transparent);
   --warn:#ffb224; --warn-ghost:rgba(255,178,36,.12);
-  --danger:#ff5c5c; --danger-ghost:rgba(255,92,92,.12);
-  --st-idle:var(--canvas-cell); --st-done:#33404f; --st-candidate:var(--pal-cyan); --st-active:var(--fg);
-  --st-path:var(--pal-lime); --st-compare:var(--pal-amber); --st-reject:var(--danger);
-  --sans:'Archivo','Pretendard',system-ui,sans-serif;
+  --danger:#ff7a70; --danger-ghost:rgba(255,122,112,.12);
+  /* 추적 뷰의 단계 색. 강조색을 바꿔도 그대로다 */
+  --st-idle:var(--canvas-cell); --st-done:#3a5358; --st-active:var(--fg); --st-candidate:#54d0ff;
+  --st-compare:#ffc857; --st-path:#b6e33a; --st-reject:#ff7a70;
+  /* 글과 수치는 sans 와 num, 코드와 입출력 예제만 mono, 수식은 serif */
+  --sans:'Pretendard','Archivo',system-ui,sans-serif;
+  --num:var(--sans);
   --mono:'Space Mono','Pretendard',ui-monospace,monospace;
   --serif:'Newsreader',Georgia,serif;
-  --fs-11:11px; --fs-12:12px; --fs-13:13px; --fs-15:15px; --fs-18:18px; --fs-24:24px;
-  --r-panel:14px; --r-card:10px; --r-ctrl:8px; --r-chip:20px; --r-pill:30px;
-  --shadow-glow:0 8px 28px color-mix(in srgb,var(--acc) 20%,transparent);
+  --r-panel:8px; --r-ctrl:4px; --r-chip:4px; --r-sheet:24px;
+  --ease:cubic-bezier(.2,.8,.2,1);
+  /* 움직임 시간의 기본값. 실제 값은 lib/motionTime.js 가 넣는다 */
+  --t-fade:.14s; --t-move:.6s; --t-morph:.8s; --t-line:.45s; --t-scroll:.6s;
+  /* 가운데 1200px 본문의 좌우 여백 */
+  --side:max(32px,50vw - 600px);
+  /* 페이지 면의 모눈. 세로줄은 본문의 왼쪽과 오른쪽 끝에 맞는다. 끄려면 --grid 를 none 으로 */
+  --g1:rgba(160,210,210,.03); --g2:rgba(160,210,210,.055);
+  --grid:linear-gradient(var(--g2) 1px,transparent 1px),linear-gradient(90deg,var(--g2) 1px,transparent 1px),linear-gradient(var(--g1) 1px,transparent 1px),linear-gradient(90deg,var(--g1) 1px,transparent 1px);
 }
-:root[data-theme="cyan"]{--acc:#54d0ff;--acc-deep:#2fa8d8;--acc-ghost:rgba(84,208,255,.10);--theme-rot:122deg;}
-:root[data-theme="amber"]{--acc:#ffc857;--acc-deep:#d9a437;--acc-ghost:rgba(255,200,87,.12);--theme-rot:-35deg;}
-.agm-root{background:var(--bg);color:var(--fg);font-family:var(--sans);min-height:100vh;-webkit-font-smoothing:antialiased;line-height:1.5;}
+@media (max-width:860px){ :root{--side:16px;} }
+.agm-root{position:relative;color:var(--fg);font-family:var(--sans);font-size:16px;min-height:100vh;-webkit-font-smoothing:antialiased;line-height:1.6;}
 .agm-root .mono{font-family:var(--mono);}
-.agm-grid-bg::before{content:"";position:fixed;inset:0;z-index:0;pointer-events:none;
-  background-image:
-    linear-gradient(rgba(126,178,226,.03) 1px,transparent 1px),
-    linear-gradient(90deg,rgba(126,178,226,.03) 1px,transparent 1px),
-    linear-gradient(rgba(126,178,226,.06) 1px,transparent 1px),
-    linear-gradient(90deg,rgba(126,178,226,.06) 1px,transparent 1px);
-  background-size:24px 24px,24px 24px,120px 120px,120px 120px;}
+.agm-grid-bg{background-color:var(--bg);background-image:var(--grid);background-position:var(--side) 0;background-size:120px 120px,120px 120px,24px 24px,24px 24px;}
+/* 수식 글자 */
+.agm-eq{font-family:var(--serif);font-style:italic;font-size:24px;line-height:1.6;color:var(--fg);}
+.agm-eq sup,.agm-eq sub{font-size:.65em;line-height:0;}
+@media (max-width:860px){ .agm-eq{font-size:18px;} }

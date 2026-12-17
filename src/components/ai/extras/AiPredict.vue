@@ -142,12 +142,12 @@ onBeforeUnmount(stopListening)
 <style scoped>
 .ap-predict { border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
 .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.row b { font-family: var(--mono); font-size: 12px; letter-spacing: .04em; }
-.score, .muted { font-family: var(--mono); font-size: 12px; color: var(--fg-mute); }
+.row b { font-family: var(--num); font-size: 12px; letter-spacing: .04em; }
+.score, .muted { font-family: var(--num); font-size: 12px; color: var(--fg-mute); }
 .sm { padding: 7px 12px; }
 .toggle { margin-left: auto; }
 .msg { color: var(--fg-dim); }
 .result { border-left: 3px solid var(--line); padding-left: 10px; color: var(--fg-dim); }
 .result.ok { border-left-color: var(--acc); }
-.result b { font-family: var(--mono); color: var(--fg); }
+.result b { font-family: var(--num); color: var(--fg); }
 </style>

@@ -94,7 +94,7 @@ export function createSortLab(canvas, opts = {}) {
     if (pivot >= 0 && phase !== 'done') {
       const x = padX + pivot * bw + bw / 2
       ctx.fillStyle = WARN
-      ctx.font = "10px 'Space Mono', monospace"
+      ctx.font = "10px 'Pretendard', sans-serif"
       ctx.textAlign = 'center'
       ctx.fillText('pivot', x, padTop - 12)
     }

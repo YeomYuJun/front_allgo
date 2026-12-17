@@ -1,33 +1,28 @@
 <script setup>
-import { accentHex, bg } from '../lib/theme.js'
-import { ref, computed, watch } from 'vue'
-import * as THREE from 'three'
-import { setLinePoints } from '../three/linePoints.js'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import AlgorithmLayout from './ui/AlgorithmLayout.vue'
-import AlgoViewport from './ui/AlgoViewport.vue'
-import ControlPanel from './ui/ControlPanel.vue'
+import AppButton from './ui/AppButton.vue'
+import ApplicationCards from './ui/ApplicationCards.vue'
+import LabExplain from './ui/LabExplain.vue'
 import RangeField from './ui/RangeField.vue'
 import SegControl from './ui/SegControl.vue'
 import ToggleControl from './ui/ToggleControl.vue'
-import AppButton from './ui/AppButton.vue'
-import Readout from './ui/Readout.vue'
-import ApplicationCards from './ui/ApplicationCards.vue'
-import Hint from './ui/Hint.vue'
-import LabExplain from './ui/LabExplain.vue'
-import { useThreeViewport } from '../composables/useThreeViewport.js'
+import StageBar from './stage/StageBar.vue'
+import StageSlot from './stage/StageSlot.vue'
 import { useLabHotkeys } from '../composables/useLabHotkeys.js'
-import { surface as fetchSurface, descend as fetchDescent } from '../services/plotterApi.js'
-import { FUNCTIONS, normalize, heightColor } from '../lib/plotter.js'
+import { useLabStage } from '../composables/useLabStage.js'
+import { descend as fetchDescent, surface as fetchSurface } from '../services/plotterApi.js'
+import { FUNCTIONS } from '../lib/plotter.js'
+import { POINTS } from '../stage/stage.js'
+import { MODE } from '../stage/shaders.js'
+import { num } from '../stage/points.js'
+import { createSurface, describeDescent, pickOnSurface, plotterInk, plotterPoints, plotterProgress, plotterView } from '../stage/plots/plotter.js'
 import APP_CARDS from '../content/applications/plotter.js'
 import { LABS } from '../content/labs.js'
 
 const content = LABS['/plotter']
 
-const S = 3
-const HY = 1.4
-const ACC = accentHex()
-
-const hostRef = ref(null)
+const stageRef = ref(null)
 const fn = ref('saddle')
 const range = ref(2.4)
 const resolution = ref(30)
@@ -36,324 +31,208 @@ const axesOn = ref(true)
 const criticalOn = ref(true)
 const heightColorOn = ref(true)
 const startX = ref(1.4)
-const startY = ref(1.4)
+const startY = ref(0.1)
 const learningRate = ref(0.08)
 const maxIterations = ref(60)
 
-const iterText = ref('— / —')
-const valText = ref('—')
-const posText = ref('—')
-const gradText = ref('—')
-const previewStatus = ref(null) // { kind: 'converged'|'diverging'|'maxiter', steps }
+const result = ref(null) // 지금 그림의 응답과 그때의 값: { surface, critical, path, end, fn, range }
+const shown = ref(0) // 화면에 보인 걸음 번호(소수)
+const going = ref(false)
+const slow = ref(false)
+const failed = ref(false)
 
-let sm = null
-let surfaceData = null
-let mesh = null, axesGroup = null, critMarker = null
-let pathLine = null, previewLine = null, startMarker = null, headMarker = null
-let descentPath = null, shown = 0, animating = false
-let computing = false, dirty = false
-let previewTimer = null, previewToken = 0
-let downX = 0, downY = 0
-const raycaster = new THREE.Raycaster()
+const steps = computed(() => (result.value ? result.value.path.length - 1 : 0))
+const clampToRange = (v) => Number(Math.max(-range.value, Math.min(range.value, v)).toFixed(2))
 
-const fnMeta = (k) => FUNCTIONS.find((f) => f.value === k) || FUNCTIONS[0]
-
-function wx(i, n) { return (-1 + (2 * i) / n) * S }
-function wy(h) { return (normalize(h, surfaceData.zMin, surfaceData.zMax) * 2 - 1) * HY }
-function worldX(mx) { return (mx / range.value) * S }
-function clampToRange(v) { return Math.max(-range.value, Math.min(range.value, v)) }
-
-function disc(r, color, opacity) {
-  return new THREE.Mesh(new THREE.SphereGeometry(r, 16, 16), new THREE.MeshBasicMaterial({ color, transparent: true, opacity }))
-}
-
-function buildAxes() {
-  const g = new THREE.Group()
-  const pts = [-S, 0, 0, S, 0, 0, 0, -HY, 0, 0, HY, 0, 0, 0, -S, 0, 0, S]
-  const geo = new THREE.BufferGeometry()
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3))
-  g.add(new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.22 })))
-  return g
-}
-
-useThreeViewport(hostRef, {
-  background: bg(),
-  cameraPosition: [4.6, 4.2, 4.6],
-  onReady: (manager) => {
-    sm = manager
-    sm.controls.enablePan = false
-    mesh = new THREE.Mesh(
-      new THREE.BufferGeometry(),
-      new THREE.MeshBasicMaterial({ vertexColors: true, wireframe: true, side: THREE.DoubleSide }),
-    )
-    axesGroup = buildAxes()
-    critMarker = disc(0.06, 0xffffff, 1)
-    pathLine = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: ACC }))
-    previewLine = new THREE.Line(
-      new THREE.BufferGeometry(),
-      new THREE.LineDashedMaterial({ color: ACC, transparent: true, opacity: 0.8, dashSize: 0.1, gapSize: 0.08 }),
-    )
-    startMarker = disc(0.05, 0xffffff, 0.85)
-    headMarker = disc(0.07, ACC, 1)
-    startMarker.visible = false
-    headMarker.visible = false
-    sm.scene.add(mesh, axesGroup, critMarker, pathLine, previewLine, startMarker, headMarker)
-    sm.setCustomUpdateFunction(update)
-    sm.renderer.domElement.addEventListener('pointerdown', onPointerDown)
-    sm.renderer.domElement.addEventListener('pointerup', onPointerUp)
-    recompute()
+/* ---- 그림 ---- */
+const plot = useLabStage(stageRef, {
+  lab: 'plotter',
+  mode: MODE.order,
+  orbit: true,
+  view: () => plotterView(result.value?.fn),
+  tick(dt, calm) {
+    if (!result.value) return null
+    if (going.value) {
+      // 반복이 많아도 5초 안에 끝나게 속도를 맞춘다
+      shown.value = calm ? steps.value : Math.min(steps.value, shown.value + dt * Math.max(22, steps.value / 5))
+      if (shown.value >= steps.value) going.value = false
+    }
+    return plotterProgress(shown.value, steps.value, going.value)
   },
+  inkKey: () => [criticalOn.value, shown.value],
+  ink: (c, pr) => plotterInk(c, pr, result.value, { step: shown.value, axes: axesOn.value, critical: criticalOn.value }),
+  press(x, y, pr) {
+    const p = result.value && pickOnSurface(result.value.surface, x, y, pr)
+    if (p) { startX.value = clampToRange(p.x); startY.value = clampToRange(p.y) }
+  },
+  restore: () => draw(false),
 })
 
-async function recompute() {
-  if (!mesh) return
-  if (computing) { dirty = true; return }
-  computing = true
+function draw(morph) {
+  const r = result.value
+  if (r) plot.redraw(plotterPoints(POINTS, r.surface, r.path, { wire: wireframe.value, axes: axesOn.value, heat: heightColorOn.value }), morph)
+}
+
+/* ---- 응답 ---- */
+let busy = false, again = false, needSurface = true, morphNext = false, descentTimer = null, slowTimer = null, raw = null, gone = false
+
+// 한 번에 하나만 요청하고, 기다리는 동안 값이 또 바뀌면 끝난 뒤 마지막 값으로 한 번 더 요청한다
+async function load() {
+  clearTimeout(descentTimer)
+  if (busy) { again = true; return }
+  busy = true
+  if (!slowTimer) slowTimer = setTimeout(() => { slow.value = true }, 400)
+  const withSurface = needSurface || !raw, morph = morphNext
+  needSurface = morphNext = false
+  const at = { fn: fn.value, range: range.value, resolution: resolution.value }
   try {
-    surfaceData = await fetchSurface({ fn: fn.value, range: range.value, resolution: resolution.value })
-    rebuildSurface()
-    rebuildCritical()
-    schedulePreview()
+    const [surface, descent] = await Promise.all([
+      withSurface ? fetchSurface(at, { quiet: true }) : raw,
+      fetchDescent({
+        fn: at.fn, startX: startX.value, startY: startY.value, learningRate: learningRate.value,
+        maxIterations: maxIterations.value, classic: true, range: at.range,
+      }, { quiet: true }),
+    ])
+    if (gone) return
+    raw = surface
+    result.value = {
+      surface: withSurface ? createSurface(surface, at.fn, at.range) : result.value.surface,
+      critical: surface.critical, path: descent.path, end: describeDescent(descent, at.range), fn: at.fn, range: at.range,
+    }
+    failed.value = false
+    going.value = false
+    shown.value = steps.value
+    draw(morph)
   } catch (e) {
-    console.error('Plotter surface failed:', e)
+    console.error('Plotter request failed:', e)
+    failed.value = true
+    going.value = false
+    needSurface = needSurface || withSurface
+    morphNext = morphNext || morph
   } finally {
-    computing = false
-    if (dirty) { dirty = false; recompute() }
+    busy = false
+    if (again && !gone) { again = false; load() } else { clearTimeout(slowTimer); slowTimer = null; slow.value = false }
   }
 }
 
-function rebuildSurface() {
-  const z = surfaceData.z
-  const n = z.length - 1
-  const count = (n + 1) * (n + 1)
-  const pos = new Float32Array(count * 3)
-  const col = new Float32Array(count * 3)
-  for (let i = 0; i <= n; i++) {
-    for (let j = 0; j <= n; j++) {
-      const idx = (i * (n + 1) + j) * 3
-      pos[idx] = wx(i, n)
-      pos[idx + 1] = wy(z[i][j])
-      pos[idx + 2] = wx(j, n)
-      const c = heightColorOn.value ? heightColor(normalize(z[i][j], surfaceData.zMin, surfaceData.zMax)) : [0.45, 0.48, 0.5]
-      col[idx] = c[0]; col[idx + 1] = c[1]; col[idx + 2] = c[2]
-    }
-  }
-  const indices = []
-  for (let i = 0; i < n; i++) {
-    for (let j = 0; j < n; j++) {
-      const a = i * (n + 1) + j, b = a + 1, c = a + (n + 1), d = c + 1
-      indices.push(a, c, b, b, c, d)
-    }
-  }
-  // 렌더러가 geometry 단위로 wireframe 인덱스를 캐시하므로, 크기가 바뀌면 재사용 대신 교체해야 한다
-  const g = new THREE.BufferGeometry()
-  g.setAttribute('position', new THREE.BufferAttribute(pos, 3))
-  g.setAttribute('color', new THREE.BufferAttribute(col, 3))
-  g.setIndex(indices)
-  g.computeBoundingSphere()
-  mesh.geometry.dispose()
-  mesh.geometry = g
+// 같은 순간에 바뀐 값들은 요청 하나로 묶는다
+let queued = false
+function loadSurface(morph) {
+  needSurface = true
+  morphNext = morphNext || morph
+  if (queued) return
+  queued = true
+  queueMicrotask(() => { queued = false; if (!gone) load() })
 }
+function scheduleDescent() { clearTimeout(descentTimer); descentTimer = setTimeout(load, 160) }
 
-function rebuildCritical() {
-  const c = surfaceData.critical
-  critMarker.position.set(worldX(c.x), wy(c.z), worldX(c.y))
-}
-
-function pathPoint(p) {
-  return new THREE.Vector3(worldX(p.x), wy(p.z) + 0.03, worldX(p.y))
-}
-
-// ── live descent preview: every parameter change re-solves and shows the full dashed path ──
-function schedulePreview() {
-  clearTimeout(previewTimer)
-  previewTimer = setTimeout(previewNow, 160)
-}
-
-async function previewNow() {
-  if (!surfaceData) return
-  const token = ++previewToken
-  try {
-    const res = await fetchDescent({
-      fn: fn.value, startX: startX.value, startY: startY.value,
-      learningRate: learningRate.value, maxIterations: maxIterations.value,
-      classic: true, range: range.value,
-    })
-    if (token !== previewToken || !previewLine || !res.path.length) return
-    descentPath = res.path
-    animating = false
-    shown = descentPath.length
-    const pts = descentPath.map(pathPoint)
-    setLinePoints(previewLine, pts)
-    previewLine.computeLineDistances()
-    previewLine.visible = true
-    setLinePoints(pathLine, [])
-    headMarker.visible = false
-    startMarker.position.copy(pts[0])
-    startMarker.visible = true
-    const first = descentPath[0]
-    const last = descentPath[descentPath.length - 1]
-    const steps = descentPath.length - 1
-    if (res.converged) previewStatus.value = { kind: 'converged', steps }
-    else if (last.z > first.z + 1e-9) previewStatus.value = { kind: 'diverging', steps }
-    else previewStatus.value = { kind: 'maxiter', steps }
-    iterText.value = `${steps} / ${maxIterations.value}`
-    valText.value = last.z.toFixed(4)
-    posText.value = `${last.x.toFixed(2)}, ${last.y.toFixed(2)}`
-    gradText.value = Math.hypot(last.gradientX, last.gradientY).toFixed(4)
-  } catch (e) {
-    console.error('Plotter descent preview failed:', e)
-  }
-}
-
-// ── click (no drag) on the surface moves the start point ──
-function onPointerDown(e) { downX = e.clientX; downY = e.clientY }
-function onPointerUp(e) {
-  if (Math.abs(e.clientX - downX) + Math.abs(e.clientY - downY) > 6) return
-  if (!mesh || !sm || !sm.camera) return
-  const rect = sm.renderer.domElement.getBoundingClientRect()
-  const ndc = new THREE.Vector2(
-    ((e.clientX - rect.left) / rect.width) * 2 - 1,
-    -((e.clientY - rect.top) / rect.height) * 2 + 1,
-  )
-  raycaster.setFromCamera(ndc, sm.camera)
-  const hits = raycaster.intersectObject(mesh)
-  if (!hits.length) return
-  const p = hits[0].point
-  startX.value = Number(clampToRange((p.x / S) * range.value).toFixed(2))
-  startY.value = Number(clampToRange((p.z / S) * range.value).toFixed(2))
-}
-
-// ── frame loop: only animates after "Animate descent" ──
-function update() {
-  if (!animating || !descentPath) return
-  shown = Math.min(descentPath.length, shown + 0.5)
-  const drawn = Math.floor(shown)
-  const pts = []
-  for (let i = 0; i < drawn; i++) pts.push(pathPoint(descentPath[i]))
-  if (pts.length) {
-    setLinePoints(pathLine, pts)
-    headMarker.position.copy(pts[pts.length - 1]); headMarker.visible = true
-    startMarker.position.copy(pathPoint(descentPath[0])); startMarker.visible = true
-  }
-  const k = Math.max(0, drawn - 1)
-  const p = descentPath[k]
-  iterText.value = `${k} / ${descentPath.length - 1}`
-  valText.value = p.z.toFixed(4)
-  posText.value = `${p.x.toFixed(2)}, ${p.y.toFixed(2)}`
-  gradText.value = Math.hypot(p.gradientX, p.gradientY).toFixed(4)
-  if (shown >= descentPath.length) animating = false
-}
-
-async function animateDescent() {
-  if (!descentPath) await previewNow()
-  if (!descentPath) return
-  previewLine.visible = false
-  setLinePoints(pathLine, [])
-  shown = 0
-  animating = true
-}
-
-function resetDescent() {
-  previewToken++
-  clearTimeout(previewTimer)
-  descentPath = null
-  animating = false
-  shown = 0
-  previewStatus.value = null
-  if (pathLine) setLinePoints(pathLine, [])
-  if (previewLine) previewLine.visible = false
-  if (startMarker) startMarker.visible = false
-  if (headMarker) headMarker.visible = false
-  iterText.value = '— / —'; valText.value = '—'; posText.value = '—'; gradText.value = '—'
-}
-
-watch([fn, resolution], () => { resetDescent(); recompute() })
+watch(fn, () => loadSurface(true))
+watch(resolution, () => loadSurface(false))
 watch(range, () => {
-  // keep the start point inside the (possibly smaller) domain
-  startX.value = Number(clampToRange(startX.value).toFixed(2))
-  startY.value = Number(clampToRange(startY.value).toFixed(2))
-  resetDescent()
-  recompute()
+  // 시작점이 줄어든 정의역 안에 남게 한다
+  startX.value = clampToRange(startX.value)
+  startY.value = clampToRange(startY.value)
+  loadSurface(false)
 })
-watch([startX, startY, learningRate, maxIterations], schedulePreview)
-watch(wireframe, (v) => { if (mesh) mesh.material.wireframe = v })
-watch(axesOn, (v) => { if (axesGroup) axesGroup.visible = v })
-watch(criticalOn, (v) => { if (critMarker) critMarker.visible = v })
-watch(heightColorOn, () => { if (surfaceData) rebuildSurface() })
+watch([startX, startY, learningRate, maxIterations], scheduleDescent)
+watch(wireframe, () => draw(true))
+watch([axesOn, heightColorOn], () => draw(false))
 
-useLabHotkeys({
-  onPlayPause: animateDescent,
-  onReset: resetDescent,
+onMounted(() => loadSurface(true))
+onBeforeUnmount(() => { gone = true; clearTimeout(descentTimer); clearTimeout(slowTimer) })
+
+/* ---- 실행 ---- */
+const runLabel = computed(() => {
+  if (failed.value) return '다시 시도'
+  if (going.value) return '멈춤'
+  return ran.value ? '다시 실행' : '경사하강 실행'
 })
+const ran = ref(false)
+watch(result, () => { ran.value = false })
+function run() {
+  if (failed.value) { load(); return }
+  if (!result.value) return
+  if (going.value) { going.value = false; return }
+  ran.value = true
+  shown.value = 0
+  going.value = true
+}
+function showResult() { going.value = false; shown.value = steps.value }
+
+useLabHotkeys({ onPlayPause: run, onReset: showResult })
 
 function applyPreset(p) {
-  if (p.fn != null) fn.value = p.fn
-  if (p.resolution != null) resolution.value = p.resolution
-  if (p.heightColorOn != null) heightColorOn.value = p.heightColorOn
-  if (p.criticalOn != null) criticalOn.value = p.criticalOn
-  if (p.startX != null) startX.value = p.startX
-  if (p.startY != null) startY.value = p.startY
-  if (p.learningRate != null) learningRate.value = p.learningRate
-  if (p.maxIterations != null) maxIterations.value = p.maxIterations
-  window.scrollTo({ top: 0, behavior: 'smooth' })
+  fn.value = p.fn
+  range.value = p.range
+  startX.value = p.startX
+  startY.value = p.startY
+  learningRate.value = p.learningRate
+  maxIterations.value = p.maxIterations
+  heightColorOn.value = p.heightColorOn
+  criticalOn.value = p.criticalOn
+  plot.resetOrbit()
+  window.scrollTo({ top: 0, behavior: plot.calm ? 'auto' : 'smooth' })
 }
 
+/* ---- 글 ---- */
+const meta = computed(() => FUNCTIONS.find((f) => f.value === fn.value))
+const domain = computed(() => `x, y = −${range.value.toFixed(1)} ~ ${range.value.toFixed(1)}`)
+const reads = computed(() => {
+  const r = result.value, p = r?.path[Math.min(steps.value, Math.floor(shown.value))]
+  return [
+    { k: '반복', v: p ? `${Math.floor(shown.value)} / ${maxIterations.value}` : '-' },
+    { k: 'f(x, y)', v: p ? num(p.z, 4) : '-', acc: true },
+    { k: '위치', v: p ? `${num(p.x)}, ${num(p.y)}` : '-' },
+    { k: '기울기 크기', v: p ? Math.hypot(p.gradientX, p.gradientY).toFixed(4) : '-' },
+  ]
+})
+function describe(e) {
+  if (e.kind === 'converged') return `결과: ${e.steps}번 만에 수렴합니다`
+  if (e.kind === 'diverging') return '결과: 함숫값이 커집니다. 학습률을 낮춰 보세요'
+  if (e.kind === 'edge') return `결과: ${e.at}번째 반복에서 ${e.axis} = ${num(e.value, 1)} 경계에 닿${e.stays ? '고, 그 뒤로는 경계에 붙어 있습니다' : '았습니다'}`
+  return `결과: 최대 반복 ${e.steps}번에 도달합니다`
+}
+const diverging = computed(() => !going.value && !failed.value && result.value?.end.kind === 'diverging')
+const status = computed(() => {
+  if (failed.value) return '서버에서 결과를 받지 못했습니다'
+  if (slow.value) return '계산하고 있습니다'
+  if (!result.value) return ''
+  if (shown.value < steps.value) return going.value ? `실행 중: ${Math.floor(shown.value)}번째 반복` : `멈춤: ${Math.floor(shown.value)}번째 반복`
+  return describe(result.value.end)
+})
+const tone = computed(() => (failed.value ? 'danger' : diverging.value && !slow.value ? 'warn' : ''))
+
+const fixed = (v) => num(v)
+const rangeFmt = (v) => `±${v.toFixed(1)}`
+const rateFmt = (v) => v.toFixed(3)
 const resFmt = (v) => `${v} × ${v}`
-const rangeFmt = (v) => `± ${v.toFixed(1)}`
-const lrFmt = (v) => v.toFixed(3)
-const readoutItems = computed(() => [
-  { k: 'iteration', v: iterText.value },
-  { k: 'ƒ(x,y)', v: valText.value, acc: true },
-  { k: 'position', v: posText.value },
-  { k: '‖∇ƒ‖', v: gradText.value },
-])
 </script>
 
 <template>
-  <AlgorithmLayout
-    :index="content.index" :title="content.heading"
-    :subtitle="content.subtitle"
-    :tags="content.tags" :eq="content.eq">
-    <template #viewport>
-      <AlgoViewport hint="표면을 클릭하면 경사하강 시작점이 이동합니다 · 드래그로 회전">
-        <template #expr>{{ fnMeta(fn).expr }}</template>
-        <template #bar-right><Hint tag="span">click surface to set start · drag to orbit</Hint></template>
-        <template #status>
-          <div class="ln">surface · <b>{{ fnMeta(fn).label }}</b></div>
-          <div v-if="previewStatus" class="ln" :class="{ warn: previewStatus.kind === 'diverging' }">
-            <template v-if="previewStatus.kind === 'converged'">preview · converges in <b>k={{ previewStatus.steps }}</b></template>
-            <template v-else-if="previewStatus.kind === 'diverging'">preview · <b>diverging</b> — lower α</template>
-            <template v-else>preview · <b>k={{ previewStatus.steps }}</b> · max iterations</template>
-          </div>
+  <AlgorithmLayout :title="content.heading" :subtitle="content.subtitle">
+    <template #stage>
+      <StageSlot ref="stageRef" :eq="meta.eq" :domain="domain" hint="끌면 회전하고, 곡면을 누르면 그 자리에서 시작합니다"
+        :reads="reads" :status="status" :tone="tone" :label="`${meta.label} 곡면과 경사하강 경로. 방향키로 회전합니다`" />
+      <StageBar more-label="경사하강 설정">
+        <template #pick><SegControl v-model="fn" :options="FUNCTIONS" label="함수" scroll /></template>
+        <template #acts><AppButton @click="run">{{ runLabel }}</AppButton></template>
+        <template #fields>
+          <RangeField v-model="range" inline :min="2" :max="6" :step="0.2" label="범위" :format="rangeFmt" />
+          <RangeField v-model="learningRate" inline :warn="diverging" :min="0.001" :max="0.25" :step="0.001" label="학습률 α" :format="rateFmt" />
         </template>
-        <div ref="hostRef" class="vp-host"></div>
-      </AlgoViewport>
-    </template>
-
-    <template #controls>
-      <ControlPanel number="01" title="Surface">
-        <SegControl v-model="fn" :options="FUNCTIONS" />
-        <RangeField v-model="range" :min="2" :max="6" :step="0.2" label="Domain range" :format="rangeFmt" />
-        <RangeField v-model="resolution" :min="16" :max="54" :step="2" label="Resolution" :format="resFmt" />
-        <div class="toggles">
-          <ToggleControl v-model="wireframe" label="Wireframe" />
-          <ToggleControl v-model="axesOn" label="Axes" />
-          <ToggleControl v-model="criticalOn" label="Critical pt" />
-          <ToggleControl v-model="heightColorOn" label="Height color" />
-        </div>
-      </ControlPanel>
-      <ControlPanel number="02" title="Gradient descent">
-        <RangeField v-model="startX" :min="-range" :max="range" :step="0.1" label="Start · x₀" :format="(v) => v.toFixed(2)" />
-        <RangeField v-model="startY" :min="-range" :max="range" :step="0.1" label="Start · y₀" :format="(v) => v.toFixed(2)" />
-        <RangeField v-model="learningRate" :min="0.005" :max="0.25" :step="0.005" label="Learning rate · α" :format="lrFmt" />
-        <RangeField v-model="maxIterations" :min="10" :max="120" :step="5" label="Max iterations" />
-        <div class="btnrow">
-          <AppButton @click="animateDescent">Animate descent →</AppButton>
-          <AppButton variant="ghost" @click="resetDescent">Reset</AppButton>
-        </div>
-        <Readout :items="readoutItems" />
-      </ControlPanel>
+        <template #toggles>
+          <ToggleControl v-model="wireframe" label="철망" />
+          <ToggleControl v-model="axesOn" label="좌표축" />
+          <ToggleControl v-model="criticalOn" label="임계점" />
+          <ToggleControl v-model="heightColorOn" label="높이별 색" />
+        </template>
+        <template #more>
+          <RangeField v-model="startX" inline :min="-range" :max="range" :step="0.1" label="시작 x₀" :format="fixed" />
+          <RangeField v-model="startY" inline :min="-range" :max="range" :step="0.1" label="시작 y₀" :format="fixed" />
+          <RangeField v-model="maxIterations" inline :min="10" :max="500" :step="10" label="최대 반복" />
+          <RangeField v-model="resolution" inline :min="16" :max="54" :step="2" label="해상도" :format="resFmt" />
+        </template>
+      </StageBar>
     </template>
 
     <template #explain>
@@ -362,12 +241,3 @@ const readoutItems = computed(() => [
     </template>
   </AlgorithmLayout>
 </template>
-
-<style scoped>
-.vp-host{position:absolute;inset:0;}
-.toggles{display:grid;grid-template-columns:1fr 1fr;gap:8px;}
-.btnrow{display:flex;gap:10px;}
-.ln b{color:var(--acc);font-weight:400;}
-.ln.warn{color:var(--warn);}
-.ln.warn b{color:var(--warn);}
-</style>

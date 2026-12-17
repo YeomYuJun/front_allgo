@@ -77,11 +77,11 @@ watch(head, (now, before) => {
 <style scoped>
 .ap-chapters { border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
 .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.row b { font-family: var(--mono); font-size: 12px; letter-spacing: .04em; }
-.muted { font-family: var(--mono); font-size: 12px; color: var(--fg-mute); }
+.row b { font-family: var(--num); font-size: 12px; letter-spacing: .04em; }
+.muted { font-family: var(--num); font-size: 12px; color: var(--fg-mute); }
 .row label { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
 ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 button { width: 100%; text-align: left; background: none; border: 0; border-left: 3px solid var(--line); padding: 4px 10px; color: var(--fg-dim); font: inherit; cursor: pointer; }
 button.on { border-left-color: var(--acc); color: var(--fg); }
-.k { font-family: var(--mono); font-size: 11px; color: var(--fg-mute); margin-right: 8px; }
+.k { font-family: var(--num); font-size: 11px; color: var(--fg-mute); margin-right: 8px; }
 </style>

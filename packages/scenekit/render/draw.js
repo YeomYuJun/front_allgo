@@ -14,7 +14,7 @@ function parseHex(s, fallback) {
 
 /* 0..1 값을 기본 칸 색에서 accent 색으로 섞은 rgb 문자열 */
 export function rampColor(t) {
-  const a = parseHex(cell(), 0x151c27), b = parseHex(accent(), 0xb6e33a)
+  const a = parseHex(cell(), 0x1a2c30), b = parseHex(accent(), 0xb6e33a)
   const k = Math.max(0, Math.min(1, t))
   const ch = (shift) => Math.round(((a >> shift) & 255) * (1 - k) + ((b >> shift) & 255) * k)
   return `rgb(${ch(16)},${ch(8)},${ch(0)})`

@@ -82,7 +82,7 @@ export function createGreedyLab(canvas, opts = {}) {
     const y = H - padBot
     ctx.strokeStyle = 'rgba(255,255,255,0.14)'; ctx.lineWidth = 1
     ctx.beginPath(); ctx.moveTo(padX, y + 12); ctx.lineTo(W - 20, y + 12); ctx.stroke()
-    ctx.fillStyle = 'rgba(98,102,108,0.9)'; ctx.font = "10px 'Space Mono', monospace"
+    ctx.fillStyle = 'rgba(98,102,108,0.9)'; ctx.font = "10px 'Pretendard', sans-serif"
     ctx.textAlign = 'center'; ctx.textBaseline = 'top'
     for (let tk = 0; tk <= T; tk += 20) {
       const x = xOf(tk)
@@ -127,7 +127,7 @@ export function createGreedyLab(canvas, opts = {}) {
       // label
       if (lh > 18) {
         ctx.fillStyle = d && d.accepted ? bg() : 'rgba(154,158,164,0.85)'
-        ctx.font = `${Math.min(12, Math.round(lh * 0.34))}px 'Space Mono', monospace`
+        ctx.font = `${Math.min(12, Math.round(lh * 0.34))}px 'Pretendard', sans-serif`
         ctx.textAlign = 'left'; ctx.textBaseline = 'middle'
         if (x1 - x0 > 26) ctx.fillText('t' + t.id, x0 + 6, y + bh / 2)
       }
@@ -137,7 +137,7 @@ export function createGreedyLab(canvas, opts = {}) {
       const lx = xOf(lastEnd)
       ctx.strokeStyle = accentA(0.55); ctx.lineWidth = 1.5; ctx.setLineDash([5, 4])
       ctx.beginPath(); ctx.moveTo(lx, padTop - 6); ctx.lineTo(lx, H - padBot + 6); ctx.stroke(); ctx.setLineDash([])
-      ctx.fillStyle = accentA(0.75); ctx.font = "10px 'Space Mono', monospace"; ctx.textAlign = 'center'
+      ctx.fillStyle = accentA(0.75); ctx.font = "10px 'Pretendard', sans-serif"; ctx.textAlign = 'center'
       ctx.fillText('last end', lx, padTop - 10)
     }
   }

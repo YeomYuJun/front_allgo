@@ -5,27 +5,27 @@ import Transport from '../Transport.vue'
 const labels = (w) => w.findAll('button').map((b) => [b.text(), b.classes('btn-primary')])
 
 describe('Transport', () => {
-  it('makes Run primary only while runPrimary, otherwise Play', async () => {
+  it('makes run primary only while runPrimary, otherwise play', async () => {
     const w = mount(Transport, { props: { withRun: true, runPrimary: true } })
-    expect(labels(w)).toEqual([['Run', true], ['Play', false], ['Pause', false], ['Step', false], ['Reset', false]])
+    expect(labels(w)).toEqual([['실행', true], ['재생', false], ['멈춤', false], ['한 단계', false], ['처음으로', false]])
     await w.setProps({ runPrimary: false })
-    expect(labels(w).filter(([, p]) => p)).toEqual([['Play', true]])
+    expect(labels(w).filter(([, p]) => p)).toEqual([['재생', true]])
   })
 
-  it('toggle mode swaps Play and Pause and emits the matching event', async () => {
+  it('toggle mode swaps play and pause and emits the matching event', async () => {
     const w = mount(Transport, { props: { toggle: true, playing: false, withReset: false } })
     await w.get('button').trigger('click')
     expect(w.emitted('play')).toHaveLength(1)
     await w.setProps({ playing: true })
-    expect(w.get('button').text()).toBe('Pause')
+    expect(w.get('button').text()).toBe('멈춤')
     await w.get('button').trigger('click')
     expect(w.emitted('pause')).toHaveLength(1)
   })
 
-  it('renders Back between Play and Step only with withBack and emits back', async () => {
-    expect(mount(Transport).findAll('button').map((b) => b.text())).toEqual(['Play', 'Pause', 'Step', 'Reset'])
+  it('renders back between play and step only with withBack and emits back', async () => {
+    expect(mount(Transport).findAll('button').map((b) => b.text())).toEqual(['재생', '멈춤', '한 단계', '처음으로'])
     const w = mount(Transport, { props: { toggle: true, withBack: true } })
-    expect(w.findAll('button').map((b) => b.text())).toEqual(['Play', 'Back', 'Step', 'Reset'])
+    expect(w.findAll('button').map((b) => b.text())).toEqual(['재생', '이전 단계', '다음 단계', '처음으로'])
     await w.findAll('button')[1].trigger('click')
     expect(w.emitted('back')).toHaveLength(1)
   })

@@ -1,94 +1,50 @@
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
-import { describe, it, expect, afterEach } from 'vitest'
+import { describe, it, expect, afterEach, beforeEach } from 'vitest'
 import { createRouter, createMemoryHistory } from 'vue-router'
 import MainLayout from '../MainLayout.vue'
-import { ALL_LABS } from '../../lib/landingAlgorithms.js'
+import { homeNav } from '../../stage/homeNav.js'
 
 const Stub = { template: '<div />' }
-
-function makeRouter() {
-  return createRouter({
-    history: createMemoryHistory(),
-    routes: [
-      { path: '/', component: Stub },
-      { path: '/:pathMatch(.*)*', component: Stub },
-    ],
-  })
-}
-
 let wrapper
 
 async function mountAt(path) {
-  const router = makeRouter()
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [{ path: '/', component: Stub }, { path: '/:pathMatch(.*)*', component: Stub }],
+  })
   router.push(path)
   await router.isReady()
-  wrapper = mount(MainLayout, {
-    global: { plugins: [router] },
-    attachTo: document.body,
-  })
+  wrapper = mount(MainLayout, { global: { plugins: [router], stubs: { StageCanvas: true } }, attachTo: document.body })
   return router
 }
 
+beforeEach(() => { homeNav.view = ''; homeNav.lab = 1; homeNav.deep = false })
 afterEach(() => { wrapper?.unmount() })
 
-describe('MainLayout detail header', () => {
-  it('renders 시안 header items instead of flat algorithm links', async () => {
-    await mountAt('/bezier')
-    const texts = wrapper.findAll('nav .navlinks > a').map((a) => a.text())
-    expect(texts).toEqual(['Sortings', 'About', 'All visualizations →'])
-    expect(wrapper.find('.algopanel').exists()).toBe(false)
-    expect(wrapper.get('.algotrigger').attributes('aria-expanded')).toBe('false')
+describe('MainLayout', () => {
+  it('lab pages link back to the list with the current lab selected', async () => {
+    const router = await mountAt('/fourier')
+    expect(wrapper.get('.swap').text()).toBe('전체 보기')
+    expect(wrapper.find('footer').exists()).toBe(true)
+    let target = null
+    router.beforeEach((to) => { target = to })
+    await wrapper.get('.swap').trigger('click')
+    await flushPromises()
+    expect(target.fullPath).toBe('/#home')
   })
 
-  it('opens dropdown with all ALL_LABS entries numbered by their landing idx', async () => {
-    await mountAt('/bezier')
-    await wrapper.get('.algotrigger').trigger('click')
-    const items = wrapper.findAll('.algopanel a')
-    expect(items).toHaveLength(ALL_LABS.length)
-    items.forEach((item, i) => {
-      expect(item.text()).toContain(ALL_LABS[i].idx)
-      expect(item.attributes('href')).toBe(ALL_LABS[i].route)
-    })
-    expect(items.some((i) => i.text().includes('Monte Carlo'))).toBe(true)
-    expect(items.some((i) => i.text().includes('Sorting'))).toBe(true)
-    expect(wrapper.get('.algotrigger').attributes('aria-expanded')).toBe('true')
+  it('home swaps to the motion view and has its own footer', async () => {
+    homeNav.view = 'home'
+    await mountAt('/#home')
+    expect(wrapper.get('.swap').text()).toBe('실험 훑어보기')
+    expect(wrapper.find('footer').exists()).toBe(false)
   })
 
-  it('marks the current route link active in the panel', async () => {
-    await mountAt('/bezier')
-    await wrapper.get('.algotrigger').trigger('click')
-    const active = wrapper.findAll('.algopanel a.on')
-    expect(active).toHaveLength(1)
-    expect(active[0].text()).toContain('Bezier')
-  })
-
-  it('closes on Escape', async () => {
-    await mountAt('/bezier')
-    await wrapper.get('.algotrigger').trigger('click')
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+  it('api errors show a message without the request path', async () => {
+    await mountAt('/fourier')
+    window.dispatchEvent(new CustomEvent('agm:api-error', { detail: { message: '500 /algorithms/fourier' } }))
     await nextTick()
-    expect(wrapper.find('.algopanel').exists()).toBe(false)
-  })
-
-  it('closes on outside click', async () => {
-    await mountAt('/bezier')
-    await wrapper.get('.algotrigger').trigger('click')
-    document.body.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    await nextTick()
-    expect(wrapper.find('.algopanel').exists()).toBe(false)
-  })
-
-  it('closes on route change', async () => {
-    const router = await mountAt('/bezier')
-    await wrapper.get('.algotrigger').trigger('click')
-    await router.push('/fractal')
-    await nextTick()
-    expect(wrapper.find('.algopanel').exists()).toBe(false)
-  })
-
-  it('hides nav entirely on landing', async () => {
-    await mountAt('/')
-    expect(wrapper.find('nav').exists()).toBe(false)
+    expect(wrapper.get('[role=alert]').text()).toBe('서버에서 결과를 받지 못했습니다. 잠시 뒤 다시 시도해 주세요')
   })
 })

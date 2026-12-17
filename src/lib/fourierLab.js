@@ -62,7 +62,7 @@ export function createFourierLab(canvas, opts) {
   /* ---- panels ---- */
   function panelLabel(txt, x, y) {
     ctx.fillStyle = "rgba(255,255,255,.4)";
-    ctx.font = "10px 'Space Mono',monospace";
+    ctx.font = "10px 'Pretendard',sans-serif";
     ctx.textAlign = "left"; ctx.textBaseline = "alphabetic";
     ctx.fillText(txt, x, y);
   }
@@ -143,7 +143,7 @@ export function createFourierLab(canvas, opts) {
       ctx.lineTo(fx(FMAX), baseY); ctx.lineTo(fx(FMIN), baseY); ctx.closePath();
       ctx.fillStyle = accentA(0.08); ctx.fill();
       // peak ticks
-      ctx.fillStyle = "rgba(255,255,255,.55)"; ctx.font = "9px 'Space Mono',monospace"; ctx.textAlign = "center";
+      ctx.fillStyle = "rgba(255,255,255,.55)"; ctx.font = "9px 'Pretendard',sans-serif"; ctx.textAlign = "center";
       peaks.forEach(pf => {
         const px = fx(pf);
         ctx.strokeStyle = "rgba(255,255,255,.18)"; ctx.beginPath(); ctx.moveTo(px, baseY); ctx.lineTo(px, y + 14); ctx.stroke();
@@ -156,7 +156,7 @@ export function createFourierLab(canvas, opts) {
     const cur = com(st.windF), curMag = Math.hypot(cur[0], cur[1]);
     ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(cxm, my(curMag), 3.2, 0, Math.PI * 2); ctx.fill();
     // axis labels
-    ctx.fillStyle = "rgba(255,255,255,.35)"; ctx.font = "9px 'Space Mono',monospace";
+    ctx.fillStyle = "rgba(255,255,255,.35)"; ctx.font = "9px 'Pretendard',sans-serif";
     ctx.textAlign = "left"; ctx.fillText(FMIN + "Hz", x, baseY + 12);
     ctx.textAlign = "right"; ctx.fillText(FMAX + "Hz", x + w, baseY + 12);
     ctx.textAlign = "left";

@@ -1,24 +1,20 @@
 <script setup>
 defineProps({
-  number: { type: String, default: '' },
+  number: { type: String, default: '' }, // 받기만 하고 그리지 않는다
   title: { type: String, default: '' },
 })
 </script>
 
 <template>
   <div class="panel">
-    <div class="ph">
-      <span v-if="number" class="n">{{ number }}</span>
-      <h3>{{ title }}</h3>
-    </div>
+    <h2>{{ title }}</h2>
     <div class="pb"><slot /></div>
   </div>
 </template>
 
 <style scoped>
-.panel{border:1px solid var(--line);border-radius:14px;background:var(--panel);overflow:hidden;}
-.ph{display:flex;align-items:center;gap:12px;padding:16px 20px 14px;border-bottom:1px solid var(--line);}
-.n{font-family:var(--mono);font-size:11px;color:var(--acc);}
-.ph h3{font-size:15px;font-weight:600;letter-spacing:.01em;}
-.pb{padding:18px 20px 22px;display:flex;flex-direction:column;gap:18px;}
+.panel{border-radius:var(--r-panel);background:var(--panel-2);padding:16px 24px 24px;}
+h2{font-size:18px;font-weight:600;line-height:1.5;margin-bottom:12px;}
+.pb{display:flex;flex-direction:column;gap:12px;}
+@media (max-width:860px){ .panel{padding:12px 16px 16px;} }
 </style>

@@ -2,7 +2,11 @@
 import { createRouter, createWebHistory } from 'vue-router';
 import Landing from '../components/Landing.vue';
 import { ALL_LABS, AI_LAB_ENABLED } from '../lib/landingAlgorithms.js';
+import { applyPalette } from '../lib/palette.js';
 import { resetTokenCache } from '../lib/theme.js';
+import { resetTokenCache as resetKitTokenCache } from '@allgomath/scenekit/render/theme.js';
+import { setPrefetchRouter } from './prefetch.js';
+import { pageEntered, startPageSwap } from '../lib/pageSwap.js';
 import { sendPageview } from '../services/telemetry.js';
 import { applyPageMeta } from '../composables/usePageMeta.js';
 
@@ -131,15 +135,22 @@ const routes = [
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
   routes,
+  // 홈은 스스로 스크롤한다. 다른 페이지는 새 화면이 들어온 뒤에 이전 위치나 맨 위로 간다
+  scrollBehavior(to, from, saved) {
+    if (to.path === '/' || to.path === from.path) return false;
+    return pageEntered().then(() => saved || { left: 0, top: 0 });
+  },
 });
 
-// 도메인 테마: 라우트별 data-theme을 :root에 주입 (lime은 기본값 = 속성 제거)
+router.beforeResolve((to, from) => { if (from.matched.length && to.path !== from.path) startPageSwap(); });
+
+// 실험의 강조색을 CSS 변수에 넣고, 색을 기억해 둔 캐시를 지운다
 router.afterEach((to, from) => {
-  const lab = ALL_LABS.find((a) => a.route === to.path);
-  const theme = lab?.theme;
-  if (theme) document.documentElement.dataset.theme = theme;
-  else delete document.documentElement.dataset.theme;
-  resetTokenCache();
+  if (to.path !== from.path || !from.matched.length) {
+    applyPalette(ALL_LABS.find((a) => a.route === to.path)?.key);
+    resetTokenCache();
+    resetKitTokenCache();
+  }
 
   // 프리렌더는 첫 요청만 해결한다. SPA 내부 이동 시 title/canonical을 갱신한다.
   applyPageMeta(to.path);
@@ -149,5 +160,7 @@ router.afterEach((to, from) => {
     sendPageview(to.matched[0]?.path ?? to.path);
   }
 });
+
+setPrefetchRouter(router);
 
 export default router;

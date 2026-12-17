@@ -1,6 +1,6 @@
 <script setup>
 defineProps({
-  steps: { type: Array, required: true }, // [{label, state}] state: 'done' | 'now' | 'fail' | ''
+  steps: { type: Array, required: true }, // [{label, state, part?}] state: 'done' | 'now' | 'fail' | ''. part 는 지금 단계가 진행된 만큼(0~1)
   label: { type: String, default: '' }, // ol aria-label
 })
 </script>
@@ -11,23 +11,25 @@ defineProps({
         :aria-current="s.state === 'now' ? 'step' : undefined">
       <span class="dot" aria-hidden="true"></span>
       <span class="lbl">{{ s.label }}</span>
-      <span v-if="i < steps.length - 1" class="bar" aria-hidden="true"></span>
+      <span v-if="i < steps.length - 1" class="bar" :style="{ '--part': s.state === 'done' ? 1 : (s.state === 'now' && s.part) || 0 }" aria-hidden="true"></span>
     </li>
   </ol>
 </template>
 
 <style scoped>
-.steps{list-style:none;display:flex;align-items:center;gap:12px;margin:0;padding:0;min-width:0;}
-.steps li{display:flex;align-items:center;gap:10px;flex:1;min-width:0;}
+.steps{list-style:none;display:flex;align-items:center;gap:12px;margin:0;padding:0;min-width:0;font-size:14px;color:var(--fg-mute);}
+.steps li{display:flex;align-items:center;gap:12px;flex:1;min-width:0;}
 .steps li:last-child{flex:none;}
-.dot{width:10px;height:10px;border-radius:50%;border:1.5px solid var(--line-2);flex:none;}
-.lbl{font-size:13px;color:var(--fg-mute);white-space:nowrap;}
-.bar{flex:1;height:2px;border-radius:2px;background:var(--line);min-width:20px;}
+.dot{width:12px;height:12px;border-radius:50%;border:2px solid var(--fg-mute);flex:none;transition:background .3s,border-color .3s;}
+.lbl{white-space:nowrap;}
+.bar{position:relative;flex:1;min-width:16px;height:2px;background:var(--line-2);overflow:hidden;}
+.bar::before{content:"";position:absolute;inset:0;background:var(--acc);transform:scaleX(var(--part));transform-origin:0 50%;transition:transform .4s linear;}
+.done{color:var(--fg-dim);}
 .done .dot{background:var(--acc);border-color:var(--acc);}
-.done .lbl{color:var(--fg-dim);}
-.done .bar{background:color-mix(in srgb,var(--acc) 50%,transparent);}
-.now .dot{border-color:var(--acc);box-shadow:0 0 0 4px var(--acc-ghost);}
-.now .lbl{color:var(--acc);font-weight:600;}
+.now{color:var(--fg);font-weight:600;}
+.now .dot{border-color:var(--acc);animation:beat 1.2s infinite;}
+.fail{color:var(--danger);font-weight:600;}
 .fail .dot{background:var(--danger);border-color:var(--danger);}
-.fail .lbl{color:var(--danger);font-weight:600;}
+@keyframes beat{50%{background:var(--acc);}}
+@media (prefers-reduced-motion:reduce){ .now .dot{animation:none;} .bar::before{transition:none;} }
 </style>

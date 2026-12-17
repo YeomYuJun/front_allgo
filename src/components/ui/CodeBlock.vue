@@ -42,12 +42,12 @@ watch(() => props.highlight, async () => {
 </template>
 
 <style scoped>
-.code{position:relative;min-width:0;overflow:auto;border:1px solid var(--line);border-radius:var(--r-ctrl);background:var(--bg-2);padding:8px 0;font-family:var(--mono);font-size:12px;line-height:1.7;}
-.code:focus-visible{outline:2px solid var(--acc);outline-offset:2px;}
+.code{position:relative;min-width:0;overflow:auto;border-radius:var(--r-ctrl);background:var(--panel);padding:12px 0;font-family:var(--mono);font-size:14px;line-height:1.9;}
 .rows{display:inline-block;min-width:100%;}
-.l{display:flex;white-space:pre;padding-right:12px;}
-.n{width:38px;flex:none;text-align:right;padding-right:12px;color:var(--fg-mute);user-select:none;}
-.t{color:var(--fg);}
-.l.hl{background:var(--acc-ghost);}
-.l.hl .n{color:var(--acc);}
+.l{display:flex;white-space:pre;padding-right:24px;}
+.n{width:56px;flex:none;text-align:right;padding-right:16px;color:var(--fg-mute);user-select:none;}
+.t{color:var(--fg-dim);}
+.l.hl{background:rgba(230,237,234,.14);}
+.l.hl .t,.l.hl .n{color:var(--fg);}
+@media (max-width:860px){ .code{font-size:13px;} .n{width:40px;padding-right:12px;} }
 </style>

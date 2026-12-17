@@ -103,7 +103,7 @@ export function createBfsLab(canvas, opts = {}) {
       const onFront = dist[i] === frontDist
       ctx.fillStyle = onFront ? accentA(0.9) : distColor(dist[i], md)
       ctx.fillRect(x, y, cell - 1, cell - 1)
-      if (st.numbers && cell >= 16) { ctx.fillStyle = 'rgba(8,10,12,0.7)'; ctx.font = `${Math.round(cell * 0.42)}px 'Space Mono', monospace`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(dist[i], x + cell / 2, y + cell / 2) }
+      if (st.numbers && cell >= 16) { ctx.fillStyle = 'rgba(8,10,12,0.7)'; ctx.font = `${Math.round(cell * 0.42)}px 'Pretendard', sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(dist[i], x + cell / 2, y + cell / 2) }
     }
     // path
     if (phase === 'path' || phase === 'done') {
@@ -126,7 +126,7 @@ export function createBfsLab(canvas, opts = {}) {
     const r = (i / st.cols) | 0, c = i % st.cols, x = ox + c * cell, y = oy + r * cell
     ctx.fillStyle = ring === ACC ? accentA(0.18) : ACC; ctx.fillRect(x, y, cell - 1, cell - 1)
     ctx.fillStyle = ring === ACC ? ACC : bg()
-    ctx.font = `700 ${Math.round(cell * 0.5)}px 'Archivo', sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'
+    ctx.font = `700 ${Math.round(cell * 0.5)}px 'Pretendard', sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'
     ctx.fillText(label, x + cell / 2, y + cell / 2 + 1)
   }
 

@@ -128,10 +128,10 @@ const varName = computed(() => (result.value && result.value.name) || 'n')
 .hd { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .hd h3 { margin: 0; font-family: var(--sans); font-size: 14px; color: var(--fg); }
 .desc, .note { margin: 0; font-size: 12px; color: var(--fg-dim); }
-.sum { margin: 0; font-family: var(--mono); font-size: 12px; color: var(--acc); }
+.sum { margin: 0; font-family: var(--num); font-size: 12px; color: var(--acc); }
 .chart { width: 100%; max-width: 480px; height: auto; }
 .grid line { stroke: var(--line-2); stroke-width: 1; }
-.ticks text { fill: var(--fg-mute); font-family: var(--mono); font-size: 10px; }
+.ticks text { fill: var(--fg-mute); font-family: var(--num); font-size: 10px; }
 .ln { fill: none; stroke: var(--acc); stroke-width: 1.5; }
 .pt { fill: var(--acc); }
 </style>

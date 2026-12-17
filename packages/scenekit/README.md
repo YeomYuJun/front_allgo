@@ -166,7 +166,7 @@ import 규칙(`__tests__/boundary.spec.js` 가 검사한다):
 - `withGlow(m, node)`: 재질 `m` 이 `GLOW` 출력에 `node` 를 쓰게 한다. 그리는 패스에 MRT 가 있을 때(`createPost` 의 장면 패스)만 붙고, MRT 가 없는 패스(`renderer.render`)에서는 붙지 않는다. three 는 MRT 없는 렌더 타깃에 재질의 MRT 만 넘기면 색 출력 없는 출력 구조를 만들어 셰이더가 깨진다(WGSL `structures must have at least one member`). 그래서 계약으로 막지 않고 재질이 두 경로에서 다 그려지게 했다. `wallMaterial`, `lineMaterial` 이 이것을 쓴다
 - `OFFSET`: 같은 평면에 놓인 면의 깊이 당김 `{ plate: -1, cap: -2, label: -3 }`. 판 그림, 상자 윗면, 글자 사각형 순으로 앞에 그린다.
 
-`render/stage3d/look.js` 가 테마 색(`--bg`, `--fg`, `--st-<tag>`, `--acc`)을 읽어 위 모듈에 넘긴다.
+`render/stage3d/look.js` 가 테마 색(`--panel`, `--fg`, `--st-<tag>`, `--acc`)을 읽어 위 모듈에 넘긴다.
 
 ### 면 `gfx/surfaces.js`
 

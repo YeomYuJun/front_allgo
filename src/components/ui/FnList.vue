@@ -18,11 +18,11 @@ defineEmits(['update:modelValue'])
 </template>
 
 <style scoped>
-.fnlist{display:flex;flex-direction:column;gap:2px;}
-.fnrow{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:11px 12px;border-radius:8px;cursor:pointer;border:1px solid transparent;transition:background .2s,border-color .2s;background:transparent;color:inherit;width:100%;text-align:left;}
-.fnrow:hover{background:var(--panel-2);}
-.fnrow.on{background:var(--acc-ghost);border-color:color-mix(in srgb,var(--acc) 30%,transparent);}
-.nm{font-size:13px;font-weight:500;}
-.fnrow.on .nm{color:var(--acc);}
-.ex{font-family:var(--mono);font-size:11px;color:var(--fg-mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:46%;text-align:right;}
+.fnlist{display:flex;flex-direction:column;gap:4px;}
+.fnrow{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px;padding:0 12px;border-radius:var(--r-ctrl);width:100%;text-align:left;color:var(--fg-dim);transition:background .2s,color .2s;}
+.fnrow:hover{color:var(--fg);}
+.fnrow.on{background:var(--fill-on);color:var(--fg);}
+.nm{font-size:14px;}
+.on .nm{font-weight:600;}
+.ex{font-size:14px;color:var(--fg-mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:46%;text-align:right;}
 </style>

@@ -57,21 +57,16 @@ function onKeydown(e, i) {
 
 <style scoped>
 .tabs{min-width:0;}
-.tabs-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;min-width:0;}
-.tabs-list{display:flex;min-width:0;}
+.tabs-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;min-width:0;}
+.tabs-list{display:flex;gap:4px;min-width:0;overflow-x:auto;scrollbar-width:none;}
 .tabs-panel{min-width:0;}
-.tabs-list button{cursor:pointer;white-space:nowrap;transition:color .2s,border-color .2s,background .2s;}
-.tabs-list button:focus-visible{outline:2px solid var(--acc);outline-offset:-2px;}
-.cnt{font-family:var(--mono);font-size:11px;color:var(--fg-mute);margin-left:6px;}
-
-.tabs-line .tabs-head{border-bottom:1px solid var(--line);padding:0 14px;}
-.tabs-line .tabs-list{gap:4px;overflow-x:auto;}
-.tabs-line .tabs-list button{font-family:var(--sans);font-size:13px;font-weight:500;color:var(--fg-dim);background:transparent;border:0;border-bottom:2px solid transparent;padding:13px 12px 12px;}
-.tabs-line .tabs-list button:hover{color:var(--fg);}
-.tabs-line .tabs-list button.on{color:var(--fg);border-bottom-color:var(--acc);}
-
-.tabs-seg .tabs-list{gap:6px;flex-wrap:wrap;}
-.tabs-seg .tabs-list button{font-family:var(--mono);font-size:12px;color:var(--fg-dim);background:transparent;border:1px solid var(--line);border-radius:7px;padding:9px 12px;}
-.tabs-seg .tabs-list button:hover{color:var(--fg);}
-.tabs-seg .tabs-list button.on{color:var(--acc);border-color:color-mix(in srgb,var(--acc) 40%,transparent);background:var(--acc-ghost);}
+.tabs-list button{min-height:44px;padding:0 12px;border-radius:var(--r-ctrl);white-space:nowrap;font-weight:500;color:var(--fg-mute);cursor:pointer;transition:background .2s,color .2s;}
+.tabs-list button:hover{color:var(--fg);}
+.tabs-list button.on{background:var(--row-on);color:var(--fg);font-weight:600;}
+.tabs-list button:focus-visible{outline-offset:-2px;}
+.cnt{font-variant-numeric:tabular-nums;font-size:13px;color:var(--fg-mute);margin-left:8px;}
+.tabs-line .tabs-head{padding:12px 12px 0;}
+.tabs-line .tabs-list button{font-size:16px;}
+.tabs-seg .tabs-list button{font-size:14px;background:var(--fill);}
+.tabs-seg .tabs-list button.on{background:var(--fill-on);}
 </style>

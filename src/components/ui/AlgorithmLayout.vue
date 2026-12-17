@@ -3,8 +3,10 @@ import { computed } from 'vue'
 import { useRoute } from 'vue-router'
 import { ALL_LABS } from '../../lib/landingAlgorithms.js'
 
+// 실험 페이지의 틀. #stage 슬롯을 쓰면 무대와 조작대가 한 줄에 쌓이고,
+// 아직 옮기지 않은 실험은 #viewport 와 #controls 로 그림 열과 조작 열을 나란히 둔다.
 defineProps({
-  index: { type: String, default: '' },
+  index: { type: String, default: '' }, // index 와 tags 는 받기만 하고 그리지 않는다
   title: { type: String, default: '' },
   subtitle: { type: String, default: '' },
   tags: { type: Array, default: () => [] },
@@ -13,76 +15,57 @@ defineProps({
 
 const route = useRoute()
 const pos = computed(() => ALL_LABS.findIndex((a) => a.route === route.path))
-const prevAlgo = computed(() => (pos.value < 0 ? null : ALL_LABS[(pos.value - 1 + ALL_LABS.length) % ALL_LABS.length]))
-const nextAlgo = computed(() => (pos.value < 0 ? null : ALL_LABS[(pos.value + 1) % ALL_LABS.length]))
+const near = (d) => (pos.value < 0 ? null : ALL_LABS[(pos.value + d + ALL_LABS.length) % ALL_LABS.length])
+const prevAlgo = computed(() => near(-1))
+const nextAlgo = computed(() => near(1))
 </script>
 
 <template>
-  <main class="wrap">
-    <div class="crumb">
-      <RouterLink to="/">Index</RouterLink>
-      <span class="sep">/</span><span>{{ index }}</span>
-      <span class="sep">/</span><span>{{ title }}</span>
-    </div>
-    <header class="head">
-      <div class="l">
-        <h1>{{ title }}</h1>
-        <p v-if="subtitle" class="sub">{{ subtitle }}</p>
-        <div v-if="tags.length" class="tags">
-          <span v-for="t in tags" :key="t" class="chip">{{ t }}</span>
-        </div>
-      </div>
-      <div v-if="eq" class="eqbig">{{ eq }}</div>
+  <main class="lab">
+    <header class="title">
+      <h1>{{ title }}</h1>
+      <p v-if="subtitle">{{ subtitle }}</p>
+      <span v-if="eq && !$slots.stage" class="agm-eq eq">{{ eq }}</span>
     </header>
 
-    <div class="workspace">
-      <div class="main-col">
-        <div class="viewport"><slot name="viewport" /></div>
-        <section v-if="$slots.explain" class="explain"><slot name="explain" /></section>
-      </div>
+    <slot v-if="$slots.stage" name="stage" />
+    <div v-else class="workspace">
+      <div class="viewport"><slot name="viewport" /></div>
       <div class="controls"><slot name="controls" /></div>
     </div>
 
-    <nav v-if="prevAlgo && nextAlgo" class="pager" aria-label="Lab navigation">
-      <RouterLink :to="prevAlgo.route" class="pg prev">
-        <span class="dir">← prev</span>
-        <span class="nm">{{ prevAlgo.name }}</span>
-      </RouterLink>
-      <RouterLink to="/" class="pg home">Index</RouterLink>
-      <RouterLink :to="nextAlgo.route" class="pg next">
-        <span class="dir">next →</span>
-        <span class="nm">{{ nextAlgo.name }}</span>
-      </RouterLink>
+    <section v-if="$slots.explain"><slot name="explain" /></section>
+
+    <nav v-if="prevAlgo && nextAlgo" class="pager" aria-label="다른 실험">
+      <RouterLink :to="prevAlgo.route"><span>이전 실험</span><b>{{ prevAlgo.name }}</b></RouterLink>
+      <RouterLink :to="nextAlgo.route" class="next"><span>다음 실험</span><b>{{ nextAlgo.name }}</b></RouterLink>
     </nav>
   </main>
 </template>
 
 <style scoped>
-.wrap{max-width:1280px;margin:0 auto;padding:96px 40px 40px;position:relative;z-index:3;}
-.crumb{display:flex;align-items:center;gap:12px;font-family:var(--mono);font-size:12px;color:var(--fg-mute);letter-spacing:.04em;margin-bottom:26px;}
-.crumb a:hover{color:var(--acc);}
-.crumb .sep{opacity:.5;}
-.head{display:flex;align-items:flex-end;justify-content:space-between;gap:30px;flex-wrap:wrap;border-bottom:1px solid var(--line);padding-bottom:34px;}
-.head .l{display:flex;flex-direction:column;gap:16px;}
-.head h1{font-size:clamp(34px,5vw,64px);font-weight:700;letter-spacing:-.035em;line-height:.98;color:var(--fg);}
-.head .sub{color:var(--fg-dim);font-size:15px;max-width:48ch;}
-.tags{display:flex;gap:8px;flex-wrap:wrap;}
-.chip{font-family:var(--mono);font-size:11px;letter-spacing:.05em;color:var(--fg-mute);border:1px solid var(--line);padding:5px 11px;border-radius:20px;}
-.eqbig{font-family:var(--serif);font-style:italic;font-size:clamp(22px,3vw,34px);color:var(--acc);white-space:nowrap;}
-.workspace{display:grid;grid-template-columns:1.55fr 1fr;gap:24px;margin-top:34px;align-items:start;}
-.main-col{display:flex;flex-direction:column;gap:22px;min-width:0;}
-.viewport{border:1px solid var(--line);border-radius:14px;background:var(--panel);overflow:hidden;position:relative;}
+.lab{position:relative;z-index:2;margin:0 var(--side);padding-top:80px;}
+.title{display:flex;align-items:baseline;gap:16px;min-height:32px;margin-bottom:12px;}
+h1{font-size:24px;line-height:1.3;font-weight:600;white-space:nowrap;}
+.title p{font-size:14px;color:var(--fg-dim);}
+.eq{margin-left:auto;line-height:1.3;white-space:nowrap;}
+.workspace{display:grid;grid-template-columns:minmax(0,7fr) minmax(0,5fr);gap:24px;align-items:start;}
+.viewport{border-radius:var(--r-panel);background:var(--panel);overflow:hidden;position:relative;min-width:0;}
 .controls{display:flex;flex-direction:column;gap:16px;min-width:0;}
-.explain{padding:4px 2px 8px;}
-.pager{display:flex;align-items:center;justify-content:space-between;gap:20px;border-top:1px solid var(--line);margin-top:40px;padding:26px 0 6px;}
-.pg{display:flex;flex-direction:column;gap:5px;min-width:0;}
-.pg .dir{font-family:var(--mono);font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--fg-mute);transition:color .2s;}
-.pg .nm{font-size:15px;font-weight:600;color:var(--fg-dim);transition:color .2s;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-.pg:hover .dir{color:var(--acc);}
-.pg:hover .nm{color:var(--fg);}
-.pg.next{text-align:right;align-items:flex-end;}
-.pg.home{font-family:var(--mono);font-size:11px;letter-spacing:.08em;color:var(--fg-mute);border:1px solid var(--line);border-radius:20px;padding:7px 16px;flex:none;transition:color .2s,border-color .2s;}
-.pg.home:hover{color:var(--acc);border-color:color-mix(in srgb,var(--acc) 40%,transparent);}
-@media (max-width:1080px){ .eqbig{display:none;} }
-@media (max-width:1000px){ .workspace{grid-template-columns:1fr;} }
+.pager{display:grid;grid-template-columns:1fr 1fr;border-top:1px solid var(--line-2);}
+.pager a{display:block;min-width:0;padding:32px 0 64px;transition:padding .3s var(--ease);}
+.pager a:hover{padding-left:16px;}
+.pager span{font-size:14px;color:var(--fg-mute);}
+.pager b{display:block;font-size:32px;line-height:1.4;letter-spacing:-.01em;font-weight:600;}
+.pager .next{text-align:right;}
+.pager .next:hover{padding-left:0;padding-right:16px;}
+@media (max-width:1100px){ .eq{display:none;} }
+@media (max-width:860px){
+  .lab{padding-top:64px;}
+  .title{flex-direction:column;gap:0;}
+  h1{white-space:normal;}
+  .workspace{grid-template-columns:minmax(0,1fr);gap:16px;}
+  .pager b{font-size:18px;}
+  .pager a{padding:24px 0 48px;}
+}
 </style>
