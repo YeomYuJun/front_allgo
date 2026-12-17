@@ -10,7 +10,7 @@ describe('monteCarloApi.integrate', () => {
     const spy = vi.spyOn(apiClient, 'post').mockResolvedValue({ data })
     const payload = { iterations: 1000, bounds: { xMin: -2, xMax: 2, yMin: -2, yMax: 2 }, functionType: 'square' }
     const result = await integrate(payload)
-    expect(spy).toHaveBeenCalledWith('/monte-carlo/integrate', payload)
+    expect(spy).toHaveBeenCalledWith('/monte-carlo/integrate', payload, undefined)
     expect(result).toEqual(data)
   })
 })

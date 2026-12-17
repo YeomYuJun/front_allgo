@@ -15,6 +15,8 @@
    intentional, spec-justified duplication.
    ============================================================ */
 
+import { colorsOf, rgb01 } from './palette.js'
+
 function clamp(v, a, b) { return v < a ? a : v > b ? b : v }
 
 /* ---- palette LUTs (256 stops) ----------------------------------- */
@@ -35,9 +37,12 @@ function stops(list) {
   return lut
 }
 
+// 점 무대와 같은 색(무대의 면, 어두운 청록, 강조색, 가장 밝은 점). 값은 palette.js 에서 읽는다
+const SITE = colorsOf('fractal'), site = (hex, k = 1) => rgb01(hex).map((v) => v * 255 * k)
+
 const SCHEMES = {
   classic: stops([[0, 8, 12, 40], [0.16, 14, 40, 120], [0.42, 30, 130, 200], [0.62, 220, 235, 245], [0.78, 250, 170, 40], [0.9, 150, 60, 10], [1, 30, 8, 5]]),
-  lime:    stops([[0, 6, 9, 6], [0.3, 30, 60, 12], [0.6, 110, 170, 20], [0.82, 200, 255, 0], [1, 245, 255, 200]]),
+  lime:    stops([[0, 12, 22, 24], [0.2, 20, 52, 56], [0.42, ...site(SITE.acc, 0.45)], [0.7, ...site(SITE.acc)], [1, ...site(SITE.hot)]]),
   fire:    stops([[0, 5, 2, 2], [0.3, 110, 14, 6], [0.55, 220, 60, 8], [0.78, 250, 180, 30], [1, 255, 248, 210]]),
   ice:     stops([[0, 4, 8, 18], [0.32, 12, 50, 95], [0.58, 30, 130, 190], [0.8, 120, 215, 240], [1, 240, 252, 255]]),
   mono:    stops([[0, 8, 8, 9], [0.5, 120, 122, 126], [0.82, 220, 222, 226], [1, 255, 255, 255]]),
@@ -94,6 +99,7 @@ export function escapeIter(type, x0, y0, maxIter, jRe = -0.745, jIm = 0.113) {
 
 export function createFractalLab(canvas, opts = {}) {
   const ctx = canvas.getContext('2d')
+  const surface = opts.surface || canvas // 포인터와 휠을 받는 요소
   const buf = document.createElement('canvas')
   const bctx = buf.getContext('2d')
   let dpr = 1, W = 0, H = 0
@@ -112,13 +118,14 @@ export function createFractalLab(canvas, opts = {}) {
     burningship: { cx: -0.4,  cy: -0.5, span: 3.2 },
   }
   const st = {
-    type: 'mandelbrot', maxIter: 120, baseRes: 520, scheme: 'classic',
+    type: 'mandelbrot', maxIter: 120, baseRes: opts.baseRes || 520, scheme: opts.scheme || 'classic',
     smooth: true, axes: false, autoQ: true,
     jRe: -0.745, jIm: 0.113,
     cx: HOME.mandelbrot.cx, cy: HOME.mandelbrot.cy, span: HOME.mandelbrot.span,
     onStat: opts.onStat || null,
   }
 
+  let paused = !!opts.paused // resume() 을 부를 때까지 그리지 않는다
   let dirty = true, interacting = false, idleTimer = null, raf = null, alive = false
 
   function unitsPerPixel() { return st.span / H }
@@ -164,7 +171,7 @@ export function createFractalLab(canvas, opts = {}) {
           it++
         }
         const o = (py * rw + px) * 4
-        if (it >= maxIter) { data[o] = 6; data[o + 1] = 7; data[o + 2] = 9; data[o + 3] = 255; continue }
+        if (it >= maxIter) { data[o] = 12; data[o + 1] = 22; data[o + 2] = 24; data[o + 3] = 255; continue }
         let v = it
         if (smooth) {
           const mag = zx2 + zy2
@@ -188,7 +195,7 @@ export function createFractalLab(canvas, opts = {}) {
     const x0px = (0 - r.x0) / (r.x1 - r.x0) * W
     const y0px = (0 - r.y0) / (r.y1 - r.y0) * H
     ctx.save()
-    ctx.strokeStyle = 'rgba(255,255,255,0.28)'; ctx.lineWidth = 1
+    ctx.strokeStyle = 'rgba(230,237,234,0.45)'; ctx.lineWidth = 1
     ctx.beginPath()
     if (x0px >= 0 && x0px <= W) { ctx.moveTo(x0px, 0); ctx.lineTo(x0px, H) }
     if (y0px >= 0 && y0px <= H) { ctx.moveTo(0, y0px); ctx.lineTo(W, y0px) }
@@ -197,18 +204,21 @@ export function createFractalLab(canvas, opts = {}) {
     const targetPx = 70
     let step = Math.pow(10, Math.floor(Math.log10(upp * targetPx)))
     const ratio = (upp * targetPx) / step
-    if (ratio > 5) step *= 5; else if (ratio > 2) step *= 2
-    ctx.fillStyle = 'rgba(255,255,255,0.5)'
-    ctx.font = "10px 'Pretendard', sans-serif"
+    step *= ratio > 5 ? 10 : ratio > 2 ? 5 : ratio > 1 ? 2 : 1
+    const digits = clamp(Math.ceil(-Math.log10(step) - 1e-9), 0, 14), write = (v) => v.toFixed(digits).replace('-', '−')
+    const label = (text, x, y) => { ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(12,22,24,0.8)'; ctx.strokeText(text, x, y); ctx.fillText(text, x, y); ctx.lineWidth = 1; ctx.strokeStyle = 'rgba(230,237,234,0.45)' }
+    ctx.fillStyle = '#e6edea'
+    ctx.lineJoin = 'round'
+    ctx.font = "13px 'Pretendard', sans-serif"
     for (let gx = Math.ceil(r.x0 / step) * step; gx <= r.x1; gx += step) {
       const sxp = (gx - r.x0) / (r.x1 - r.x0) * W
       ctx.beginPath(); ctx.moveTo(sxp, y0px - 4); ctx.lineTo(sxp, y0px + 4); ctx.stroke()
-      if (Math.abs(gx) > step * 0.4) ctx.fillText(gx.toFixed(step < 0.01 ? 4 : 2), sxp + 3, y0px - 6)
+      if (Math.abs(gx) > step * 0.4) label(write(gx), sxp + 3, y0px - 6)
     }
     for (let gy = Math.ceil(r.y0 / step) * step; gy <= r.y1; gy += step) {
       const syp = (gy - r.y0) / (r.y1 - r.y0) * H
       ctx.beginPath(); ctx.moveTo(x0px - 4, syp); ctx.lineTo(x0px + 4, syp); ctx.stroke()
-      if (Math.abs(gy) > step * 0.4) ctx.fillText((-gy).toFixed(step < 0.01 ? 4 : 2) + 'i', x0px + 6, syp - 4)
+      if (Math.abs(gy) > step * 0.4) label(write(-gy) + 'i', x0px + 6, syp - 4)
     }
     ctx.restore()
   }
@@ -228,7 +238,7 @@ export function createFractalLab(canvas, opts = {}) {
   function schedule() { dirty = true }
   function loop() {
     if (!alive) return
-    if (dirty) {
+    if (dirty && !paused) {
       dirty = false
       render(st.autoQ && interacting ? 0.34 : 1)
     }
@@ -241,26 +251,24 @@ export function createFractalLab(canvas, opts = {}) {
   }
 
   /* ---- pointer interaction ------------------------------------- */
-  function pos(e) { const rect = canvas.getBoundingClientRect(); const t = e.touches ? e.touches[0] : e; return [t.clientX - rect.left, t.clientY - rect.top] }
+  function pos(e) { const rect = canvas.getBoundingClientRect(); return [e.clientX - rect.left, e.clientY - rect.top] }
   function pxToComplex(x, y) {
     const r = _viewRanges()
     return [r.x0 + x / W * (r.x1 - r.x0), r.y0 + y / H * (r.y1 - r.y0)]
   }
-  let dragging = false, lastX = 0, lastY = 0, moved = 0
+  let dragging = false, lastX = 0, lastY = 0
   function down(e) {
+    if (!e.isPrimary || e.button > 0) return
     const [x, y] = pos(e)
-    if (e.shiftKey && !e.touches) { zoomAt(x, y, 2.2); if (e.cancelable) e.preventDefault(); return }
-    dragging = true; moved = 0; lastX = x; lastY = y; beginInteract()
-    if (e.cancelable) e.preventDefault()
+    if (e.shiftKey) { zoomAt(x, y, 2.2); return }
+    dragging = true; lastX = x; lastY = y; beginInteract()
   }
   function move(e) {
-    if (!dragging) return
+    if (!dragging || !e.isPrimary) return
     const [x, y] = pos(e)
     const upp = unitsPerPixel()
     st.cx -= (x - lastX) * upp; st.cy -= (y - lastY) * upp
-    moved += Math.abs(x - lastX) + Math.abs(y - lastY)
     lastX = x; lastY = y; schedule()
-    if (e.cancelable) e.preventDefault()
   }
   function up() { if (!dragging) return; dragging = false; endInteract() }
   function zoomAt(x, y, factor) {
@@ -278,14 +286,12 @@ export function createFractalLab(canvas, opts = {}) {
   }
   function dbl(e) { const [x, y] = pos(e); zoomAt(x, y, 1 / 2.2) }
 
-  canvas.addEventListener('mousedown', down)
-  window.addEventListener('mousemove', move)
-  window.addEventListener('mouseup', up)
-  canvas.addEventListener('wheel', wheel, { passive: false })
-  canvas.addEventListener('dblclick', dbl)
-  canvas.addEventListener('touchstart', down, { passive: false })
-  canvas.addEventListener('touchmove', move, { passive: false })
-  window.addEventListener('touchend', up)
+  surface.addEventListener('pointerdown', down)
+  window.addEventListener('pointermove', move)
+  window.addEventListener('pointerup', up)
+  window.addEventListener('pointercancel', up)
+  surface.addEventListener('wheel', wheel, { passive: false })
+  surface.addEventListener('dblclick', dbl)
   window.addEventListener('resize', resize)
 
   resize(); alive = true; loop()
@@ -295,17 +301,22 @@ export function createFractalLab(canvas, opts = {}) {
       st.type = v
       const h = HOME[v]; st.cx = h.cx; st.cy = h.cy; st.span = h.span; schedule()
     },
-    setIter(v) { st.maxIter = v | 0; schedule() },
+    // 슬라이더로 바꾸는 동안에도 자동 화질이 듣는다
+    setIter(v) { st.maxIter = v | 0; beginInteract(); endInteract() },
     setRes(v) { st.baseRes = v | 0; schedule() },
     setScheme(v) { st.scheme = v; schedule() },
-    setJulia(re, im) { if (re != null) st.jRe = re; if (im != null) st.jIm = im; schedule() },
+    setJulia(re, im) { if (re != null) st.jRe = re; if (im != null) st.jIm = im; beginInteract(); endInteract() },
     toggle(k, v) {
       if (k === 'smooth') st.smooth = !!v
       else if (k === 'axes') st.axes = !!v
       else if (k === 'autoQ') st.autoQ = !!v
       schedule()
     },
+    resume() { paused = false; interacting = false; schedule() },
     reset() { const h = HOME[st.type]; st.cx = h.cx; st.cy = h.cy; st.span = h.span; schedule() },
+    /* 키보드: 보이는 범위에 대한 비율만큼 옮기거나 가운데를 중심으로 확대한다 */
+    pan(dx, dy) { st.cx += dx * st.span; st.cy += dy * st.span; beginInteract(); endInteract() },
+    zoom(factor) { zoomAt(W / 2, H / 2, factor) },
     getView() { return { cx: st.cx, cy: st.cy, span: st.span } },
     setView(cx, cy, span) {
       if (Number.isFinite(cx)) st.cx = cx
@@ -318,14 +329,13 @@ export function createFractalLab(canvas, opts = {}) {
     dispose() {
       alive = false
       if (raf) cancelAnimationFrame(raf)
-      canvas.removeEventListener('mousedown', down)
-      window.removeEventListener('mousemove', move)
-      window.removeEventListener('mouseup', up)
-      canvas.removeEventListener('wheel', wheel)
-      canvas.removeEventListener('dblclick', dbl)
-      canvas.removeEventListener('touchstart', down)
-      canvas.removeEventListener('touchmove', move)
-      window.removeEventListener('touchend', up)
+      clearTimeout(idleTimer)
+      surface.removeEventListener('pointerdown', down)
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+      window.removeEventListener('pointercancel', up)
+      surface.removeEventListener('wheel', wheel)
+      surface.removeEventListener('dblclick', dbl)
       window.removeEventListener('resize', resize)
     },
   }

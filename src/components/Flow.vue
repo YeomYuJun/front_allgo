@@ -1,229 +1,179 @@
 <script setup>
-import { bg } from '../lib/theme.js'
-import { ref, computed, watch, onBeforeUnmount } from 'vue'
-import * as THREE from 'three'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import AlgorithmLayout from './ui/AlgorithmLayout.vue'
-import AlgoViewport from './ui/AlgoViewport.vue'
-import ControlPanel from './ui/ControlPanel.vue'
-import RangeField from './ui/RangeField.vue'
-import ToggleControl from './ui/ToggleControl.vue'
-import Readout from './ui/Readout.vue'
+import AppButton from './ui/AppButton.vue'
 import ApplicationCards from './ui/ApplicationCards.vue'
 import LabExplain from './ui/LabExplain.vue'
-import { useThreeViewport } from '../composables/useThreeViewport.js'
-import { useSimulation } from '../composables/useSimulation.js'
+import RangeField from './ui/RangeField.vue'
+import ToggleControl from './ui/ToggleControl.vue'
+import StageBar from './stage/StageBar.vue'
+import StageSlot from './stage/StageSlot.vue'
 import { useLabHotkeys } from '../composables/useLabHotkeys.js'
-import APP_CARDS from '../content/applications/flow.js'
-import { prefersReducedMotion } from '../lib/motion.js'
+import { useLabStage } from '../composables/useLabStage.js'
+import { useSimulation } from '../composables/useSimulation.js'
 import { simulate } from '../services/flowApi.js'
 import { spawn, outOfBounds } from '../lib/flowField.js'
+import { POINTS } from '../stage/stage.js'
+import { MODE } from '../stage/shaders.js'
+import { createFlowPlot, flowAt, flowField, flowView } from '../stage/plots/flow.js'
+import { planeFromScreen } from '../stage/plots/plane.js'
+import APP_CARDS from '../content/applications/flow.js'
 import { LABS } from '../content/labs.js'
 
 const content = LABS['/flow']
 
-const FIELD = 100
-const S = 2.8
 const BATCH = 30
+const WIND_R = 14 // 바람이 닿는 거리
+const CALM_STEPS = 60 // 움직임 줄이기에서 미리 흘려 두는 걸음 수
 
-const hostRef = ref(null)
+const stageRef = ref(null)
 const scale = ref(1.4)
 const count = ref(500)
 const trailsOn = ref(true)
+const slow = ref(false)
+const failed = ref(false)
 
-let lineSeg = null
-let trails = []
-
-const sim = useSimulation({
-  fetchBatch: (state, n) => {
-    const particles = state.particles.map((p, i) => {
-      if (outOfBounds(p[0], p[1], FIELD)) { trails[i] = []; return spawn(FIELD) }
-      return p
-    })
-    return simulate({ particles, scale: scale.value, time: state.time, steps: n })
-      .then((r) => r.steps.map((f, i) => ({ particles: f, time: r.series[i] })))
+/* ---- 그림 ---- */
+const flow = createFlowPlot(POINTS)
+let dirty = false
+const plot = useLabStage(stageRef, {
+  lab: 'flowfield',
+  mode: MODE.order,
+  wide: 0.01, // 들판이 무대를 가득 채운다
+  view: flowView,
+  tick(dt, calm) {
+    if (calm) flow.finish()
+    if ((!calm && flow.advance(dt, speed.value)) || dirty) { dirty = false; plot.patch(flow.paint(trailsOn.value)) }
+    return 9
   },
-  onStep: (step) => updateScene(step),
+  down(x, y, pr) { from = fieldAt(x, y, pr) },
+  drag(x, y, pr) {
+    const to = fieldAt(x, y, pr)
+    if (from) blow(to, to[0] - from[0], to[1] - from[1], WIND_R)
+    from = to
+  },
+  key: onStageKey,
+  restore: () => plot.redraw(flow.paint(trailsOn.value), false),
+})
+
+/* ---- 흐름 ---- */
+const sim = useSimulation({
+  async fetchBatch(state, n) {
+    const [w, h] = flowField()
+    // 들판을 벗어난 입자는 다른 자리에서 새로 시작한다
+    const particles = state.particles.map((p) => (outOfBounds(p[0], p[1], w, h) ? spawn(w, h) : p))
+    const timer = setTimeout(() => { slow.value = true }, 400)
+    try {
+      const r = await simulate({ particles, scale: scale.value, time: state.time, steps: n }, { quiet: true })
+      failed.value = false
+      return r.steps.map((f, i) => ({ particles: f, time: r.series[i] }))
+    } catch (e) {
+      failed.value = true
+      throw e
+    } finally {
+      clearTimeout(timer)
+      slow.value = false
+    }
+  },
+  onStep(step) {
+    if (sim.count.value) flow.push(step.particles); else flow.reset(step.particles)
+    dirty = true
+  },
   batch: BATCH,
   initialSpeed: 60,
 })
+const playing = sim.playing
 const speed = sim.speed
 
-function toWorld(x, y) {
-  return [(x / FIELD) * 2 * S - S, -((y / FIELD) * 2 * S - S)]
+// 움직임 줄이기에서는 흘러간 자취가 남은 한 장면에서 멈춘다
+let turn = 0
+async function play() {
+  if (!plot.calm) { sim.play(); return }
+  const mine = ++turn
+  for (let i = 0; i < CALM_STEPS && mine === turn && !failed.value; i++) await sim.step()
 }
-
-function rebuildLineSegments(n) {
-  if (!lineSeg) return
-  const pos = []
-  const col = []
-  for (let i = 0; i < n; i++) {
-    const t = trails[i]
-    if (!t) continue
-    const m = t.length / 2
-    for (let j = 1; j < m; j++) {
-      const x0 = t[(j - 1) * 2], y0 = t[(j - 1) * 2 + 1], x1 = t[j * 2], y1 = t[j * 2 + 1]
-      const dx = x1 - x0, dy = y1 - y0, len = Math.hypot(dx, dy) || 1
-      const lit = (dy / len + 1) / 2
-      const r = (70 + 130 * lit) / 255, g = (120 + 135 * lit) / 255, bl = 20 / 255
-      pos.push(x0, y0, 0, x1, y1, 0)
-      col.push(r, g, bl, r, g, bl)
-    }
-  }
-  lineSeg.geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3))
-  lineSeg.geometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array(col), 3))
-}
-
-function updateScene(step) {
-  if (!lineSeg) return
-  const ps = step.particles
-  const K = trailsOn.value ? 12 : 2
-  for (let i = 0; i < ps.length; i++) {
-    const [wx, wy] = toWorld(ps[i][0], ps[i][1])
-    let t = trails[i]
-    if (!t) { t = trails[i] = [] }
-    t.push(wx, wy)
-    while (t.length > K * 2) t.splice(0, 2)
-  }
-  rebuildLineSegments(ps.length)
-}
-
-useLabHotkeys({
-  onPlayPause: () => (sim.playing.value ? sim.pause() : sim.play()),
-  onReset: () => resetField(),
-})
-
 function resetField() {
-  const n = count.value
-  const particles = Array.from({ length: n }, () => spawn(FIELD))
-  trails = Array.from({ length: n }, () => [])
-  sim.reset({ particles, time: 0 })
-  if (!prefersReducedMotion()) sim.play()
+  const [w, h] = flowField()
+  turn++
+  failed.value = false
+  sim.reset({ particles: Array.from({ length: count.value }, () => spawn(w, h)), time: 0 })
+  play()
 }
+function togglePlay() { if (playing.value) sim.pause(); else retry() }
+function retry() { failed.value = false; play() }
 
-let smRef = null
-
-useThreeViewport(hostRef, {
-  background: bg(),
-  cameraPosition: [0, 0, 8],
-  onReady: (sm) => {
-    smRef = sm
-    sm.controls.enabled = false
-    lineSeg = new THREE.LineSegments(
-      new THREE.BufferGeometry(),
-      new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.65 }),
-    )
-    sm.scene.add(lineSeg)
-    resetField()
-    const el = hostRef.value
-    el.addEventListener('pointerdown', onWindDown)
-    window.addEventListener('pointermove', onWindMove)
-    window.addEventListener('pointerup', onWindUp)
-  },
-})
-
-// 포인터 바람: 카메라 unprojection으로 z=0 평면 교점을 구해 필드 좌표로 역변환
-function pointerToField(ev) {
-  if (!smRef || !hostRef.value) return null
-  const rect = hostRef.value.getBoundingClientRect()
-  const p = new THREE.Vector3(
-    ((ev.clientX - rect.left) / rect.width) * 2 - 1,
-    -((ev.clientY - rect.top) / rect.height) * 2 + 1,
-    0.5,
-  ).unproject(smRef.camera)
-  const dir = p.sub(smRef.camera.position).normalize()
-  if (Math.abs(dir.z) < 1e-6) return null
-  const t = -smRef.camera.position.z / dir.z
-  const wx = smRef.camera.position.x + dir.x * t
-  const wy = smRef.camera.position.y + dir.y * t
-  return [((wx + S) / (2 * S)) * FIELD, ((S - wy) / (2 * S)) * FIELD]
-}
-
-const WIND_R = 14
-let windOn = false, lastF = null, lastInv = 0
-
-function onWindDown(ev) {
-  const f = pointerToField(ev)
-  if (!f) return
-  windOn = true; lastF = f
-}
-
-function onWindMove(ev) {
-  if (!windOn) return
-  const f = pointerToField(ev)
-  if (!f || !lastF) return
-  const dx = f[0] - lastF[0], dy = f[1] - lastF[1]
-  lastF = f
-  const cur = sim.current
-  if ((!dx && !dy) || !cur || !cur.particles) return
-  const ps = cur.particles
-  for (let i = 0; i < ps.length; i++) {
-    const d = Math.hypot(ps[i][0] - f[0], ps[i][1] - f[1])
-    if (d > WIND_R) continue
-    const k = 1 - d / WIND_R
-    const g = k * k * 1.6
-    ps[i][0] = Math.min(FIELD, Math.max(0, ps[i][0] + dx * g))
-    ps[i][1] = Math.min(FIELD, Math.max(0, ps[i][1] + dy * g))
+/* ---- 바람: 끈 방향으로 가까운 입자를 민다 ---- */
+let from = null, dropped = 0
+const fieldAt = (x, y, pr) => { const [u, v] = planeFromScreen(pr, flowAt)(x, y), [w, h] = flowField(); return [u * w, v * h] }
+function blow([x, y], dx, dy, reach) {
+  const now = sim.current
+  if ((!dx && !dy) || !now?.particles) return
+  const [w, h] = flowField()
+  for (const p of now.particles) {
+    const d = Math.hypot(p[0] - x, p[1] - y)
+    if (d > reach) continue
+    const g = (1 - d / reach) ** 2 * 1.6
+    p[0] = Math.min(w, Math.max(0, p[0] + dx * g))
+    p[1] = Math.min(h, Math.max(0, p[1] + dy * g))
   }
-  updateScene(cur)
-  // 밀린 위치에서 다음 배치가 이어지도록 버퍼 폐기(스로틀)
-  const now = performance.now()
-  if (now - lastInv > 90) { lastInv = now; sim.invalidate() }
+  flow.push(now.particles)
+  dirty = true
+  // 밀린 자리에서 이어지도록 받아 둔 걸음을 버린다
+  if (performance.now() - dropped > 90) { dropped = performance.now(); sim.invalidate() }
+}
+const release = () => { if (from) { from = null; sim.invalidate() } }
+
+// 방향키를 누르면 들판 가운데에서 그쪽으로 바람이 분다
+const WIND = { ArrowLeft: [-4, 0], ArrowRight: [4, 0], ArrowUp: [0, -4], ArrowDown: [0, 4] }
+function onStageKey(e) {
+  const d = WIND[e.key], [w, h] = flowField()
+  if (!d) return false
+  blow([w / 2, h / 2], ...d, h * 0.6)
+  return true
 }
 
-function onWindUp() {
-  if (!windOn) return
-  windOn = false; lastF = null
-  sim.invalidate()
-}
+onMounted(() => { resetField(); plot.redraw(flow.paint(trailsOn.value), true); window.addEventListener('pointerup', release) })
+onBeforeUnmount(() => { turn++; window.removeEventListener('pointerup', release) })
 
-onBeforeUnmount(() => {
-  const el = hostRef.value
-  if (el) el.removeEventListener('pointerdown', onWindDown)
-  window.removeEventListener('pointermove', onWindMove)
-  window.removeEventListener('pointerup', onWindUp)
-})
+watch(count, resetField)
+watch(scale, () => { if (plot.calm) resetField(); else sim.invalidate() })
+watch(trailsOn, () => { dirty = true })
 
-watch(count, () => resetField())
-watch(scale, () => sim.invalidate())
+useLabHotkeys({ onPlayPause: togglePlay, onReset: resetField })
 
 function applyPreset(p) {
-  if (p.scale != null) scale.value = p.scale
-  if (p.count != null) count.value = p.count
-  window.scrollTo({ top: 0, behavior: 'smooth' })
+  scale.value = p.scale
+  speed.value = p.speed
+  trailsOn.value = p.trailsOn
+  if (count.value === p.count) resetField(); else count.value = p.count
+  window.scrollTo({ top: 0, behavior: plot.calm ? 'auto' : 'smooth' })
 }
 
-const readoutItems = computed(() => [{ k: 'particles', v: count.value, acc: true }])
+/* ---- 글 ---- */
+const reads = computed(() => [{ k: '입자 수', v: count.value, acc: true }])
+const status = computed(() => {
+  if (failed.value) return '서버에서 결과를 받지 못했습니다'
+  if (slow.value) return '계산하고 있습니다'
+  return playing.value || plot.calm ? '' : '멈춤: Space 를 누르면 다시 흐릅니다'
+})
 </script>
 
 <template>
-  <AlgorithmLayout
-    :index="content.index" :title="content.heading"
-    :subtitle="content.subtitle"
-    :tags="content.tags" :eq="content.eq">
-    <template #viewport>
-      <AlgoViewport size="tall" hint="그림을 끌면 그 방향으로 입자가 밀립니다">
-        <template #expr>flow field · {{ count }} particles</template>
-        <template #status>
-          <div class="ln"><b>{{ count }}</b> particles in field</div>
+  <AlgorithmLayout :title="content.heading" :subtitle="content.subtitle">
+    <template #stage>
+      <StageSlot ref="stageRef" class="wind" eq="θ = 2π · noise(x, y)" hint="그림을 끌면 그 방향으로 입자가 밀립니다"
+        :reads="reads" :status="status" :tone="failed ? 'danger' : ''" label="노이즈가 정한 방향으로 흐르는 입자. 방향키를 누르면 그쪽으로 바람이 붑니다" />
+      <StageBar>
+        <template #pick>
+          <div class="main">
+            <RangeField v-model="scale" inline :min="0.4" :max="4" :step="0.1" label="노이즈 크기" :format="(v) => v.toFixed(1)" />
+            <RangeField v-model="count" inline :min="100" :max="1200" :step="50" label="입자" />
+            <ToggleControl v-model="trailsOn" label="자취" />
+          </div>
         </template>
-        <div ref="hostRef" class="vp-host"></div>
-      </AlgoViewport>
-    </template>
-
-    <template #controls>
-      <ControlPanel number="01" title="Field">
-        <RangeField v-model="scale" :min="0.4" :max="4" :step="0.1" label="Noise scale" />
-        <RangeField v-model="count" :min="100" :max="1200" :step="50" label="Particles" />
-        <RangeField v-model="speed" :min="1" :max="120" :step="1" label="Speed (step/s)" />
-      </ControlPanel>
-      <ControlPanel number="02" title="Display">
-        <div class="toggles">
-          <ToggleControl v-model="trailsOn" label="Trails" />
-        </div>
-      </ControlPanel>
-      <ControlPanel number="03" title="Readout">
-        <Readout :items="readoutItems" />
-      </ControlPanel>
+        <template v-if="failed" #acts><AppButton variant="ghost" @click="retry">다시 시도</AppButton></template>
+        <template #more><RangeField v-model="speed" inline :min="1" :max="120" label="속도" /></template>
+      </StageBar>
     </template>
 
     <template #explain>
@@ -234,7 +184,6 @@ const readoutItems = computed(() => [{ k: 'particles', v: count.value, acc: true
 </template>
 
 <style scoped>
-.vp-host{position:absolute;inset:0;}
-.toggles{display:flex;gap:10px;flex-wrap:wrap;}
-.ln b{color:var(--acc);font-weight:400;}
+.main{display:flex;align-items:center;flex-wrap:wrap;gap:8px 32px;}
+@media (max-width:860px){ .main{width:100%;} }
 </style>

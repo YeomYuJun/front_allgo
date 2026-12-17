@@ -1,210 +1,157 @@
 <script setup>
-import { accentHex, bg } from '../lib/theme.js'
-import { ref, reactive, computed, watch, nextTick } from 'vue'
-import ApplicationCards from './ui/ApplicationCards.vue'
-import APP_CARDS from '../content/applications/montecarlo.js'
-import * as THREE from 'three'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import AlgorithmLayout from './ui/AlgorithmLayout.vue'
-import AlgoViewport from './ui/AlgoViewport.vue'
-import ControlPanel from './ui/ControlPanel.vue'
-import FnList from './ui/FnList.vue'
-import RangeField from './ui/RangeField.vue'
 import AppButton from './ui/AppButton.vue'
-import Readout from './ui/Readout.vue'
+import ApplicationCards from './ui/ApplicationCards.vue'
 import LabExplain from './ui/LabExplain.vue'
-import { useThreeViewport } from '../composables/useThreeViewport.js'
+import RangeField from './ui/RangeField.vue'
+import SegControl from './ui/SegControl.vue'
+import StageBar from './stage/StageBar.vue'
+import StageSlot from './stage/StageSlot.vue'
 import { useLabHotkeys } from '../composables/useLabHotkeys.js'
+import { useLabStage } from '../composables/useLabStage.js'
 import { integrate } from '../services/monteCarloApi.js'
+import { POINTS } from '../stage/stage.js'
+import { MODE } from '../stage/shaders.js'
+import { num } from '../stage/points.js'
+import { REGIONS, monteCarloPoints, monteCarloProgress, monteCarloView } from '../stage/plots/montecarlo.js'
+import APP_CARDS from '../content/applications/montecarlo.js'
 import { LABS } from '../content/labs.js'
 
 const content = LABS['/monte-carlo']
+const FUNCTIONS = Object.entries(REGIONS).map(([value, r]) => ({ value, label: r.label }))
+const SECONDS = 2.6 // 표본이 다 찍히는 데 걸리는 시간
+const AFTER = 0.5 // 마지막 표본의 빛이 잦아드는 시간
 
-const ACC = accentHex()
-const SPHERE_RADIUS = 0.02
-const CAMERA_Z = 9
-
-const FUNCTIONS = [
-  { key: 'square', label: 'Circle', eq: 'x²+y² ≤ 4' },
-  { key: 'ellipse', label: 'Ellipse', eq: 'x²/4 + y² ≤ 1' },
-  { key: 'diamond', label: 'Diamond', eq: '|x|+|y| ≤ 2' },
-  { key: 'sin_product', label: 'sin(xy) ≥ 0', eq: 'sin(x·y) ≥ 0' },
-]
-const DEFAULT_BOUNDS = {
-  square: { xMin: -2, xMax: 2, yMin: -2, yMax: 2 },
-  ellipse: { xMin: -2.5, xMax: 2.5, yMin: -1.5, yMax: 1.5 },
-  diamond: { xMin: -2.5, xMax: 2.5, yMin: -2.5, yMax: 2.5 },
-  sin_product: { xMin: -2, xMax: 2, yMin: -2, yMax: 2 },
-}
-
-const hostRef = ref(null)
+const stageRef = ref(null)
 const selectedFunction = ref('square')
 const iterations = ref(1000)
-const running = ref(false)
-const result = ref(null)
-const bounds = reactive({ ...DEFAULT_BOUNDS.square })
+const result = shallowRef(null)
+const shown = ref(0) // 화면에 보인 표본 수
+const going = ref(false)
+const slow = ref(false)
+const failed = ref(false)
 
-let pointsGroup = null
-let curveGroup = null
-// 직전 배치의 공유 리소스(재실행/리셋 시 명시적 dispose 대상)
-let pointsGeo = null
-let pointsInMat = null
-let pointsOutMat = null
+const region = computed(() => REGIONS[selectedFunction.value])
+const total = computed(() => result.value?.points.length ?? 0)
 
-const { getSceneManager } = useThreeViewport(hostRef, {
-  background: bg(),
-  cameraPosition: [0, 0, CAMERA_Z],
-  onReady: (sm) => {
-    addGrid(sm.scene)
-    pointsGroup = new THREE.Group()
-    sm.scene.add(pointsGroup)
-    drawCurve(sm.scene)
+/* ---- 그림 ---- */
+let time = 0
+const plot = useLabStage(stageRef, {
+  lab: 'montecarlo',
+  mode: MODE.order,
+  wide: 0.01, // 크기는 monteCarloView 가 무대에 맞춘다
+  view: () => monteCarloView(selectedFunction.value),
+  tick(dt, calm) {
+    if (going.value) {
+      time = calm ? SECONDS + AFTER : time + dt
+      // 처음 몇 개는 천천히, 뒤로 갈수록 빠르게 찍는다
+      shown.value = Math.min(total.value, Math.ceil(total.value * Math.min(1, time / SECONDS) ** 1.8))
+      if (time >= SECONDS + AFTER) going.value = false
+    }
+    return monteCarloProgress(shown.value, total.value, going.value ? Math.max(0, time - SECONDS) : 9)
   },
+  restore: () => draw(false),
 })
+const draw = (morph) => plot.redraw(monteCarloPoints(POINTS, selectedFunction.value, result.value?.points), morph)
 
-function addGrid(scene) {
-  const size = 6, div = 20
-  const mat = new THREE.LineBasicMaterial({ color: 0x2a2d31 }) // 그리드 전체 공유
-  const g = new THREE.Group()
-  for (let i = 0; i <= div; i++) {
-    const t = -size / 2 + (size / div) * i
-    g.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(-size / 2, t, 0), new THREE.Vector3(size / 2, t, 0)]), mat))
-    g.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(t, -size / 2, 0), new THREE.Vector3(t, size / 2, 0)]), mat))
-  }
-  scene.add(g)
-}
-
-// 그룹 내 모든 geometry/material을 dispose 후 씬에서 제거
-function disposeGroup(scene, group) {
-  if (!group) return
-  group.traverse((obj) => {
-    obj.geometry?.dispose()
-    if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose())
-    else obj.material?.dispose()
-  })
-  scene.remove(group)
-}
-
-function drawCurve(scene) {
-  disposeGroup(scene, curveGroup)
-  curveGroup = new THREE.Group()
-  if (selectedFunction.value === 'square') {
-    const r = 2
-    curveGroup.add(new THREE.Mesh(new THREE.RingGeometry(r - 0.03, r + 0.03, 64), new THREE.MeshBasicMaterial({ color: ACC, side: THREE.DoubleSide })))
-  } else if (selectedFunction.value === 'ellipse') {
-    const ring = new THREE.RingGeometry(0.98, 1.02, 64)
-    ring.scale(2, 1, 1)
-    curveGroup.add(new THREE.Mesh(ring, new THREE.MeshBasicMaterial({ color: ACC, side: THREE.DoubleSide })))
-  } else if (selectedFunction.value === 'diamond') {
-    const pts = [new THREE.Vector3(2, 0, 0), new THREE.Vector3(0, 2, 0), new THREE.Vector3(-2, 0, 0), new THREE.Vector3(0, -2, 0), new THREE.Vector3(2, 0, 0)]
-    curveGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: ACC })))
-  }
-  // sin_product: 단순 닫힌 경계 곡선이 없어 곡선은 그리지 않음(점군만 표시)
-  scene.add(curveGroup)
-}
-
-// 직전 배치의 공유 geometry/material을 dispose하고 점군 비우기
-function clearPoints() {
-  pointsGeo?.dispose(); pointsGeo = null
-  pointsInMat?.dispose(); pointsInMat = null
-  pointsOutMat?.dispose(); pointsOutMat = null
-  pointsGroup?.clear()
-}
-
-function renderPoints(points) {
-  pointsInMat = new THREE.MeshBasicMaterial({ color: ACC })
-  pointsOutMat = new THREE.MeshBasicMaterial({ color: 0x42606f })
-  pointsGeo = new THREE.SphereGeometry(SPHERE_RADIUS, 6, 6)
-  for (const p of points) {
-    const s = new THREE.Mesh(pointsGeo, p.inside ? pointsInMat : pointsOutMat)
-    s.position.set(p.x, p.y, 0)
-    pointsGroup.add(s)
-  }
-}
-
+/* ---- 표본 찍기 ---- */
+let busy = false, gone = false, turn = 0
 async function run() {
-  if (running.value) return
-  const sm = getSceneManager()
-  if (!sm) return
-  running.value = true
-  clearPoints()
+  if (busy) return
+  if (going.value) { going.value = false; return }
+  busy = true
+  const mine = ++turn, timer = setTimeout(() => { slow.value = true }, 400)
   try {
-    const data = await integrate({ iterations: iterations.value, bounds: { ...bounds }, functionType: selectedFunction.value })
+    const data = await integrate({ iterations: iterations.value, bounds: { ...region.value.bounds }, functionType: selectedFunction.value }, { quiet: true })
+    if (gone || mine !== turn) return
+    failed.value = false
     result.value = data
-    renderPoints(data.points || [])
+    time = shown.value = 0
+    going.value = true
+    draw(false)
   } catch (e) {
+    if (gone || mine !== turn) return
     console.error('Monte Carlo failed:', e)
+    failed.value = true
   } finally {
-    running.value = false
+    clearTimeout(timer)
+    if (mine === turn) { busy = false; slow.value = false }
   }
 }
 
-function reset() {
-  clearPoints()
+/* 표본을 지운다. 기다리던 응답도 버린다 */
+function reset(morph = false) {
+  turn++
+  busy = going.value = slow.value = failed.value = false
   result.value = null
+  shown.value = 0
+  draw(morph)
 }
+watch(selectedFunction, () => reset(true), { flush: 'sync' })
 
-watch(selectedFunction, (fn) => {
-  Object.assign(bounds, DEFAULT_BOUNDS[fn] || DEFAULT_BOUNDS.square)
-  const sm = getSceneManager()
-  if (sm) drawCurve(sm.scene)
-})
+onMounted(() => draw(true))
+onBeforeUnmount(() => { gone = true })
 
-useLabHotkeys({
-  onPlayPause: () => { if (!running.value) run() },
-  onReset: reset,
-})
+useLabHotkeys({ onPlayPause: run, onReset: () => reset() })
 
 async function applyPreset(p) {
-  if (p.functionType) selectedFunction.value = p.functionType
-  if (p.iterations != null) iterations.value = p.iterations
-  // selectedFunction watcher가 bounds 기본값을 먼저 적용하도록 한 틱 대기
+  selectedFunction.value = p.functionType
+  iterations.value = p.iterations
+  reset()
   await nextTick()
   run()
-  window.scrollTo({ top: 0, behavior: 'smooth' })
+  window.scrollTo({ top: 0, behavior: plot.calm ? 'auto' : 'smooth' })
 }
 
-const readoutItems = computed(() => {
-  const r = result.value
-  if (!r) return [{ k: 'estimate', v: '—' }, { k: 'samples', v: iterations.value }]
-  const err = (r.actualValue != null && !Number.isNaN(r.actualValue)) ? Math.abs(r.estimate - r.actualValue).toFixed(5) : '—'
+/* ---- 글 ---- */
+const runLabel = computed(() => (failed.value ? '다시 시도' : going.value && shown.value < total.value ? '멈춤' : '표본 찍기'))
+const domain = computed(() => {
+  const { xMin, xMax, yMin, yMax } = region.value.bounds
+  return `x = ${num(xMin, 1)} ~ ${num(xMax, 1)}, y = ${num(yMin, 1)} ~ ${num(yMax, 1)}`
+})
+// 찍는 동안에는 지금까지 보인 표본만으로 셈한다
+const part = computed(() => {
+  const r = result.value, n = shown.value
+  if (!r || !n) return null
+  if (n >= total.value) return { inside: r.insideCount, n: r.totalCount, estimate: Number(r.estimate) }
+  const { xMin, xMax, yMin, yMax } = region.value.bounds
+  let inside = 0
+  for (let i = 0; i < n; i++) if (r.points[i].inside) inside++
+  return { inside, n, estimate: inside / n * (xMax - xMin) * (yMax - yMin) }
+})
+const actual = computed(() => { const a = result.value?.actualValue; return a === null || a === undefined || Number.isNaN(a) ? null : Number(a) })
+const reads = computed(() => {
+  const p = part.value, a = p ? actual.value : null
   return [
-    { k: 'estimate', v: Number(r.estimate).toFixed(5), acc: true },
-    { k: 'actual', v: (r.actualValue != null && !Number.isNaN(r.actualValue)) ? Number(r.actualValue).toFixed(5) : '—' },
-    { k: 'inside / total', v: `${r.insideCount} / ${r.totalCount}` },
-    { k: 'error', v: err },
+    { k: '추정값', v: p ? p.estimate.toFixed(5) : '-', acc: true },
+    { k: '참값', v: a === null ? '-' : a.toFixed(5) },
+    { k: '안쪽 / 전체', v: p ? `${p.inside} / ${p.n}` : `- / ${iterations.value}` },
+    { k: '오차', v: a === null ? '-' : Math.abs(p.estimate - a).toFixed(5) },
   ]
+})
+const status = computed(() => {
+  if (failed.value) return '서버에서 결과를 받지 못했습니다'
+  if (slow.value) return '계산하고 있습니다'
+  if (!result.value) return ''
+  if (shown.value < total.value) return going.value ? `실행 중: 표본 ${shown.value}개째` : `멈춤: 표본 ${shown.value}개째`
+  return `결과: 표본 ${result.value.totalCount}개 가운데 ${result.value.insideCount}개가 안쪽입니다`
 })
 </script>
 
 <template>
-  <AlgorithmLayout
-    :index="content.index" :title="content.heading"
-    :subtitle="content.subtitle"
-    :tags="content.tags" :eq="content.eq">
-    <template #viewport>
-      <AlgoViewport>
-        <template #expr>∫∫_R f(x,y) dA</template>
-        <template #status>
-          <div class="ln">samples <b>{{ iterations }}</b></div>
+  <AlgorithmLayout :title="content.heading" :subtitle="content.subtitle">
+    <template #stage>
+      <StageSlot ref="stageRef" class="still" :eq="region.eq" :domain="domain"
+        :reads="reads" :status="status" :tone="failed ? 'danger' : ''" :label="`${region.label} 영역과 무작위로 찍은 표본`" />
+      <StageBar>
+        <template #pick><SegControl v-model="selectedFunction" :options="FUNCTIONS" label="영역" scroll /></template>
+        <template #acts>
+          <AppButton variant="ghost" @click="reset()">처음으로</AppButton>
+          <AppButton class="go" @click="run">{{ runLabel }}</AppButton>
         </template>
-        <div ref="hostRef" class="vp-host"></div>
-      </AlgoViewport>
-    </template>
-
-    <template #controls>
-      <ControlPanel number="01" title="Region">
-        <FnList v-model="selectedFunction" :items="FUNCTIONS" />
-      </ControlPanel>
-      <ControlPanel number="02" title="Sampling">
-        <RangeField v-model="iterations" :min="100" :max="3000" :step="100" label="Samples" />
-        <div class="btnrow">
-          <AppButton :disabled="running" @click="run">{{ running ? 'Running…' : 'Run' }}</AppButton>
-          <AppButton variant="ghost" :disabled="running" @click="reset">Reset</AppButton>
-        </div>
-      </ControlPanel>
-      <ControlPanel number="03" title="Result">
-        <Readout :items="readoutItems" />
-      </ControlPanel>
+        <template #fields><RangeField v-model="iterations" inline :min="100" :max="3000" :step="100" label="표본 수" /></template>
+      </StageBar>
     </template>
 
     <template #explain>
@@ -215,7 +162,7 @@ const readoutItems = computed(() => {
 </template>
 
 <style scoped>
-.vp-host{position:absolute;inset:0;}
-.btnrow{display:flex;gap:10px;}
-.ln b{color:var(--acc);font-weight:400;}
+/* 글이 "멈춤" 으로 바뀌어도 옆 버튼이 밀리지 않게 한다 */
+.go{min-width:108px;}
+.still :deep(.surface){cursor:default;}
 </style>
