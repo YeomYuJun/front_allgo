@@ -1,264 +1,184 @@
 <script setup>
-import { accentHex, bg } from '../lib/theme.js'
-import { ref, computed, watch, onBeforeUnmount } from 'vue'
-import * as THREE from 'three'
-import { setLinePoints } from '../three/linePoints.js'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import AlgorithmLayout from './ui/AlgorithmLayout.vue'
-import AlgoViewport from './ui/AlgoViewport.vue'
-import ControlPanel from './ui/ControlPanel.vue'
+import AppButton from './ui/AppButton.vue'
+import ApplicationCards from './ui/ApplicationCards.vue'
+import LabExplain from './ui/LabExplain.vue'
 import RangeField from './ui/RangeField.vue'
 import SegControl from './ui/SegControl.vue'
 import ToggleControl from './ui/ToggleControl.vue'
-import Readout from './ui/Readout.vue'
-import { useThreeViewport } from '../composables/useThreeViewport.js'
+import StageBar from './stage/StageBar.vue'
+import StageSlot from './stage/StageSlot.vue'
 import { useLabHotkeys } from '../composables/useLabHotkeys.js'
-import ApplicationCards from './ui/ApplicationCards.vue'
-import Hint from './ui/Hint.vue'
-import LabExplain from './ui/LabExplain.vue'
+import { useLabStage } from '../composables/useLabStage.js'
 import { compute } from '../services/bezierApi.js'
-import { PRESETS, deCasteljau } from '../lib/bezier.js'
+import { PRESETS, curveLength } from '../lib/bezier.js'
+import { POINTS, stage } from '../stage/stage.js'
+import { MODE } from '../stage/shaders.js'
+import { clamp } from '../stage/points.js'
+import { createBezierPlot } from '../stage/plots/bezier.js'
 import APP_CARDS from '../content/applications/bezier.js'
 import { LABS } from '../content/labs.js'
 
 const content = LABS['/bezier']
-
-const SC = 3
 const SAMPLES = 80
-const PICK_R = 0.28
-const ACC = accentHex()
-const MAX_LAYERS = 6
-
 const DEGREES = [
-  { value: 2, label: 'Quadratic' },
-  { value: 3, label: 'Cubic' },
-  { value: 4, label: 'Quartic' },
+  { value: 2, label: '2차 곡선' },
+  { value: 3, label: '3차 곡선' },
+  { value: 4, label: '4차 곡선' },
 ]
 
-const hostRef = ref(null)
+const stageRef = ref(null)
 const degree = ref(3)
 const t = ref(0.5)
-const animate = ref(true)
+const animate = ref(!stage.calm)
 const showPoly = ref(true)
 const showCast = ref(true)
-const tText = ref('0.50')
-const degreeText = ref('3')
-const lengthText = ref('0.00')
+const points = ref(PRESETS[3])
+const picked = ref(-1) // 마지막으로 잡은 제어점
+const result = shallowRef(null) // { curve, degree, points }. points 는 요청할 때의 제어점
+const slow = ref(false)
+const failed = ref(false)
 
-let sm = null
-let cp = PRESETS[3].map((p) => p.slice())
-let time = 0
-let dragIdx = -1
-let computing = false, dirty = false
-let curveLine = null, polyLine = null, ctrlPoints = null
-let castLayers = [], penGlow = null, pen = null
-const raycaster = new THREE.Raycaster()
-const dragPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0)
+/* ---- 그림 ---- */
+const picture = createBezierPlot(POINTS)
+let fontOn = false, time = 0, dirty = false, held = -1
+const shows = () => ({ poly: showPoly.value, cast: showCast.value })
 
-function world(n) { return [(n[0] * 2 - 1) * SC, -((n[1] * 2 - 1) * SC)] }
-function toNorm(wx, wy) {
-  return [
-    Math.min(1, Math.max(0, (wx / SC + 1) / 2)),
-    Math.min(1, Math.max(0, (-wy / SC + 1) / 2)),
-  ]
-}
-function vec(n) { const [x, y] = world(n); return new THREE.Vector3(x, y, 0) }
-function line(color, opacity) {
-  return new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color, transparent: true, opacity }))
-}
-function disc(radius, color, opacity) {
-  return new THREE.Mesh(new THREE.CircleGeometry(radius, 28), new THREE.MeshBasicMaterial({ color, transparent: true, opacity }))
-}
-
-const { getSceneManager } = useThreeViewport(hostRef, {
-  background: bg(),
-  cameraPosition: [0, 0, 8],
-  onReady: (manager) => {
-    sm = manager
-    sm.controls.enabled = false
-    polyLine = line(0xffffff, 0.18)
-    curveLine = line(ACC, 1)
-    for (let i = 0; i < MAX_LAYERS; i++) { const l = line(ACC, 0.4); l.visible = false; castLayers.push(l) }
-    ctrlPoints = new THREE.Points(
-      new THREE.BufferGeometry(),
-      new THREE.PointsMaterial({ size: 9, sizeAttenuation: false, vertexColors: true }),
-    )
-    penGlow = disc(0.13, ACC, 0.18)
-    pen = disc(0.05, ACC, 1)
-    sm.scene.add(polyLine, curveLine, ...castLayers, ctrlPoints, penGlow, pen)
-    sm.setCustomUpdateFunction(update)
-    recompute()
-    const el = hostRef.value
-    el.addEventListener('pointerdown', onDown)
-    el.addEventListener('pointermove', onMove)
-    window.addEventListener('pointerup', onUp)
+const plot = useLabStage(stageRef, {
+  lab: 'bezier',
+  mode: MODE.order,
+  get wide() { return picture.wide },
+  view: () => [0, 0.02, 1, 0, 0, 1],
+  tick(dt) {
+    if (stage.state.docked && picture.fit(...stage.size(), window.devicePixelRatio)) draw(false)
+    if (animate.value) { time += dt * 1.2; t.value = (Math.sin(time * 0.6) + 1) / 2 }
+    if (dirty) { dirty = false; plot.patch(picture.live(points.value, t.value, shows())) }
+    return t.value
   },
+  inkKey: () => [fontOn, t.value, points.value, showCast.value, picked.value],
+  ink: (c, pr) => picture.ink(c, pr, points.value, t.value, { cast: showCast.value, picked: picked.value }),
+  down(x, y, pr) {
+    held = picture.pick(points.value, x, y, pr)
+    if (held >= 0) picked.value = held
+  },
+  drag(x, y, pr) { if (held >= 0) move(held, picture.toPoint(x, y, pr)) },
+  hover(x, y, pr) {
+    const on = x !== null && picture.pick(points.value, x, y, pr) >= 0
+    stageRef.value.surface.style.cursor = on ? '' : 'default'
+  },
+  // 숫자로 제어점을 고르고 방향키로 옮긴다. Shift 를 함께 누르면 다섯 배로 움직인다
+  key(e) {
+    const n = Number(e.key) - 1
+    if (n >= 0 && n < points.value.length) { picked.value = n; return true }
+    const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key]
+    if (!d) return false
+    const i = Math.max(0, picked.value), k = e.shiftKey ? 0.05 : 0.01, p = points.value[i]
+    picked.value = i
+    move(i, [clamp(p[0] + d[0] * k), clamp(p[1] + d[1] * k)])
+    return true
+  },
+  restore: () => draw(false),
 })
+function move(i, p) { points.value = points.value.map((q, k) => (k === i ? p : q)) }
+function draw(morph) {
+  const r = result.value
+  if (!r) return
+  dirty = false
+  plot.redraw(picture.build(r.curve, r.points, points.value, t.value, shows()), morph)
+}
 
-async function recompute() {
-  if (!curveLine) return
-  if (computing) { dirty = true; return }
-  computing = true
+/* ---- 응답 ---- */
+let busy = false, again = false, morphNext = true, slowTimer = null, gone = false
+
+// 한 번에 하나만 요청하고, 기다리는 동안 값이 또 바뀌면 끝난 뒤 마지막 값으로 한 번 더 요청한다
+async function load() {
+  if (busy) { again = true; return }
+  busy = true
+  if (!slowTimer) slowTimer = setTimeout(() => { slow.value = true }, 400)
+  const sent = points.value, morph = morphNext
+  morphNext = false
   try {
-    const res = await compute({ controlPoints: cp, samples: SAMPLES })
-    setLinePoints(curveLine, res.curve.map((p) => vec(p)))
-    degreeText.value = String(res.degree)
-    lengthText.value = curveLength(res.curve).toFixed(2)
+    const r = await compute({ controlPoints: sent, samples: SAMPLES }, { quiet: true })
+    if (gone) return
+    result.value = { curve: r.curve, degree: r.degree, points: sent }
+    failed.value = false
+    draw(morph)
   } catch (e) {
     console.error('Bezier compute failed:', e)
+    failed.value = true
+    morphNext = morphNext || morph
   } finally {
-    computing = false
-    if (dirty) { dirty = false; recompute() }
+    busy = false
+    if (again && !gone) { again = false; load() } else { clearTimeout(slowTimer); slowTimer = null; slow.value = false }
   }
 }
+watch(points, () => { dirty = true; load() })
+watch(t, () => { dirty = true })
+watch(showPoly, () => { dirty = true })
+watch(showCast, () => draw(false))
 
-function curveLength(curve) {
-  let len = 0
-  for (let i = 1; i < curve.length; i++) {
-    const [ax, ay] = world(curve[i - 1])
-    const [bx, by] = world(curve[i])
-    len += Math.hypot(bx - ax, by - ay)
-  }
-  return len
-}
-
-function update() {
-  if (!sm) return
-  if (animate.value) { time += 0.02; t.value = (Math.sin(time * 0.6) + 1) / 2 }
-  const layers = deCasteljau(cp, t.value)
-  for (let i = 0; i < castLayers.length; i++) {
-    const idx = i + 1
-    if (showCast.value && idx <= layers.length - 2) {
-      castLayers[i].visible = true
-      setLinePoints(castLayers[i], layers[idx].map((p) => vec(p)))
-      castLayers[i].material.opacity = 0.2 + (idx / layers.length) * 0.5
-    } else {
-      castLayers[i].visible = false
-    }
-  }
-  const tip = layers[layers.length - 1][0]
-  const [tx, ty] = world(tip)
-  pen.position.set(tx, ty, 0.02)
-  penGlow.position.set(tx, ty, 0.02)
-  setLinePoints(polyLine, cp.map((p) => vec(p)))
-  renderCtrlPoints()
-  tText.value = t.value.toFixed(2)
-}
-
-function renderCtrlPoints() {
-  const pos = new Float32Array(cp.length * 3)
-  const col = new Float32Array(cp.length * 3)
-  for (let i = 0; i < cp.length; i++) {
-    const [x, y] = world(cp[i])
-    pos[i * 3] = x; pos[i * 3 + 1] = y; pos[i * 3 + 2] = 0.03
-    const hi = i === dragIdx
-    col[i * 3] = hi ? 0.78 : 0.5
-    col[i * 3 + 1] = hi ? 1.0 : 0.65
-    col[i * 3 + 2] = hi ? 0.0 : 0.1
-  }
-  ctrlPoints.geometry.setAttribute('position', new THREE.BufferAttribute(pos, 3))
-  ctrlPoints.geometry.setAttribute('color', new THREE.BufferAttribute(col, 3))
-}
-
-function pointerToNorm(ev) {
-  if (!sm || !hostRef.value) return null
-  const rect = hostRef.value.getBoundingClientRect()
-  const x = ((ev.clientX - rect.left) / rect.width) * 2 - 1
-  const y = -((ev.clientY - rect.top) / rect.height) * 2 + 1
-  raycaster.setFromCamera({ x, y }, sm.camera)
-  const hit = new THREE.Vector3()
-  if (!raycaster.ray.intersectPlane(dragPlane, hit)) return null
-  return toNorm(hit.x, hit.y)
-}
-
-function nearestCtrl(n) {
-  const [wx, wy] = world(n)
-  let bi = -1, bd = PICK_R * PICK_R
-  for (let i = 0; i < cp.length; i++) {
-    const [x, y] = world(cp[i])
-    const d = (x - wx) ** 2 + (y - wy) ** 2
-    if (d < bd) { bd = d; bi = i }
-  }
-  return bi
-}
-
-function onDown(ev) {
-  const n = pointerToNorm(ev)
-  if (!n) return
-  dragIdx = nearestCtrl(n)
-}
-function onMove(ev) {
-  if (dragIdx < 0) return
-  const n = pointerToNorm(ev)
-  if (!n) return
-  cp[dragIdx] = n
-  recompute()
-}
-function onUp() { dragIdx = -1 }
-
-function onTInput(v) { t.value = v; animate.value = false }
-
-watch(degree, (d) => { cp = PRESETS[d].map((p) => p.slice()); recompute() })
-
-onBeforeUnmount(() => {
-  const el = hostRef.value
-  if (el) {
-    el.removeEventListener('pointerdown', onDown)
-    el.removeEventListener('pointermove', onMove)
-  }
-  window.removeEventListener('pointerup', onUp)
+onMounted(() => {
+  load()
+  // 겹친 글자의 글꼴이 늦게 오면 다시 그린다
+  document.fonts?.load('500 14px Pretendard', 'P₀₁₂₃₄').then(() => { fontOn = true })
+  // 제어점 위에서 시작한 손가락만 페이지를 스크롤하지 않는다. down 이 touchstart 보다 먼저 불린다
+  stageRef.value.surface.addEventListener('touchstart', (e) => { if (held >= 0) e.preventDefault() }, { passive: false })
 })
+onBeforeUnmount(() => { gone = true; clearTimeout(slowTimer) })
 
-const readoutItems = computed(() => [
-  { k: 't', v: tText.value, acc: true },
-  { k: 'degree', v: degreeText.value },
-  { k: 'length', v: lengthText.value },
-])
+/* ---- 조작 ---- */
+function place(d) { morphNext = true; picked.value = held = -1; points.value = PRESETS[d].map((p) => [...p]) }
+function setDegree(d) { degree.value = d; place(d) }
+function setT(v) { t.value = v; animate.value = false }
+function play(on) {
+  // 지금 t 에서 이어서 움직인다
+  if (on) time = Math.asin(clamp(t.value) * 2 - 1) / 0.6
+  animate.value = on
+}
+const runLabel = computed(() => (failed.value ? '다시 시도' : animate.value ? '멈춤' : 't 움직이기'))
+function run() { if (failed.value) load(); else play(!animate.value) }
+useLabHotkeys({ onPlayPause: run })
 
-useLabHotkeys({
-  onPlayPause: () => { animate.value = !animate.value },
-})
 function applyPreset(p) {
-  if (p.degree != null) degree.value = p.degree
-  if (p.animate != null) animate.value = p.animate
-  if (p.showPoly != null) showPoly.value = p.showPoly
-  if (p.showCast != null) showCast.value = p.showCast
-  if (p.t != null) { animate.value = false; t.value = p.t }
-  window.scrollTo({ top: 0, behavior: 'smooth' })
+  setDegree(p.degree)
+  showPoly.value = p.showPoly
+  showCast.value = p.showCast
+  t.value = plot.calm && p.animate ? 0.5 : p.t
+  play(p.animate && !plot.calm)
+  window.scrollTo({ top: 0, behavior: plot.calm ? 'auto' : 'smooth' })
 }
+
+/* ---- 글 ---- */
+const reads = computed(() => [
+  { k: 't', v: t.value.toFixed(2), acc: true },
+  { k: '차수', v: result.value ? String(result.value.degree) : '-' },
+  { k: '길이', v: result.value ? curveLength(result.value.curve).toFixed(2) : '-' },
+])
+const status = computed(() => {
+  if (failed.value) return '서버에서 결과를 받지 못했습니다'
+  if (slow.value) return '계산하고 있습니다'
+  const p = points.value[picked.value]
+  return p ? `제어점 P${'₀₁₂₃₄'[picked.value]}: (${p[0].toFixed(2)}, ${(1 - p[1]).toFixed(2)})` : ''
+})
+const tone = computed(() => (failed.value ? 'danger' : ''))
+const tFmt = (v) => v.toFixed(2)
 </script>
 
 <template>
-  <AlgorithmLayout
-    :index="content.index" :title="content.heading"
-    :subtitle="content.subtitle"
-    :tags="content.tags" :eq="content.eq">
-    <template #viewport>
-      <AlgoViewport hint="제어점을 끌면 곡선이 바뀝니다">
-        <template #expr>degree {{ degreeText }}</template>
-        <template #status>
-          <div class="ln">t = <b>{{ tText }}</b> · degree <b>{{ degreeText }}</b></div>
+  <AlgorithmLayout :title="content.heading" :subtitle="content.subtitle">
+    <template #stage>
+      <StageSlot ref="stageRef" eq="B(t) = Σ b<sub>i,n</sub>(t) P<sub>i</sub>" domain="t = 0 ~ 1" hint="제어점을 끌면 곡선이 바뀝니다" :reads="reads" :status="status" :tone="tone"
+        :label="`제어점 ${points.length}개로 만든 베지어 곡선. 숫자 1~${points.length} 로 제어점을 고르고 방향키로 옮깁니다`" />
+      <StageBar>
+        <template #pick><SegControl :model-value="degree" :options="DEGREES" label="차수" @update:model-value="setDegree" /></template>
+        <template #acts><AppButton class="run" @click="run">{{ runLabel }}</AppButton></template>
+        <template #fields><RangeField :model-value="t" inline :min="0" :max="1" :step="0.01" label="매개변수 t" :format="tFmt" @update:model-value="setT" /></template>
+        <template #toggles>
+          <ToggleControl v-model="showPoly" label="제어 다각형" />
+          <ToggleControl v-model="showCast" label="작도선" />
         </template>
-        <div ref="hostRef" class="vp-host"></div>
-      </AlgoViewport>
-    </template>
-
-    <template #controls>
-      <ControlPanel number="01" title="Curve">
-        <SegControl v-model="degree" :options="DEGREES" />
-        <RangeField :modelValue="t" @update:modelValue="onTInput" :min="0" :max="1" :step="0.01"
-                    label="Parameter · t" :format="(v) => v.toFixed(2)" />
-        <Hint>그림에서 제어점을 끌면 곡선이 바뀝니다.</Hint>
-      </ControlPanel>
-      <ControlPanel number="02" title="Display">
-        <div class="toggles">
-          <ToggleControl v-model="showPoly" label="Control polygon" />
-          <ToggleControl v-model="showCast" label="Construction" />
-          <ToggleControl v-model="animate" label="Animate t" />
-        </div>
-      </ControlPanel>
-      <ControlPanel number="03" title="Readout">
-        <Readout :items="readoutItems" />
-      </ControlPanel>
+      </StageBar>
     </template>
 
     <template #explain>
@@ -269,7 +189,6 @@ function applyPreset(p) {
 </template>
 
 <style scoped>
-.vp-host{position:absolute;inset:0;}
-.toggles{display:flex;gap:10px;flex-wrap:wrap;}
-.ln b{color:var(--acc);font-weight:400;}
+/* 글이 바뀌어도 버튼의 폭이 같게 한다 */
+.run{min-width:112px;}
 </style>

@@ -12,6 +12,6 @@ export function series(payload, config) {
  * @param {{signal:number[], sampleRate:number}} payload
  * @returns {Promise<{spectrum:Array<{freq:number,mag:number}>, peaks:number[]}>}
  */
-export function transform(payload) {
-  return apiClient.post('/algorithms/fourier/transform', payload).then((r) => r.data)
+export function transform(payload, config) {
+  return apiClient.post('/algorithms/fourier/transform', payload, config).then((r) => r.data)
 }

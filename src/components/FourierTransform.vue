@@ -1,125 +1,191 @@
 <script setup>
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import AlgorithmLayout from './ui/AlgorithmLayout.vue'
-import AlgoViewport from './ui/AlgoViewport.vue'
-import ControlPanel from './ui/ControlPanel.vue'
-import RangeField from './ui/RangeField.vue'
-import ToggleControl from './ui/ToggleControl.vue'
 import AppButton from './ui/AppButton.vue'
-import Readout from './ui/Readout.vue'
 import ApplicationCards from './ui/ApplicationCards.vue'
 import LabExplain from './ui/LabExplain.vue'
-import { createFourierLab } from '../lib/fourierLab.js'
-import { transform } from '../services/fourierApi.js'
+import RangeField from './ui/RangeField.vue'
+import ToggleControl from './ui/ToggleControl.vue'
+import StageBar from './stage/StageBar.vue'
+import StageSlot from './stage/StageSlot.vue'
 import { useLabHotkeys } from '../composables/useLabHotkeys.js'
+import { useLabStage } from '../composables/useLabStage.js'
+import { transform } from '../services/fourierApi.js'
+import { FMAX, FMIN, MAX_COMPS, SWEEP, addComp, centerOfMass, firstComps, readSpectrum, sampleSignal } from '../lib/fourierLab.js'
+import { POINTS, stage } from '../stage/stage.js'
+import { MODE } from '../stage/shaders.js'
+import { createTransformPlot } from '../stage/plots/fouriertransform.js'
 import APP_CARDS from '../content/applications/fouriertransform.js'
 import { LABS } from '../content/labs.js'
 
 const content = LABS['/fourier-transform']
+const TRACE = 5.2, REST = 1.6 // 신호를 처음부터 끝까지 따라가는 시간과 다 켜진 채로 두는 시간(초)
 
-const canvasRef = ref(null)
-const comps = ref([])
-const stat = ref({ windF: 3, mag: 0, peaks: [], sweeping: false })
+const stageRef = ref(null)
+const comps = ref(firstComps())
+const windF = ref(3)
+const pathOn = ref(true)
+const comOn = ref(true)
+const sweeping = ref(false)
+const spectrum = shallowRef(null)
+const slow = ref(false)
+const failed = ref(false)
 
-let lab = null
-let timer = null
+const com = computed(() => centerOfMass(comps.value, windF.value))
+const dist = computed(() => Math.hypot(...com.value))
 
-async function runTransform() {
-  if (!lab) return
+/* ---- 그림 ---- */
+const picture = createTransformPlot(POINTS)
+picture.setSignal(comps.value)
+let fontOn = false, clockAt = TRACE, dirty = false, morphNext = true
+const traced = () => Math.min(1, clockAt / TRACE)
+
+const plot = useLabStage(stageRef, {
+  lab: 'fouriertransform',
+  mode: MODE.order,
+  get wide() { return picture.wide },
+  view: () => [0, 0.02, 1, 0, 0, 1],
+  tick(dt, calm) {
+    if (fit()) draw(false)
+    if (sweeping.value) {
+      windF.value = Math.min(FMAX, windF.value + (FMAX - FMIN) * dt / SWEEP)
+      if (windF.value >= FMAX) sweeping.value = false
+    }
+    if (dirty) { dirty = false; plot.patch(picture.live(windF.value, pathOn.value)) }
+    // 훑는 동안에는 곡선 전체를 켜 두고 모양이 바뀌는 것을 보인다
+    if (calm || sweeping.value) clockAt = TRACE
+    else clockAt = (clockAt + dt) % (TRACE + REST)
+    return calm || sweeping.value ? 1.7 : clockAt / TRACE
+  },
+  inkKey: () => [fontOn, windF.value, comOn.value, pathOn.value],
+  ink(c, pr) {
+    picture.ink(c, pr, { f: windF.value, t: traced(), path: pathOn.value, com: com.value })
+    if (comOn.value) picture.inkCom(c, pr, com.value)
+  },
+  restore: () => draw(false),
+})
+const fit = () => stage.state.docked && picture.fit(...stage.size(), window.devicePixelRatio)
+function draw(morph) { dirty = false; plot.redraw(picture.build(windF.value, pathOn.value), morph) }
+
+/* ---- 응답 ---- */
+let busy = false, again = false, editTimer = null, slowTimer = null, gone = false
+
+// 한 번에 하나만 요청하고, 기다리는 동안 값이 또 바뀌면 끝난 뒤 마지막 값으로 한 번 더 요청한다
+async function load() {
+  clearTimeout(editTimer)
+  if (busy) { again = true; return }
+  busy = true
+  if (!slowTimer) slowTimer = setTimeout(() => { slow.value = true }, 400)
   try {
-    const r = await transform(lab.getSignal())
-    lab.setSpectrum(r.spectrum, r.peaks)
+    const r = await transform(sampleSignal(comps.value), { quiet: true })
+    if (gone) return
+    spectrum.value = readSpectrum(r)
+    picture.setSpectrum(spectrum.value)
+    failed.value = false
+    draw(morphNext)
+    morphNext = false
   } catch (e) {
     console.error('Fourier transform failed:', e)
+    failed.value = true
+    sweeping.value = false
+  } finally {
+    busy = false
+    if (again && !gone) { again = false; load() } else { clearTimeout(slowTimer); slowTimer = null; slow.value = false }
   }
 }
-
-function onEdit() {
-  clearTimeout(timer)
-  timer = setTimeout(runTransform, 150)
-}
+// 감긴 곡선과 신호는 바로 바꾸고, 스펙트럼은 손을 멈춘 뒤에 요청한다
+watch(comps, (list) => {
+  picture.setSignal(list)
+  dirty = true
+  clearTimeout(editTimer)
+  editTimer = setTimeout(load, 150)
+})
+watch([windF, pathOn], () => { dirty = true })
 
 onMounted(() => {
-  lab = createFourierLab(canvasRef.value, {
-    onStat: (s) => { stat.value = s },
-    onComps: (list) => { comps.value = list },
-    onEdit,
-  })
-  runTransform()
+  load()
+  // 겹친 글자의 글꼴이 늦게 오면 다시 그린다
+  document.fonts?.load('500 14px Pretendard', '무게중심 (배 확대) 초 Hz').then(() => { fontOn = true })
 })
+onBeforeUnmount(() => { gone = true; clearTimeout(editTimer); clearTimeout(slowTimer) })
 
-onBeforeUnmount(() => {
-  clearTimeout(timer)
-  if (lab) lab.dispose()
-})
+/* ---- 조작 ---- */
+const edit = (i, part) => { comps.value = comps.value.map((c, k) => (k === i ? { ...c, ...part } : c)) }
+const remove = (i) => { if (comps.value.length > 1) comps.value = comps.value.filter((_, k) => k !== i) }
+function setWind(v) { sweeping.value = false; windF.value = v }
+function reset() { comps.value = firstComps(); setWind(3) }
 
-useLabHotkeys({
-  onPlayPause: () => lab && lab.sweep(),
-  onReset: () => lab && lab.reset(),
-})
-
-const readoutItems = computed(() => [
-  { k: 'wind freq', v: stat.value.windF.toFixed(2) + ' Hz', acc: true },
-  { k: 'peaks', v: stat.value.peaks.length ? stat.value.peaks.map(p => p.toFixed(1)).join(', ') : '-' },
-  { k: 'COM mag', v: stat.value.mag.toFixed(3) },
-])
-function applyPreset(p) {
-  if (!lab) return
-  if (p.reset) lab.reset()
-  if (p.set) for (const c of p.set) { if (c.f != null) lab.setFreq(c.i, c.f); if (c.a != null) lab.setAmp(c.i, c.a) }
-  if (p.windF != null) lab.setWindF(p.windF)
-  if (p.sweep) lab.sweep()
-  window.scrollTo({ top: 0, behavior: 'smooth' })
+const runLabel = computed(() => (failed.value ? '다시 시도' : sweeping.value ? '멈춤' : '주파수 훑기'))
+function sweep() {
+  // 움직임 줄이기에서는 훑은 결과인 가장 큰 봉우리로 바로 간다
+  if (plot.calm) { windF.value = spectrum.value?.main ?? FMAX; return }
+  windF.value = FMIN
+  sweeping.value = true
 }
+function run() {
+  if (failed.value) { load(); return }
+  if (sweeping.value) sweeping.value = false
+  else sweep()
+}
+useLabHotkeys({ onPlayPause: run, onReset: reset })
+
+function applyPreset(p) {
+  morphNext = true
+  comps.value = p.comps.map((c) => ({ ...c }))
+  setWind(p.windF)
+  pathOn.value = p.path
+  comOn.value = p.com
+  if (p.sweep) sweep()
+  window.scrollTo({ top: 0, behavior: plot.calm ? 'auto' : 'smooth' })
+}
+
+/* ---- 글 ---- */
+const hz = (v) => `${v.toFixed(1)} Hz`
+const reads = computed(() => [
+  { k: '감는 주파수', v: `${windF.value.toFixed(2)} Hz`, acc: true },
+  { k: '봉우리', v: spectrum.value?.peaks.length ? `${spectrum.value.peaks.map((p) => p.toFixed(1)).join(', ')} Hz` : '-' },
+  { k: '무게중심 크기', v: spectrum.value ? (dist.value / spectrum.value.top).toFixed(3) : '-' },
+])
+const status = computed(() => {
+  if (failed.value) return '서버에서 결과를 받지 못했습니다'
+  if (slow.value) return '계산하고 있습니다'
+  if (!spectrum.value) return ''
+  if (sweeping.value) return `훑는 중: ${hz(windF.value)}`
+  const same = comps.value.find((c) => Math.abs(c.f - windF.value) < 0.05)
+  if (same !== undefined) return `신호에 ${hz(same.f)} 성분이 있어 무게중심이 원점에서 벗어납니다`
+  if (2 * dist.value / spectrum.value.top < 0.1) return '감는 주파수와 같은 성분이 없어 무게중심이 원점 가까이에 있습니다'
+  return '감는 주파수가 성분과 가까워 무게중심이 조금 벗어납니다'
+})
+const tone = computed(() => (failed.value ? 'danger' : ''))
+const ampFmt = (v) => v.toFixed(1)
 </script>
 
 <template>
-  <AlgorithmLayout
-    :index="content.index" :title="content.heading"
-    :subtitle="content.subtitle"
-    :tags="content.tags" :eq="content.eq">
-    <template #viewport>
-      <AlgoViewport>
-        <template #expr>winding machine + DFT</template>
-        <template #status>
-          <div class="ln">wind <b>{{ stat.windF.toFixed(2) }}</b> Hz · peaks <b>{{ stat.peaks.length ? stat.peaks.map(p => p.toFixed(1)).join(', ') : '-' }}</b></div>
-        </template>
-        <canvas ref="canvasRef" class="vp-host"></canvas>
-      </AlgoViewport>
-    </template>
-
-    <template #controls>
-      <ControlPanel number="01" title="Components">
-        <div v-for="(c, i) in comps" :key="i" class="comp-row">
-          <RangeField :model-value="c.f" :min="1" :max="14" :step="1" :label="'Freq ' + (i + 1)"
-            @update:model-value="v => { lab && lab.setFreq(i, v) }" />
-          <RangeField :model-value="c.a" :min="0.1" :max="1" :step="0.1" :label="'Amp ' + (i + 1)"
-            @update:model-value="v => { lab && lab.setAmp(i, v) }" />
-          <div class="btnrow">
-            <AppButton variant="ghost" @click="lab && lab.removeComp(i)">Remove</AppButton>
+  <AlgorithmLayout :title="content.heading" :subtitle="content.subtitle">
+    <template #stage>
+      <StageSlot ref="stageRef" class="still" eq="X<sub>k</sub> = Σ x<sub>n</sub> e<sup>−2πikn/N</sup>" domain="감는 주파수 0.5 ~ 14 Hz" :reads="reads" :status="status" :tone="tone"
+        label="원점 둘레에 감은 신호와 무게중심, 시간에 따른 신호, 주파수 스펙트럼" />
+      <StageBar more-label="성분 설정">
+        <template #pick>
+          <div class="main">
+            <RangeField :model-value="windF" inline :min="0.5" :max="14" :step="0.1" label="감는 주파수" :format="hz" @update:model-value="setWind" />
+            <ToggleControl v-model="pathOn" label="감긴 곡선" />
+            <ToggleControl v-model="comOn" label="무게중심" />
           </div>
-        </div>
-        <div class="btnrow">
-          <AppButton variant="ghost" @click="lab && lab.addComp()">Add</AppButton>
-          <AppButton variant="ghost" @click="lab && lab.reset()">Reset</AppButton>
-        </div>
-      </ControlPanel>
-
-      <ControlPanel number="02" title="Winding">
-        <RangeField :model-value="stat.windF" :min="0.5" :max="14" :step="0.1" label="Wind Freq"
-          @update:model-value="v => { lab && lab.setWindF(v) }" />
-        <div class="btnrow">
-          <AppButton variant="ghost" @click="lab && lab.sweep()">Sweep</AppButton>
-        </div>
-        <div class="toggles">
-          <ToggleControl :model-value="true" label="Path" @update:model-value="v => lab && lab.setToggle('path', v)" />
-          <ToggleControl :model-value="true" label="COM" @update:model-value="v => lab && lab.setToggle('com', v)" />
-        </div>
-      </ControlPanel>
-
-      <ControlPanel number="03" title="Readout">
-        <Readout :items="readoutItems" />
-      </ControlPanel>
+        </template>
+        <template #acts><AppButton class="run" @click="run">{{ runLabel }}</AppButton></template>
+        <template #more>
+          <div v-for="(c, i) in comps" :key="i" class="comp">
+            <RangeField :model-value="c.f" inline :min="1" :max="14" :step="1" :label="`주파수 ${i + 1}`" :format="(v) => `${v} Hz`" @update:model-value="(v) => edit(i, { f: v })" />
+            <RangeField :model-value="c.a" inline :min="0.1" :max="1" :step="0.1" :label="`크기 ${i + 1}`" :format="ampFmt" @update:model-value="(v) => edit(i, { a: v })" />
+            <AppButton variant="plain" :disabled="comps.length <= 1" :aria-label="`성분 ${i + 1} 빼기`" @click="remove(i)">빼기</AppButton>
+          </div>
+          <div class="btns">
+            <AppButton variant="plain" :disabled="comps.length >= MAX_COMPS" @click="comps = addComp(comps)">성분 추가</AppButton>
+            <AppButton variant="plain" @click="reset">처음 값</AppButton>
+          </div>
+        </template>
+      </StageBar>
     </template>
 
     <template #explain>
@@ -130,9 +196,12 @@ function applyPreset(p) {
 </template>
 
 <style scoped>
-.vp-host{position:absolute;inset:0;width:100%;height:100%;}
-.btnrow{display:flex;gap:10px;flex-wrap:wrap;margin-top:6px;}
-.toggles{display:flex;gap:10px;flex-wrap:wrap;margin-top:6px;}
-.comp-row{border-bottom:1px solid var(--line);padding-bottom:10px;margin-bottom:10px;}
-.ln b{color:var(--acc);font-weight:400;}
+/* 글이 바뀌어도 옆 버튼이 밀리지 않게 한다 */
+.run{min-width:112px;}
+/* 끌어서 하는 조작이 없는 무대 */
+.still :deep(.surface){cursor:default;}
+.comp,.btns{display:flex;align-items:center;flex-wrap:wrap;gap:8px 32px;width:100%;}
+.btns{gap:8px;}
+.main{display:flex;align-items:center;flex-wrap:wrap;gap:4px 24px;}
+@media (max-width:860px){ .main{order:1;width:100%;} .comp{padding-bottom:8px;border-bottom:1px solid var(--line);} }
 </style>

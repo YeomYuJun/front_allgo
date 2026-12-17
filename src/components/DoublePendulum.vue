@@ -1,65 +1,59 @@
 <script setup>
-import { accentHex, bg } from '../lib/theme.js'
-import { ref, computed, watch, onBeforeUnmount } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import * as THREE from 'three'
-import { setLinePoints } from '../three/linePoints.js'
 import AlgorithmLayout from './ui/AlgorithmLayout.vue'
-import AlgoViewport from './ui/AlgoViewport.vue'
-import ControlPanel from './ui/ControlPanel.vue'
-import RangeField from './ui/RangeField.vue'
-import ToggleControl from './ui/ToggleControl.vue'
-import Readout from './ui/Readout.vue'
-import { useThreeViewport } from '../composables/useThreeViewport.js'
-import { useSimulation } from '../composables/useSimulation.js'
-import { useLabHotkeys } from '../composables/useLabHotkeys.js'
-import { prefersReducedMotion } from '../lib/motion.js'
+import AppButton from './ui/AppButton.vue'
 import ApplicationCards from './ui/ApplicationCards.vue'
 import LabExplain from './ui/LabExplain.vue'
-import Transport from './ui/Transport.vue'
+import RangeField from './ui/RangeField.vue'
+import ToggleControl from './ui/ToggleControl.vue'
+import StageBar from './stage/StageBar.vue'
+import StageSlot from './stage/StageSlot.vue'
+import { useLabHotkeys } from '../composables/useLabHotkeys.js'
+import { useLabStage } from '../composables/useLabStage.js'
+import { useSimulation } from '../composables/useSimulation.js'
 import { simulate } from '../services/pendulumApi.js'
-import { degToRad, tip, divergence } from '../lib/pendulum.js'
+import { degToRad, divergence, tip } from '../lib/pendulum.js'
+import { POINTS, stage } from '../stage/stage.js'
+import { MODE } from '../stage/shaders.js'
+import { clamp, num } from '../stage/points.js'
+import { createPendulumPlot } from '../stage/plots/pendulum.js'
 import APP_CARDS from '../content/applications/pendulum.js'
 import { LABS } from '../content/labs.js'
 
 const content = LABS['/double-pendulum']
-
-const SCALE = 1.5
-const PIVOT_Y = 2.2
-const EPS = 0.012
+const EPS = 0.012 // 쌍둥이 진자의 출발 각도 차이(라디안)
 const BATCH = 120
 const DT = 0.1
 const TRAIL_MAX = 200
-const ACC = accentHex()
-const TWIN = 0x96afdc
+const PARTED = 0.3 // 끝점이 이만큼 벌어진 적이 있으면 갈라진 것으로 본다
 
-const hostRef = ref(null)
+const stageRef = ref(null)
 const gravity = ref(1.2)
-const armRatio = ref(1.0)
-const damping = ref(0.0)
+const armRatio = ref(1)
+const damping = ref(0)
 const theta1Deg = ref(112)
 const theta2Deg = ref(153)
 const twin = ref(true)
 const trail = ref(true)
-const timeVal = ref('0.0')
-const divVal = ref('0.00')
+const apart = ref(0)
+const widest = ref(0)
+const slow = ref(false)
+const failed = ref(false)
 
-const degFmt = (d) => `${d}°`
-
-// URL 쿼리로 초기 조건 공유: t1/t2(초기각) g(중력) ar(팔 비율) d(감쇠)
+/* ---- 주소로 시작 조건을 나눈다: t1/t2(시작 각도) g(중력) ar(팔 길이 비) d(감쇠) ---- */
 const route = useRoute()
 const router = useRouter()
 let urlTimer = null
 {
   const q = route.query
-  const num = (v, lo, hi) => { const n = parseFloat(v); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : null }
-  const t1 = num(q.t1, -180, 180); if (t1 != null) theta1Deg.value = Math.round(t1)
-  const t2 = num(q.t2, -180, 180); if (t2 != null) theta2Deg.value = Math.round(t2)
-  const g = num(q.g, 0.3, 2.6); if (g != null) gravity.value = g
-  const ar = num(q.ar, 0.5, 1.5); if (ar != null) armRatio.value = ar
-  const d = num(q.d, 0, 0.012); if (d != null) damping.value = d
+  const read = (v, lo, hi) => { const n = parseFloat(v); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : null }
+  const t1 = read(q.t1, -180, 180); if (t1 != null) theta1Deg.value = Math.round(t1)
+  const t2 = read(q.t2, -180, 180); if (t2 != null) theta2Deg.value = Math.round(t2)
+  const g = read(q.g, 0.3, 2.6); if (g != null) gravity.value = g
+  const ar = read(q.ar, 0.5, 1.5); if (ar != null) armRatio.value = ar
+  const d = read(q.d, 0, 0.012); if (d != null) damping.value = d
 }
-
 function scheduleUrlSync() {
   clearTimeout(urlTimer)
   urlTimer = setTimeout(() => {
@@ -70,178 +64,180 @@ function scheduleUrlSync() {
   }, 400)
 }
 
-onBeforeUnmount(() => clearTimeout(urlTimer))
+/* ---- 계산 ---- */
+let trailA = [], trailB = [], prev = null, last = null, stepAt = 0, dirty = false, gone = false
 
-let armA = null, armB = null, bobA = null, bobB = null, jointA = null, pivotDot = null, trailLineA = null, trailLineB = null
-let trailA = [], trailB = []
+async function fetchSteps(pair, n) {
+  const timer = setTimeout(() => { slow.value = true }, 400)
+  try {
+    const r = await simulate({ state: pair, gravity: gravity.value, armRatio: armRatio.value, damping: damping.value, steps: n }, { quiet: true })
+    failed.value = false
+    return r.steps
+  } catch (e) {
+    failed.value = true
+    throw e
+  } finally {
+    clearTimeout(timer)
+    slow.value = false
+  }
+}
+const sim = useSimulation({ fetchBatch: fetchSteps, onStep: push, batch: BATCH, initialSpeed: 30 })
+const { playing, count, speed } = sim
 
-const sim = useSimulation({
-  fetchBatch: (pair, n) =>
-    simulate({ state: pair, gravity: gravity.value, armRatio: armRatio.value, damping: damping.value, steps: n }).then((r) => r.steps),
-  onStep: (pair) => updateScene(pair),
-  batch: BATCH,
-  initialSpeed: 30,
-})
-const playing = sim.playing
-const count = sim.count
-const speed = sim.speed
-
+function push(pair) {
+  if (!pair) return
+  const r = armRatio.value, a = tip(pair.a, r), b = tip(pair.b, r)
+  for (const [list, p] of [[trailA, a], [trailB, b]]) { list.push([p.x2, p.y2]); if (list.length > TRAIL_MAX) list.shift() }
+  prev = last || pair
+  last = pair
+  stepAt = performance.now()
+  apart.value = divergence(pair.a, pair.b, r)
+  widest.value = Math.max(widest.value, apart.value)
+  dirty = true
+}
 function initialPair() {
-  const t1 = degToRad(theta1Deg.value)
-  const t2 = degToRad(theta2Deg.value)
+  const t1 = degToRad(theta1Deg.value), t2 = degToRad(theta2Deg.value)
   return { a: { t1, t2, w1: 0, w2: 0 }, b: { t1: t1 + EPS, t2, w1: 0, w2: 0 } }
 }
-
-function world(p) { return [p[0] * SCALE, PIVOT_Y + p[1] * SCALE] }
-
-function setArm(line, pts) {
-  setLinePoints(line, pts.map((p) => new THREE.Vector3(p[0], p[1], 0)))
-}
-
-function pushTrail(arr, x, y) {
-  arr.push(x, y)
-  while (arr.length > TRAIL_MAX * 2) arr.splice(0, 2)
-}
-
-function updateTrail(line, arr, hex) {
-  const n = arr.length / 2
-  const pos = new Float32Array(n * 3)
-  const col = new Float32Array(n * 3)
-  const c = new THREE.Color(hex)
-  for (let i = 0; i < n; i++) {
-    pos[i * 3] = arr[i * 2]
-    pos[i * 3 + 1] = arr[i * 2 + 1]
-    const f = n > 1 ? i / (n - 1) : 1
-    col[i * 3] = c.r * f
-    col[i * 3 + 1] = c.g * f
-    col[i * 3 + 2] = c.b * f
-  }
-  line.geometry.setAttribute('position', new THREE.BufferAttribute(pos, 3))
-  line.geometry.setAttribute('color', new THREE.BufferAttribute(col, 3))
-}
-
-function applyVisibility() {
-  if (!armB) return
-  armB.visible = bobB.visible = twin.value
-  trailLineA.visible = trail.value
-  trailLineB.visible = trail.value && twin.value
-}
-
-function updateScene(pair) {
-  if (!armA) return
-  const r = armRatio.value
-  const ta = tip(pair.a, r)
-  const aJoint = world([ta.x1, ta.y1])
-  const aTip = world([ta.x2, ta.y2])
-  setArm(armA, [[0, PIVOT_Y], aJoint, aTip])
-  jointA.position.set(aJoint[0], aJoint[1], 0)
-  bobA.position.set(aTip[0], aTip[1], 0)
-
-  const tb = tip(pair.b, r)
-  const bJoint = world([tb.x1, tb.y1])
-  const bTip = world([tb.x2, tb.y2])
-  setArm(armB, [[0, PIVOT_Y], bJoint, bTip])
-  bobB.position.set(bTip[0], bTip[1], 0)
-
-  pushTrail(trailA, aTip[0], aTip[1])
-  pushTrail(trailB, bTip[0], bTip[1])
-  updateTrail(trailLineA, trailA, ACC)
-  updateTrail(trailLineB, trailB, TWIN)
-
-  applyVisibility()
-  timeVal.value = (count.value * DT).toFixed(1)
-  divVal.value = divergence(pair.a, pair.b, r).toFixed(2)
-}
-
 function resetSim() {
   trailA = []
   trailB = []
+  prev = last = null
+  widest.value = 0
   sim.reset(initialPair())
 }
-
-useThreeViewport(hostRef, {
-  background: bg(),
-  cameraPosition: [0, 0, 8],
-  onReady: (sm) => {
-    sm.controls.enabled = false
-    const white = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55 })
-    const blue = new THREE.LineBasicMaterial({ color: TWIN, transparent: true, opacity: 0.4 })
-    armA = new THREE.Line(new THREE.BufferGeometry(), white)
-    armB = new THREE.Line(new THREE.BufferGeometry(), blue)
-    trailLineA = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.9 }))
-    trailLineB = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.6 }))
-    bobA = new THREE.Mesh(new THREE.SphereGeometry(0.09, 16, 16), new THREE.MeshBasicMaterial({ color: ACC }))
-    bobB = new THREE.Mesh(new THREE.SphereGeometry(0.07, 16, 16), new THREE.MeshBasicMaterial({ color: TWIN }))
-    jointA = new THREE.Mesh(new THREE.SphereGeometry(0.05, 12, 12), new THREE.MeshBasicMaterial({ color: 0xffffff }))
-    pivotDot = new THREE.Mesh(new THREE.SphereGeometry(0.05, 12, 12), new THREE.MeshBasicMaterial({ color: 0xffffff }))
-    pivotDot.position.set(0, PIVOT_Y, 0)
-    sm.scene.add(armA, armB, trailLineA, trailLineB, bobA, bobB, jointA, pivotDot)
-    resetSim()
-    if (!prefersReducedMotion()) sim.play()
-  },
-})
-
-watch([gravity, armRatio, damping], () => { sim.invalidate(); scheduleUrlSync() })
-watch([theta1Deg, theta2Deg], () => { resetSim(); scheduleUrlSync() })
-watch([twin, trail], () => applyVisibility())
-
-const readoutItems = computed(() => [
-  { k: 't (s)', v: timeVal.value, acc: true },
-  { k: 'divergence', v: divVal.value },
-])
-
-useLabHotkeys({
-  onPlayPause: () => (playing.value ? sim.pause() : sim.play()),
-  onReset: resetSim,
-  onStepForward: () => { if (!playing.value) sim.step() },
-})
-function applyPreset(p) {
-  if (p.gravity != null) gravity.value = p.gravity
-  if (p.armRatio != null) armRatio.value = p.armRatio
-  if (p.damping != null) damping.value = p.damping
-  if (p.twin != null) twin.value = p.twin
-  if (p.trail != null) trail.value = p.trail
-  if (p.theta1Deg != null) theta1Deg.value = p.theta1Deg
-  if (p.theta2Deg != null) theta2Deg.value = p.theta2Deg
-  window.scrollTo({ top: 0, behavior: 'smooth' })
+// 움직임 줄이기에서는 재생하지 않고 자취가 다 그려진 모습을 바로 보인다
+let turn = 0
+async function settle() {
+  const id = ++turn
+  resetSim()
+  try {
+    const steps = await fetchSteps(initialPair(), TRAIL_MAX)
+    if (gone || id !== turn) return
+    for (const s of steps.slice(0, -1)) push(s)
+    sim.reset(steps.at(-1))
+    count.value = TRAIL_MAX
+  } catch (e) {
+    console.error('Pendulum request failed:', e)
+  }
 }
+
+/* ---- 그림 ---- */
+const picture = createPendulumPlot(POINTS)
+let pose = null
+
+// 걸음과 걸음 사이에도 끊기지 않게, 마지막 걸음을 지난 시간만큼만 보인다
+function advance() {
+  const f = playing.value ? clamp((performance.now() - stepAt) * speed.value / 1000) : 1, r = armRatio.value
+  const between = (k) => tip({ t1: prev[k].t1 + (last[k].t1 - prev[k].t1) * f, t2: prev[k].t2 + (last[k].t2 - prev[k].t2) * f }, r)
+  pose = { a: between('a'), b: between('b') }
+  picture.setRatio(r)
+  return f >= 1
+}
+const lines = () => {
+  const line = (list, p) => (list.length > 1 ? [...list.slice(0, -1), [p.x2, p.y2]] : null)
+  return [trail.value ? line(trailA, pose.a) : null, trail.value && twin.value ? line(trailB, pose.b) : null]
+}
+const plot = useLabStage(stageRef, {
+  lab: 'pendulum',
+  mode: MODE.order,
+  get wide() { return picture.wide },
+  view: () => [0, 0.02, 1, 0, 0, 1],
+  tick() {
+    if (stage.state.docked && picture.fit(...stage.size(), window.devicePixelRatio)) draw(false)
+    if (dirty) { dirty = !advance(); plot.patch(picture.live(...lines())) }
+    return 1.7
+  },
+  inkKey: () => [pose, twin.value],
+  ink: (c, pr) => { if (pose) picture.ink(c, pr, pose.a, twin.value ? pose.b : null) },
+  restore: () => draw(false),
+})
+function draw(morph) { advance(); plot.redraw(picture.build(...lines()), morph) }
+
+watch([gravity, armRatio, damping], () => { if (plot.calm && !playing.value) settle(); else { sim.invalidate(); dirty = true } scheduleUrlSync() })
+watch([theta1Deg, theta2Deg], () => { if (plot.calm) settle(); else resetSim(); scheduleUrlSync() })
+watch([twin, trail], () => { dirty = true })
+
+onMounted(() => {
+  resetSim()
+  draw(true)
+  if (plot.calm) settle()
+  else sim.play()
+})
+onBeforeUnmount(() => { gone = true; clearTimeout(urlTimer) })
+
+/* ---- 조작 ---- */
+const runLabel = computed(() => (failed.value ? '다시 시도' : playing.value ? '멈춤' : '재생'))
+function run() {
+  if (playing.value) { sim.pause(); return }
+  failed.value = false
+  sim.play()
+}
+function toStart() { turn++; resetSim() }
+function stepOnce() { if (!playing.value) sim.step() }
+useLabHotkeys({ onPlayPause: run, onReset: toStart, onStepForward: stepOnce })
+
+async function applyPreset(p) {
+  gravity.value = p.gravity
+  armRatio.value = p.armRatio
+  damping.value = p.damping
+  twin.value = p.twin
+  trail.value = p.trail
+  speed.value = p.speed
+  theta1Deg.value = p.theta1Deg
+  theta2Deg.value = p.theta2Deg
+  // 값이 바뀌며 처음 자리로 돌아간 다음에 움직인다
+  await nextTick()
+  if (plot.calm) settle()
+  else { resetSim(); sim.play() }
+  window.scrollTo({ top: 0, behavior: plot.calm ? 'auto' : 'smooth' })
+}
+
+/* ---- 글 ---- */
+const reads = computed(() => [
+  { k: '시간', v: `${(count.value * DT).toFixed(1)}초`, acc: true },
+  { k: '벌어진 거리', v: twin.value ? apart.value.toFixed(2) : '-' },
+])
+const status = computed(() => {
+  if (failed.value) return '서버에서 결과를 받지 못했습니다'
+  if (slow.value) return '계산하고 있습니다'
+  if (!twin.value) return ''
+  return widest.value < PARTED ? '두 진자가 아직 거의 같이 움직입니다' : '두 진자의 궤적이 갈라졌습니다'
+})
+const tone = computed(() => (failed.value ? 'danger' : ''))
+const deg = (v) => `${v < 0 ? '−' : ''}${Math.abs(v)}°`
+const one = (v) => num(v, 1), two = (v) => num(v, 2), three = (v) => num(v, 3)
 </script>
 
 <template>
-  <AlgorithmLayout
-    :index="content.index" :title="content.heading"
-    :subtitle="content.subtitle"
-    :tags="content.tags" :eq="content.eq">
-    <template #viewport>
-      <AlgoViewport>
-        <template #expr>double pendulum</template>
-        <template #status>
-          <div class="ln">t <b>{{ timeVal }}</b>s · divergence <b>{{ divVal }}</b></div>
+  <AlgorithmLayout :title="content.heading" :subtitle="content.subtitle">
+    <template #stage>
+      <StageSlot ref="stageRef" class="still" eq="θ″ = f(θ, θ′)" :reads="reads" :status="status" :tone="tone" label="이중 진자와, 각도를 조금 다르게 놓은 쌍둥이 진자, 두 끝점의 자취" />
+      <StageBar more-label="진자 설정">
+        <template #pick>
+          <div class="main">
+            <RangeField v-model="theta1Deg" inline :min="-180" :max="180" :step="1" label="시작 θ₁" :format="deg" />
+            <RangeField v-model="theta2Deg" inline :min="-180" :max="180" :step="1" label="시작 θ₂" :format="deg" />
+          </div>
         </template>
-        <div ref="hostRef" class="vp-host"></div>
-      </AlgoViewport>
-    </template>
-
-    <template #controls>
-      <ControlPanel number="01" title="Dynamics">
-        <Transport toggle :playing="playing" :step-disabled="playing"
-          @play="sim.play" @pause="sim.pause" @step="sim.step" @reset="resetSim" />
-        <RangeField v-model="gravity" :min="0.3" :max="2.6" :step="0.1" label="Gravity · g" />
-        <RangeField v-model="armRatio" :min="0.5" :max="1.5" :step="0.05" label="Arm ratio · L₂/L₁" />
-        <RangeField v-model="damping" :min="0" :max="0.012" :step="0.001" label="Damping" />
-      </ControlPanel>
-      <ControlPanel number="02" title="Release & display">
-        <RangeField v-model="theta1Deg" :min="-180" :max="180" :step="1" label="Start θ₁" :format="degFmt" />
-        <RangeField v-model="theta2Deg" :min="-180" :max="180" :step="1" label="Start θ₂" :format="degFmt" />
-        <RangeField v-model="speed" :min="5" :max="60" :step="1" label="Speed (step/s)" />
-        <div class="toggles">
-          <ToggleControl v-model="twin" label="Chaos twin" />
-          <ToggleControl v-model="trail" label="Trail" />
-        </div>
-      </ControlPanel>
-      <ControlPanel number="03" title="Readout">
-        <Readout :items="readoutItems" />
-      </ControlPanel>
+        <template #acts><AppButton class="run" @click="run">{{ runLabel }}</AppButton></template>
+        <template #fields>
+          <div class="steps">
+            <AppButton variant="plain" :disabled="playing" @click="stepOnce">다음 단계</AppButton>
+            <AppButton variant="plain" @click="toStart">처음으로</AppButton>
+          </div>
+        </template>
+        <template #toggles>
+          <ToggleControl v-model="twin" label="쌍둥이 진자" />
+          <ToggleControl v-model="trail" label="자취" />
+        </template>
+        <template #more>
+          <RangeField v-model="gravity" inline :min="0.3" :max="2.6" :step="0.1" label="중력 g" :format="one" />
+          <RangeField v-model="armRatio" inline :min="0.5" :max="1.5" :step="0.05" label="팔 길이 비" :format="two" />
+          <RangeField v-model="damping" inline :min="0" :max="0.012" :step="0.001" label="감쇠" :format="three" />
+          <RangeField v-model="speed" inline :min="5" :max="60" :step="1" label="속도" />
+        </template>
+      </StageBar>
     </template>
 
     <template #explain>
@@ -252,7 +248,11 @@ function applyPreset(p) {
 </template>
 
 <style scoped>
-.vp-host{position:absolute;inset:0;}
-.toggles{display:flex;gap:10px;flex-wrap:wrap;}
-.ln b{color:var(--acc);font-weight:400;}
+/* 끌어서 하는 조작이 없는 무대 */
+.still :deep(.surface){cursor:default;}
+/* 글이 바뀌어도 옆 버튼이 밀리지 않게 한다 */
+.run{min-width:96px;}
+.main{display:flex;align-items:center;flex-wrap:wrap;gap:4px 24px;}
+.steps{display:flex;gap:8px;}
+@media (max-width:860px){ .main{order:1;width:100%;} .steps{width:100%;} .steps :deep(.btn){flex:1;} }
 </style>

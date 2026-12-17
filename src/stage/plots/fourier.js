@@ -40,11 +40,19 @@ export function createFourierPlot(N) {
       for (const { n, a } of harmonics) { C.push([x, y, Math.abs(a) * A]); x += a * A * Math.cos(n * t); y += a * A * Math.sin(n * t) }
       C.push([x, y, 0])
       const m = Math.min(harmonics.length, 16), wx = X0 + t / (2 * TAU) * W, nC = Math.floor(D * 0.62), nA = Math.floor(D * 0.2)
+      // 원의 둘레만큼 점을 나눠 큰 원도 끊기지 않게 한다
+      const ends = []
+      for (let i = 0, sum = 0; i < m; i++) ends.push(sum += C[i][2] + 0.01)
+      let on = 0
       for (let i = 0; i < D; i++) {
         let p
         if (!circles) p = [wx, y, ZF, 0]
-        else if (i < nC) { const c = C[i % m], a = i / nC * TAU * 7.13; p = [c[0] + c[2] * Math.cos(a), c[1] + c[2] * Math.sin(a), ZF, 0.5] }
-        else if (i < nC + nA) {
+        else if (i < nC) {
+          const u = (i + 0.5) / nC * ends[m - 1]
+          while (on < m - 1 && u > ends[on]) on++
+          const c = C[on], a = (u - ends[on]) / (c[2] + 0.01) * TAU
+          p = [c[0] + c[2] * Math.cos(a), c[1] + c[2] * Math.sin(a), ZF, 0.5]
+        } else if (i < nC + nA) {
           const u = (i - nC) / nA * harmonics.length, k = Math.min(harmonics.length - 1, Math.floor(u)), f = u - k
           p = [C[k][0] + (C[k + 1][0] - C[k][0]) * f, C[k][1] + (C[k + 1][1] - C[k][1]) * f, ZF, 0.62]
         } else { const f = (i - nC - nA) / (D - nC - nA); p = [x + (wx - x) * f, y, ZF, 0.5] }
