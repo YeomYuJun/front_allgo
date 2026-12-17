@@ -1,6 +1,15 @@
 // 평평한 그림(격자판, 영역, 들판)을 무대에 맞추고, 화면에서 누른 자리를 평면 위의 자리로 바꾼다.
 import { stage } from '../stage.js'
 
+/* 정면에서 보는 그림의 시점, 점이 흐려지지 않는 깊이, 그 깊이에서 커 보이는 배율 */
+export const FACE = { view: [0, 0.001, 1, 0, 0, 3.4], z: 0.25, scale: 3.4 / (3.4 - 0.25) }
+
+/* 점 N개가 무대의 share 만큼을 빈틈없이 채우는 시점. 점의 크기를 점 사이의 간격에 맞춘다 */
+export function fillView(share, N) {
+  const [w, h] = stage.size(), d = Math.min(window.devicePixelRatio || 1, 1.75), apart = Math.sqrt(share * w * h * d * d / N)
+  return [...FACE.view.slice(0, 5), 2.5, Math.max(1, apart / Math.max(1, h * d / 900))]
+}
+
 /* 무대의 가로세로 비. 1.3 보다 좁으면 아래쪽 글자가 두 줄로 쌓인다 */
 export const stageAspect = () => { const [w, h] = stage.size(); return w / h }
 export const isNarrow = (asp) => asp < 1.3

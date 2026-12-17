@@ -4,30 +4,39 @@ import { useTraceLab } from './useTraceLab.js'
 import { INK } from '../stage/points.js'
 import { POINTS } from '../stage/stage.js'
 import { mazeGrid } from '../stage/plots/maze.js'
+import { fitCells } from '../stage/flat/cells.js'
 
 const MOVES = { ArrowLeft: [0, -1], ArrowRight: [0, 1], ArrowUp: [-1, 0], ArrowDown: [1, 0] }
 
 /**
  * @param {import('vue').Ref} stageRef  StageSlot 의 ref
  * @param {object} o  useTraceLab 의 key, createLab, send, marks 와 아래 값
+ * @param {number} [o.speed]  처음 속도
+ * @param {Function} [o.paint]  정면 그림. (ctx, 칸의 자리, lab, marks). 있으면 아래 값은 쓰지 않는다
  * @param {number} o.mode  stage/shaders.js 의 MODE
  * @param {number[]} o.view  시점
  * @param {Function} o.createPlot  stage/plots/*.js
  * @param {(dt:number, lab:object, plot:object) => number} o.progress  켜짐 값
- * @param {Function} [o.under]  시작과 도착의 이름보다 먼저 그릴 표시. (ctx, pr, marks, 격자)
  */
 export function useMazeLab(stageRef, o) {
   const tool = ref('wall'), size = ref(24)
-  const plot = o.createPlot(POINTS)
-  let grid = null, hover = -1, cursor = -1, last = null
+  const plot = o.paint ? null : o.createPlot(POINTS)
+  let at = null, grid = null, hover = -1, cursor = -1, last = null
   const focused = () => document.activeElement === stageRef.value?.surface
-  const pick = (x, y, pr) => (grid ? grid.pick(x, y, pr, page.lab.maze.walls) : -1)
+  const pick = (x, y, pr) => (o.paint ? at?.at(x, y) ?? -1 : grid ? grid.pick(x, y, pr, page.lab.maze.walls) : -1)
   const leave = () => { hover = cursor = -1; last = null }
 
   const page = useTraceLab(stageRef, {
     ...o,
-    speed: 8,
+    speed: o.speed ?? 8,
     live: 130,
+    paint: o.paint && ((c, w, h, marks) => {
+      const { cols, rows } = page.lab.maze
+      at = fitCells(cols, rows, w, h, window.devicePixelRatio || 1)
+      o.paint(c, at, page.lab, marks)
+      if (hover >= 0) at.outline(c, hover, INK.fg, 2)
+      if (cursor >= 0 && focused()) at.outline(c, cursor, INK.fg, 3)
+    }),
     build({ maze, trace }) {
       grid = mazeGrid(maze.cols, maze.rows)
       plot.setMaze(maze)
@@ -38,7 +47,6 @@ export function useMazeLab(stageRef, o) {
     frame: (dt, calm, lab) => o.progress(calm ? 1 : dt, lab, plot),
     ink(c, pr, marks) {
       const { walls } = page.lab.maze, at = (u, w) => grid.outline(c, pr, u, walls[u] ? grid.high : 0, INK.fg, w)
-      o.under?.(c, pr, marks, grid)
       plot.ink(c, pr, marks)
       if (hover >= 0) at(hover, 1.5)
       if (cursor >= 0 && focused()) at(cursor, 2.5)

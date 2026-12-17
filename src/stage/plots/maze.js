@@ -1,5 +1,5 @@
 // 미로 격자의 자리. 크기와 빈틈은 bfs.js 와 같다.
-import { tag, tile } from '../points.js'
+import { tile } from '../points.js'
 
 const SPAN = 2.9 // 무대에서 격자의 가로 길이
 const GAP = 0.07 // 칸 사이의 빈틈
@@ -29,11 +29,6 @@ export function mazeGrid(cols, rows) {
     pick(px, py, pr, walls) {
       const top = cellOn(high, px, py, pr)
       return top >= 0 && walls[top] ? top : cellOn(0, px, py, pr)
-    },
-    /* 칸 안의 숫자. 어두운 칸과 밝은 칸 모두에서 읽히도록 테두리를 두른다. 칸이 좁으면 쓰지 않는다 */
-    numbers(c, pr, cells, text) {
-      if (pr([X(1), 0, 0])[0] - pr([X(0), 0, 0])[0] < 22) return
-      for (const u of cells) tag(c, String(text(u)), ...pr([X(col(u) + 0.5), 0, Z(row(u) + 0.5)]), 'center', '600 13px Pretendard, sans-serif')
     },
     /* 칸의 테두리 */
     outline(c, pr, u, y, color, width) {

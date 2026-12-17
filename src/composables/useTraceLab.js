@@ -20,6 +20,7 @@ function evenGain(wide = 1.7) {
  * @param {Function} o.send  서비스 함수
  * @param {number} [o.live]  실행한 뒤에 값을 고치면 이만큼(ms) 기다렸다가 다시 계산한다. 없으면 실행을 눌러야 한다
  * @param {boolean} [o.replay]  다시 계산한 결과를 처음부터 재생한다. 아니면 보던 자리를 지킨다
+ * @param {(ctx:CanvasRenderingContext2D, w:number, h:number, marks:any) => void} [o.paint]  정면 그림. 있으면 아래의 build, frame, ink 는 쓰지 않는다
  * @param {(lab:object) => Float32Array} o.build  점 배열
  * @param {(dt:number, calm:boolean, lab:object) => number} o.frame  매 프레임. 켜짐 값을 돌려준다
  * @param {(lab:object) => any} o.marks  겹친 표시가 쓰는 값
@@ -28,7 +29,7 @@ function evenGain(wide = 1.7) {
  */
 export function useTraceLab(stageRef, o) {
   const speed = ref(o.speed), stat = ref({}), ran = ref(false)
-  let drawn = -1, layout = null, opening = 0, gone = false, timer = null, token = 0, lit = 0, marks = null
+  let drawn = -1, layout = null, opening = 0, gone = false, timer = null, token = 0, lit = 0, marks = null, entered = false, flatKey = null
 
   const { slow, failed, ask } = useLabRequest(o.send)
   const runner = useTraceRunner({
@@ -45,6 +46,7 @@ export function useTraceLab(stageRef, o) {
   const surface = useLabStage(stageRef, {
     ...o.stage,
     lab: o.key,
+    paint: o.paint && ((c, w, h) => o.paint(c, w, h, marks)),
     view() { const v = [...o.stage.view()]; v[5] *= evenGain(o.stage.wide); return v },
     tick(dt, calm) {
       // 새 그림의 응답을 기다리는 동안에는 앞 그림을 그대로 둔다
@@ -53,10 +55,12 @@ export function useTraceLab(stageRef, o) {
       // 점이 자리를 잡은 뒤에 재생한다
       if (stage.state.m >= 1 && stage.state.docked) lab.tick(dt, calm)
       marks = o.marks(lab)
+      if (o.paint) return null
       lit = o.frame(dt, calm, lab)
       return lit
     },
-    inkKey: () => [marks, o.stage.inkKey?.()],
+    // 새 그림의 응답을 기다리는 동안에는 정면 그림도 그대로 둔다
+    inkKey: () => (opening && o.paint ? flatKey : (flatKey = [drawn, marks, o.stage.inkKey?.()])),
     ink: (c, pr) => { if (marks) o.ink(c, pr, marks) },
     restore: () => draw(false),
   })
@@ -64,6 +68,12 @@ export function useTraceLab(stageRef, o) {
   function draw(morph) {
     drawn = lab.version
     layout = lab.layout
+    if (o.paint) {
+      marks = o.marks(lab)
+      if (!entered) surface.enter()
+      entered = true
+      return
+    }
     surface.redraw(o.build(lab), morph)
   }
 

@@ -13,8 +13,7 @@ import StageSlot from './stage/StageSlot.vue'
 import { useMazeLab } from '../composables/useMazeLab.js'
 import { search } from '../services/bfsApi.js'
 import { createBfsLab } from '../lib/bfsLab.js'
-import { MODE } from '../stage/shaders.js'
-import { BFS_VIEW, createBfsPlot } from '../stage/plots/bfs.js'
+import { paintBfs } from '../stage/flat/bfs.js'
 import APP_CARDS from '../content/applications/bfs.js'
 import { LABS } from '../content/labs.js'
 
@@ -30,22 +29,10 @@ const stageRef = ref(null)
 const diag = ref(false)
 const numbers = ref(false)
 
-let tail = 0 // 경로를 다 그린 뒤 빛이 가라앉는 정도
 const { lab, runner, stat, tool, speed, size, slow, failed, ran, open, setSpeed, setSize, toTop } = useMazeLab(stageRef, {
-  key: 'bfs', mode: MODE.order, view: BFS_VIEW, createLab: createBfsLab, createPlot: createBfsPlot, send: search,
-  progress(dt, { trace, view: { head, pathHead, phase } }, plot) {
-    const n = trace.order.length, m = trace.path.length
-    tail = phase === 'done' ? Math.min(1, tail + dt * 1.3) : phase === 'path' ? 0.04 + 0.4 * pathHead / m : 0
-    return plot.progress(head && head < n ? Math.max(0.001, head - 0.999) : head, tail)
-  },
-  marks: ({ view: { head, phase } }) => ({ seen: Math.floor(head), done: phase === 'done', layers: numbers.value }),
-  // 시작과 도착의 이름이 놓이는 칸과, 다 찾은 뒤의 경로 위에는 숫자를 쓰지 않는다
-  under(c, pr, { seen, done, layers }, grid) {
-    if (!layers) return
-    const { order, dist, path } = lab.trace, { cols, start, goal } = lab.maze
-    const hide = new Set([...(done ? path : []), goal, start - cols, goal - cols])
-    grid.numbers(c, pr, order.slice(1, seen).filter((u) => !hide.has(u)), (u) => dist[u])
-  },
+  key: 'bfs', createLab: createBfsLab, send: search, speed: 10,
+  marks: ({ view: { head, pathHead, phase } }) => ({ seen: Math.floor(head), grown: pathHead, phase, numbers: numbers.value }),
+  paint: (c, at, { maze, trace }, marks) => paintBfs(c, at, maze, trace, marks),
 })
 const { dirty } = runner
 
@@ -88,13 +75,13 @@ const widthFmt = (v) => `${v}칸`
 <template>
   <AlgorithmLayout :title="content.heading" :subtitle="content.subtitle">
     <template #stage>
-      <StageSlot ref="stageRef" draws :eq="content.eq" :domain="domain" hint="끌면 벽이 그려집니다. 시작이나 도착을 고르면 시작점과 도착점을 옮길 수 있습니다"
+      <StageSlot ref="stageRef" draws flat :eq="content.eq" :domain="domain" hint="끌면 벽이 그려집니다. 시작이나 도착을 고르면 시작점과 도착점을 옮길 수 있습니다"
         :reads="reads" :status="status" :tone="tone" label="미로와 너비 우선 탐색. 방향키로 칸을 옮기고 Space로 벽을 그리거나 지웁니다" />
       <StageBar more-label="미로 설정">
         <template #pick><SegControl v-model="tool" :options="TOOLS" label="끌 때 하는 일" /></template>
         <template #acts><AppButton @click="runner.run">{{ failed ? '다시 시도' : '탐색 실행' }}</AppButton></template>
         <template #fields>
-          <Transport inline toggle :playing="stat.playing" :speed="speed" :speed-min="1" :speed-max="30"
+          <Transport inline toggle :playing="stat.playing" :speed="speed" :speed-min="1" :speed-max="60"
             @play="runner.play" @pause="runner.pause" @step="runner.step" @reset="runner.reset" @update:speed="setSpeed" />
         </template>
         <template #toggles>

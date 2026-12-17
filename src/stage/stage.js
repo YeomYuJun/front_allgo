@@ -248,7 +248,8 @@ export const stage = {
   /* 화면이 사라질 때 부른다. 다음 화면이 들어올 때까지 지금 그림을 그대로 두고, 그 화면이 use 를 부르지 않으면 무대를 숨긴다 */
   release(d) {
     if (driver !== d) return
-    const rest = { frame: () => true, tool: d.tool, lab: d.lab, dim: d.dim }
+    // after 가 없으면 frame 이 그림을 그리지 않는다
+    const rest = { frame: () => true, after() {}, tool: d.tool, lab: d.lab, dim: d.dim }
     driver = rest
     pageEntered().then(() => { if (driver === rest) { driver = null; sync() } })
   },

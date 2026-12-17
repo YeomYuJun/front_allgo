@@ -1,10 +1,8 @@
-// BFS 의 미로와 재생 상태. 그리기는 stage/plots/bfs.js, 탐색은 백엔드가 한다.
+// BFS 의 미로와 재생 상태. 그리기는 stage/flat/bfs.js, 탐색은 백엔드가 한다.
 import { createMaze } from './mazeLab.js'
 
-const RATE = 10 // 속도 1 이 1초에 나아가는 칸 수
-
 export function createBfsLab({ onStat, onEdit } = {}) {
-  const st = { speed: 8, diag: false }
+  const st = { speed: 10, diag: false }
   const maze = createMaze(24)
   let order = [], dist = [], path = [], found = false
   let head = 0, pathHead = 0, phase = 'idle', playing = false, version = 0
@@ -27,7 +25,7 @@ export function createBfsLab({ onStat, onEdit } = {}) {
     getState() { return { ...maze.state, diag: st.diag } },
 
     // 응답은 닿을 수 있는 칸을 모두 담고 있다. 화면에서는 도착점을 꺼낸 데까지만 쓴다.
-    // preserve 는 실행한 뒤에 미로를 고친 경우다. 재생 중이면 자리를 지키고 아니면 결과를 바로 보인다
+    // preserve 는 실행한 뒤에 미로를 고친 경우다. 탐색이나 경로 표시 도중이면(멈춤 포함) 자리를 지키고 아니면 결과를 바로 보인다
     setTrace(t, preserve = false) {
       found = !!t.found
       order = found ? t.order.slice(0, t.order.indexOf(maze.state.goal) + 1) : t.order
@@ -44,7 +42,7 @@ export function createBfsLab({ onStat, onEdit } = {}) {
     tick(dt, calm) {
       if (!playing || !order.length) return
       if (calm) { finish(); emit(); return }
-      const n = dt * st.speed * RATE
+      const n = dt * st.speed // 속도는 1초에 나아가는 칸 수다
       if (phase === 'idle') phase = 'search'
       if (phase === 'search') {
         head = Math.min(order.length, head + n)
