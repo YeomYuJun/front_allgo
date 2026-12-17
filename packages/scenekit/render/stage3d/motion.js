@@ -8,7 +8,7 @@ export const VIEW_FLAT = { yaw: -0.14, pitch: 0.08 }
 // 바닥에 눕힌 판이 있는 장면: 위에서 내려다본다
 export const VIEW_FLOOR = { yaw: -0.5, pitch: 0.74 }
 // 카메라가 담는 범위의 하한(화면 크기에 대한 비율). 작은 장면이 지나치게 커지지 않게 한다
-const FIT_MAX = 1.5
+const FIT_MAX = 2.4
 // 떠오른 높이 때문에 넓히는 여백(범위에 대한 비율)의 상한
 const LIFT_MARGIN_MAX = 0.4
 

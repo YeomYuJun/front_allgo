@@ -1,5 +1,6 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { TIME } from '../lib/motionTime.js'
 import AlgorithmLayout from './ui/AlgorithmLayout.vue'
 import AppButton from './ui/AppButton.vue'
 import ApplicationCards from './ui/ApplicationCards.vue'
@@ -82,6 +83,7 @@ async function run() {
 
 /* 표본을 지운다. 기다리던 응답도 버린다 */
 function reset(morph = false) {
+  clearTimeout(first)
   turn++
   busy = going.value = slow.value = failed.value = false
   result.value = null
@@ -90,8 +92,10 @@ function reset(morph = false) {
 }
 watch(selectedFunction, () => reset(true), { flush: 'sync' })
 
-onMounted(() => draw(true))
-onBeforeUnmount(() => { gone = true })
+// 테두리가 자리를 잡은 뒤 처음 값으로 한 번 찍는다
+let first = 0
+onMounted(() => { draw(true); first = setTimeout(() => { if (!result.value) run() }, plot.calm ? 0 : TIME.morph * 1000) })
+onBeforeUnmount(() => { gone = true; clearTimeout(first) })
 
 useLabHotkeys({ onPlayPause: run, onReset: () => reset() })
 

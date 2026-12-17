@@ -14,7 +14,7 @@ export default [
   },
   {
     title: '그래디언트 노이즈의 성질',
-    body: '백색소음과 달리 Perlin 노이즈는 미분 가능해 가까운 두 점의 방향이 갑자기 바뀌지 않습니다. Noise scale을 키우면 고주파 성분이 늘어 방향이 촘촘하게 바뀝니다.',
+    body: '백색소음과 달리 Perlin 노이즈는 미분 가능해 가까운 두 점의 방향이 갑자기 바뀌지 않습니다. 노이즈 크기를 키우면 고주파 성분이 늘어 방향이 촘촘하게 바뀝니다.',
     preset: { scale: 4, count: 500, speed: 60, trailsOn: true },
     presetLabel: '고주파 장 보기',
   },

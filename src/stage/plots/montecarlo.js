@@ -28,8 +28,9 @@ const size = ({ xMin, xMax, yMin, yMax }) => [xMax - xMin, yMax - yMin]
 
 /* 상자가 무대에 들어가는 시점 */
 export function monteCarloView(key) {
-  const [w, h] = size(REGIONS[key].bounds), f = fitPlane(w, h, stageAspect()), k = Math.min(f.scale, 2.3 / w)
-  return [0, 0.02, k, isNarrow(stageAspect()) ? 0 : 0.13, f.up, 1.5]
+  // 넓은 무대에서는 아래의 판독값과 닿지 않게 조금 줄여 위로 올린다
+  const thin = isNarrow(stageAspect()), [w, h] = size(REGIONS[key].bounds), f = fitPlane(w, h, stageAspect()), k = Math.min(f.scale, 2.3 / w) * (thin ? 1 : 0.88)
+  return [0, 0.02, k, thin ? 0 : 0.13, f.up + (thin ? 0 : 0.08), 1.5]
 }
 
 /* 점 N개의 좌표. samples 는 응답의 points({ x, y, inside }) */
