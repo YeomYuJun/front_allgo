@@ -85,7 +85,7 @@ function applyPreset(p) {
     :subtitle="content.subtitle"
     :tags="content.tags" :eq="content.eq">
     <template #viewport>
-      <AlgoViewport hint="셀을 클릭해 값을 바꿔 보세요">
+      <AlgoViewport hint="칸을 누르면 값이 바뀝니다">
         <template #expr>{{ stat.mode === 'max' ? 'maximize' : 'minimize' }}</template>
         <template #status>
           <div class="ln"><b>{{ stat.filled }}</b> filled · best <b>{{ stat.best }}</b></div>
@@ -99,8 +99,8 @@ function applyPreset(p) {
         <Transport with-run :run-primary="dirty" :run-disabled="running"
           :speed="speed" :speed-min="1" :speed-max="20" :speed-step="1" @update:speed="onSpeed"
           @run="run" @play="play" @pause="pause" @step="step" @reset="reset" />
-        <Hint v-if="!ranOnce">실행을 눌러 표를 채우고 최적 경로를 계산하세요.</Hint>
-        <Hint v-else-if="dirty">그리드를 편집했습니다. 실행을 눌러 다시 계산하세요.</Hint>
+        <Hint v-if="!ranOnce">실행을 누르면 표를 채우고 최적 경로를 찾습니다.</Hint>
+        <Hint v-else-if="dirty">격자나 설정이 바뀌었습니다. 실행을 누르면 다시 계산합니다.</Hint>
       </ControlPanel>
 
       <ControlPanel number="02" title="Grid">
@@ -109,7 +109,7 @@ function applyPreset(p) {
         <div class="btnrow">
           <AppButton variant="ghost" @click="lab && lab.randomize()">Random</AppButton>
         </div>
-        <Hint>셀을 클릭해 값을 1..9로 순환시키세요.</Hint>
+        <Hint>칸을 누를 때마다 값이 1씩 커지고, 9 다음은 1입니다.</Hint>
       </ControlPanel>
 
       <ControlPanel number="03" title="Readout">

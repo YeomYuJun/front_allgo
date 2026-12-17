@@ -3,7 +3,7 @@ import { computed } from 'vue'
 import AppButton from './AppButton.vue'
 import RangeField from './RangeField.vue'
 
-// 재생 조작 묶음(실행, 재생, 멈춤, 한 단계, 처음으로, 속도). 동작은 emit 으로만 넘긴다.
+// 재생 조작 묶음(실행, 재생, 멈춤, 다음 단계, 처음으로, 속도). 동작은 emit 으로만 넘긴다.
 const props = defineProps({
   withRun: { type: Boolean, default: false },
   runDisabled: { type: Boolean, default: false },
@@ -43,7 +43,7 @@ const playVariant = computed(() => (props.inline || (props.withRun && props.runP
         <AppButton :variant="side" @click="emit('pause')">멈춤</AppButton>
       </template>
       <AppButton v-if="withBack" :variant="side" @click="emit('back')">이전 단계</AppButton>
-      <AppButton :variant="side" :disabled="stepDisabled" @click="emit('step')">{{ withBack ? '다음 단계' : '한 단계' }}</AppButton>
+      <AppButton :variant="side" :disabled="stepDisabled" @click="emit('step')">다음 단계</AppButton>
       <AppButton v-if="withReset" :variant="side" @click="emit('reset')">처음으로</AppButton>
     </div>
     <!-- 프레임 스크러버 등 버튼과 속도 사이에 들어갈 요소 -->

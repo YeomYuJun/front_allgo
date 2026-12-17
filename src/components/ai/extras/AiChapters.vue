@@ -1,6 +1,6 @@
 <script setup>
 // 장 목록. 연출 설정(VITE_AI_DIRECT, 개발 서버는 ?direct=on)이 켜진 키트 기록에서 구성 notes 마다 장을 나눠 보인다.
-// 장은 지금 재생 중인 봉투(envelope, 직접 입력 재생 포함)로 계산한다. 장을 누르면 그 장의 첫 프레임으로 옮긴다. "장마다 멈춤" 이 켜져 있으면 재생 중 장 경계에서 멈춘다.
+// 장은 지금 재생 중인 봉투(envelope, 직접 입력 재생 포함)로 계산한다. 장을 누르면 그 장의 첫 프레임으로 옮긴다. "구간마다 멈춤" 이 켜져 있으면 재생 중 장 경계에서 멈춘다.
 import { computed, ref, watch } from 'vue'
 import { chapters, directOn } from '@allgomath/scenekit/scene/direct.js'
 
@@ -49,7 +49,7 @@ function go(c) {
   if (props.lab) props.lab.seek(c.k)
 }
 
-// 장마다 멈춤: 재생 중 직전 위치와 지금 위치 사이에 장의 시작이 있으면 그 프레임에 멈춘다(첫 프레임 장은 빼고)
+// 구간마다 멈춤: 재생 중 직전 위치와 지금 위치 사이에 장의 시작이 있으면 그 프레임에 멈춘다(첫 프레임 장은 빼고)
 watch(head, (now, before) => {
   if (!pauseEach.value || !props.lab || !props.lab.isPlaying() || !(now > before)) return
   const hit = result.value.list.find((c) => c.k > 1 && c.k > before && c.k <= now)
@@ -60,10 +60,10 @@ watch(head, (now, before) => {
 <template>
   <section v-if="result.list.length || result.ambiguous" class="ap-chapters" aria-label="장 목록">
     <div class="row">
-      <b>장</b>
-      <label class="muted"><input v-model="pauseEach" type="checkbox"> 장마다 멈춤</label>
+      <b>실행 구간</b>
+      <label class="muted"><input v-model="pauseEach" type="checkbox"> 구간마다 멈춤</label>
     </div>
-    <p v-if="result.ambiguous" class="muted">프레임 수가 같은 예제가 여럿이라 지금 재생 중인 기록의 장을 정하지 못했습니다.</p>
+    <p v-if="result.ambiguous" class="muted">단계 수가 같은 예제가 여러 개라서 지금 재생 중인 기록의 구간을 알 수 없습니다.</p>
     <ol v-else>
       <li v-for="(c, i) in result.list" :key="c.k">
         <button type="button" :class="{ on: i === current }" :aria-current="i === current ? 'step' : undefined" @click="go(c)">

@@ -7,8 +7,8 @@ import CASES from '../../content/applications/plotter.js'
 
 // 이용 방법. 면에 창을 내어 뒤의 점 무대가 그 안에 보이고, 항목마다 실험 하나를 실제로 움직여 보인다.
 const STEPS = [
-  { title: '값 바꾸기', text: '그림 아래의 조작대에서 값을 바꾸면 그림이 바로 다시 그려집니다.' },
-  { title: '단계별로 보기', text: '대표 알고리즘은 실행한 뒤 멈추고 한 단계씩 넘겨 볼 수 있습니다.' },
+  { title: '값 바꾸기', text: '그림 아래에서 값을 바꾸면 그림이 바로 달라집니다.' },
+  { title: '단계별로 보기', text: '정렬과 탐색 같은 알고리즘은 실행을 멈추고 한 단계씩 볼 수 있습니다.' },
   { title: '설명과 사례', text: '그림 아래에 원리 설명과 실제로 쓰이는 사례가 이어집니다. 사례를 누르면 그 값으로 그림이 바뀝니다.' },
 ]
 
@@ -57,7 +57,7 @@ defineExpose({ demo })
         <template v-else-if="at === 1">
           <AppButton variant="plain" @click="demo.run">탐색 실행</AppButton>
           <AppButton variant="plain" @click="demo.toggle">{{ playLabel }}</AppButton>
-          <AppButton variant="plain" @click="demo.step">한 단계</AppButton>
+          <AppButton variant="plain" @click="demo.step">다음 단계</AppButton>
         </template>
         <template v-else>
           <AppButton v-for="(c, i) in CASES" :key="i" variant="plain" :aria-pressed="chosen === i" @click="demo.runCase(i)">{{ c.presetLabel }}</AppButton>

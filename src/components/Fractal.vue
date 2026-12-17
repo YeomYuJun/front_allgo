@@ -147,7 +147,7 @@ const readoutItems = computed(() => [
     :subtitle="content.subtitle"
     :tags="content.tags" :eq="content.eq">
     <template #viewport>
-      <AlgoViewport hint="드래그로 이동 · 스크롤로 딥 줌 · 더블클릭 줌인">
+      <AlgoViewport hint="끌면 이동하고, 휠로 확대하거나 축소합니다. 두 번 누르면 그 자리가 확대됩니다">
         <template #expr>{{ type }} · {{ maxIter }} iter</template>
         <template #status>
           <div class="ln">zoom <b>{{ stat.zoom != null ? stat.zoom.toFixed(2) : '1.00' }}x</b> · {{ stat.ms != null ? `${stat.ms}ms` : '-' }}</div>

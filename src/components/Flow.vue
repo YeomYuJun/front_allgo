@@ -201,7 +201,7 @@ const readoutItems = computed(() => [{ k: 'particles', v: count.value, acc: true
     :subtitle="content.subtitle"
     :tags="content.tags" :eq="content.eq">
     <template #viewport>
-      <AlgoViewport size="tall" hint="드래그로 바람을 일으켜 입자를 밀어 보세요">
+      <AlgoViewport size="tall" hint="그림을 끌면 그 방향으로 입자가 밀립니다">
         <template #expr>flow field · {{ count }} particles</template>
         <template #status>
           <div class="ln"><b>{{ count }}</b> particles in field</div>

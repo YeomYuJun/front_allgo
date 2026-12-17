@@ -70,7 +70,7 @@ export function useHomeDemo(holeRef, inkRef) {
     wave.set(coefficients.slice(0, terms.value), 'square')
     show(wave.build({ t }), { mode: MODE.flow, color: 'fourier', place: () => [FOURIER_VIEW, FOURIER_WIDE, false] }, false)
     const top = wave.peak(), d = top - 1
-    say(`근사의 최댓값 ${top.toFixed(3)}, 목표 1보다 ${Math.abs(d).toFixed(3)} ${d >= 0 ? '높습니다' : '낮습니다'}`)
+    say(`더한 파형의 최댓값은 ${top.toFixed(3)}입니다. 목표인 1보다 ${Math.abs(d).toFixed(3)} ${d >= 0 ? '큽니다' : '작습니다'}`)
   }
   function setTerms(n) { growing = 0; terms.value = n; if (coefficients) drawWave() }
   async function openWave() {
@@ -86,8 +86,8 @@ export function useHomeDemo(holeRef, inkRef) {
   const total = () => trace.order.length
   function describeSearch() {
     const n = Math.floor(head)
-    if (n >= total()) say(`거리 ${trace.path.length - 1}에서 도착점에 닿았습니다. ${total()}칸을 꺼냈습니다`)
-    else say(`거리 ${n ? trace.dist[trace.order[n - 1]] : 0}의 칸을 꺼내고 있습니다`)
+    if (n >= total()) say(`도착점까지 거리는 ${trace.path.length - 1}입니다. 모두 ${total()}칸을 확인했습니다`)
+    else say(`시작점에서 거리 ${n ? trace.dist[trace.order[n - 1]] : 0}인 칸을 확인하고 있습니다`)
   }
   async function openMaze() {
     eq.value = 'dist(v) = dist(u) + 1'
@@ -119,7 +119,7 @@ export function useHomeDemo(holeRef, inkRef) {
     if (end.kind === 'converged') say(`결과: ${end.steps}번 만에 수렴합니다`)
     else if (end.kind === 'edge') say(`결과: ${end.at}번째 반복에서 정의역의 경계에 닿습니다`)
     else if (end.kind === 'diverging') say('결과: 함숫값이 커집니다', 'warn')
-    else say(`결과: 최대 반복 ${end.steps}번에 도달합니다`)
+    else say(`결과: ${end.steps}번 반복해도 수렴하지 않습니다`)
   }
   const cache = new Map()
   async function runCase(i) {

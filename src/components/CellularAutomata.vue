@@ -201,7 +201,7 @@ function applyPreset(p) {
     :subtitle="content.subtitle"
     :tags="content.tags" :eq="ruleString">
     <template #viewport>
-      <AlgoViewport hint="클릭/드래그로 셀을 그려 보세요">
+      <AlgoViewport hint="누르거나 끌어서 칸을 채웁니다">
         <template #expr>{{ currentPreset === 'life' ? "Conway's Game of Life" : ruleString }}</template>
         <template #status>
           <div class="ln">gen <b>{{ generation }}</b> · rule <b>{{ ruleString }}</b></div>
@@ -223,7 +223,7 @@ function applyPreset(p) {
           <button v-for="n in 9" :key="'s' + n" class="rbtn" :class="{ on: survive.includes(n - 1) }"
                   @click="toggleRule('survive', n - 1)">{{ n - 1 }}</button>
         </div>
-        <Hint>B=탄생(죽은 셀), S=생존(산 셀)에 필요한 이웃 수입니다. 재생 중 바꿔도 즉시 적용됩니다.</Hint>
+        <Hint>B는 죽은 칸이 살아나는 이웃 수, S는 산 칸이 살아남는 이웃 수입니다. 재생 중에 바꿔도 바로 적용됩니다.</Hint>
       </ControlPanel>
       <ControlPanel number="02" title="Pattern">
         <SegControl v-model="pattern" :options="PATTERNS" />
@@ -232,7 +232,7 @@ function applyPreset(p) {
           <AppButton variant="ghost" @click="randomize">Randomize</AppButton>
           <AppButton variant="ghost" @click="clearGrid">Clear</AppButton>
         </div>
-        <Hint>뷰포트를 클릭/드래그해 셀을 그릴 수 있습니다.</Hint>
+        <Hint>그림을 누르면 칸이 켜지거나 꺼지고, 끌면 지나간 칸이 켜집니다.</Hint>
       </ControlPanel>
       <ControlPanel number="03" title="Playback">
         <Transport toggle :playing="playing" :step-disabled="playing" :with-reset="false"

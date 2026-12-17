@@ -69,7 +69,7 @@ export function useHomeStage(page) {
       show(Math.round(at))
     }
     const bottom = page.track()?.getBoundingClientRect().bottom ?? vh()
-    driver.dim = (bottom / vh() - 0.55) / 0.45
+    driver.dim = window.innerWidth > 860 ? (bottom / vh() - 0.4) / 0.6 : (bottom / vh() - 0.55) / 0.45
     return bottom > 0
   }
 

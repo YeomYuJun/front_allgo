@@ -202,7 +202,7 @@ const varRows = computed(() => (S.ir && Array.isArray(S.ir.vars) ? S.ir.vars : [
     : `${v.min ?? '?'} ~ ${v.max ?? '?'}${v.type === 'real' ? ' (실수)' : ''}`,
 })))
 
-const JUDGE_LABEL = { exact: '출력 문자열 일치', token: '공백으로 나눈 토큰 일치', float: '실수 오차 허용', special: '스페셜 저지: 검사기를 독립 검증하지 못함' }
+const JUDGE_LABEL = { exact: '출력 문자열 일치', token: '공백으로 나눈 값이 모두 같으면 정답', float: '실수 오차 허용', special: '스페셜 저지: 정답을 판정하는 코드는 따로 검증하지 못했습니다' }
 
 // ---------- 재생 ----------
 const canvasRef = ref(null)
@@ -241,9 +241,9 @@ const CUSTOM_STATUS = {
   unavailable: '실행 환경을 불러오지 못했습니다',
 }
 const CUSTOM_TRACE_WHY = {
-  frames: '이 입력은 실행 기록이 프레임 상한을 넘어 재생에 넣지 않았습니다.',
+  frames: '이 입력은 실행 단계가 너무 많아 재생할 수 없습니다.',
   timeout: '이 입력은 기록을 만드는 실행이 시간 안에 끝나지 않아 재생에 넣지 않았습니다.',
-  schema: '이 입력에서는 기록이 뷰의 크기나 형식을 벗어나 재생에 넣지 않았습니다.',
+  schema: '이 입력은 실행 기록이 그림에 맞는 크기나 형식이 아니어서 재생할 수 없습니다.',
   run: '이 입력에서는 기록을 만드는 실행이 풀이와 같은 출력을 내지 못해 재생에 넣지 않았습니다.',
   empty: '이 입력에서는 기록할 단계가 없었습니다.',
 }
@@ -424,13 +424,13 @@ const vizStructure = computed(() => (S.structureMissing && S.structureMissing.st
 const verifiedMeaning = computed(() => {
   const B = S.gates.B
   if (!B) return ''
-  if (B.examplesOnly) return '예제 입출력과만 대조했습니다. 무작위 입력 대조는 하지 못했고, 모든 입력에서 맞는다는 보장은 아닙니다.'
+  if (B.examplesOnly) return '예제로만 확인했습니다. 무작위 입력으로는 확인하지 못해 다른 입력에서도 맞는지는 알 수 없습니다.'
   const ran = B.stats && B.stats.maxRuns > 0
   const slow = (B.warnings || []).some((w) => w.kind === 'slow')
   const max = !ran ? ' 최대 크기 입력은 만들거나 실행하지 못해 시간 검사를 하지 않았습니다.'
     : slow ? ' 최대 크기 입력은 시간 제한을 넘었지만 10배 안에 끝났습니다(이 기기 기준).'
       : ' 최대 크기 입력도 시간 제한 안에 끝났습니다(이 기기 기준).'
-  return `실행 검증됨: 예제와, 확인용 완전탐색 코드와의 무작위 입력 대조를 통과했다는 뜻입니다.${max} 정답 증명이 아니며 채점 결과를 보장하지 않습니다.`
+  return `실행 검증됨: 예제를 통과했고, 무작위 입력에서 확인용 완전탐색 코드와 같은 답을 냈다는 뜻입니다.${max} 정답임을 증명한 것은 아니며 채점 결과를 보장하지 않습니다.`
 })
 
 // 비시각화 화면의 이유: 계획의 reasons 와 대표 자료구조 부재 이유. 보여 줄 상태가 없으면(NO_STATE) 정한 문장을 쓴다
@@ -466,14 +466,14 @@ const history = computed(() => {
   if (B && B.ok) {
     const st = B.stats
     const fix = S.repairs.solve ? ` · 수정 ${S.repairs.solve}회` : ''
-    rows.push({ cls: '', mark: 'ok', name: '풀이', text: B.examplesOnly ? `예제 대조만${fix}` : `완전탐색과 ${st.stressExecuted}건 대조, 불일치 0${fix}` })
+    rows.push({ cls: '', mark: 'ok', name: '풀이', text: B.examplesOnly ? `예제 대조만${fix}` : `완전탐색과 ${st.stressExecuted}건을 비교해 모두 일치${fix}` })
   } else if (B) {
     rows.push({ cls: 'f', mark: 'x', name: '풀이', text: `${B.failed === 'stress' ? `무작위 입력 ${B.stats.stressExecuted}건 중 불일치` : '검사 실패'} · 수정 ${S.repairs.solve}/${MAX_REPAIRS}회 사용` })
   } else rows.push({ cls: 'x', mark: '-', name: '풀이', text: S.phase === 'running' ? '진행 중' : '만들지 않음' })
   const V = S.vizGate
-  if (S.vizSolution && V) rows.push({ cls: '', mark: 'ok', name: '시각화용 풀이', text: V.examplesOnly ? '예제 대조만 · 시간 검사 안 함' : `완전탐색과 ${V.stats.stressExecuted}건 대조, 불일치 0 · 시간 검사 안 함` })
+  if (S.vizSolution && V) rows.push({ cls: '', mark: 'ok', name: '시각화용 풀이', text: V.examplesOnly ? '예제 대조만 · 시간 검사 안 함' : `완전탐색과 ${V.stats.stressExecuted}건을 비교해 모두 일치, 시간은 검사하지 않음` })
   if (S.phase === 'done' && S.grade === 'NONE') rows.push({ cls: 'x', mark: '-', name: '기록', text: '만들지 않음 · 코드만 표시' })
-  else if (C && C.ok) rows.push({ cls: '', mark: 'ok', name: '기록', text: '출력 동일 · 같은 입력 두 번 실행해 기록 일치' })
+  else if (C && C.ok) rows.push({ cls: '', mark: 'ok', name: '기록', text: '풀이와 출력이 같고, 같은 입력을 두 번 실행한 기록도 같음' })
   else rows.push({ cls: 'x', mark: '-', name: '기록', text: S.phase === 'running' ? '진행 중' : '만들지 않음' })
   return rows
 })
@@ -506,20 +506,20 @@ const vhead = computed(() => {
     if (B.examplesOnly) return { tone: 'warn', text: `예제만 통과 · ${base}${ic ? INT_CHECK_TEXT[ic] : ''}` }
     return { tone: ic === 'unchecked' ? 'warn' : 'ok', text: `실행 검증됨 · ${base}${ic ? INT_CHECK_TEXT[ic] : ''}` }
   }
-  if (S.phase === 'ended') return { tone: 'bad', text: S.end && S.end.kind === 'unverified' ? '검증 실패' : '종료' }
+  if (S.phase === 'ended') return { tone: 'bad', text: S.end && S.end.kind === 'unverified' ? '검증하지 못함' : '종료' }
   return { tone: 'neutral', text: '검사 중' }
 })
 
 const WARN_TEXT = {
   'single-example': '예제가 1개뿐이라 예제 대조의 근거가 약합니다.',
-  'examples-only': '생성기가 지킬 수 없는 입력 조건이 있어 예제 대조만 했습니다.',
+  'examples-only': '조건에 맞는 무작위 입력을 만들 수 없어 예제로만 확인했습니다.',
   slow: '최대 크기 입력에서 시간 제한을 넘었습니다(이 기기 기준, 10배 이내).',
   'stress-rung-skipped': '완전탐색이 느린 크기 구간은 대조를 건너뛰었습니다.',
-  'many-frames': '실행 기록이 1,500프레임을 넘습니다.',
+  'many-frames': '실행 기록이 1,500단계를 넘습니다.',
   'missing-content': '지문에 수식이나 그림이 빠진 흔적이 있습니다.',
   'max-input-not-generated': '최대 크기 입력 일부를 만들지 못했습니다.',
   'big-not-compared': 'Python 번역이 최대 크기 입력에서 시간 안에 끝나지 않아 그 입력은 대조하지 못했습니다.',
-  'frame-limit': '일부 예제는 실행 기록이 한도(프레임 수, 기록 크기, 뷰 크기)를 넘어 재생 목록에서 뺐습니다.',
+  'frame-limit': '일부 예제는 실행 기록이 너무 길거나 커서 재생 목록에서 뺐습니다.',
   'no-frames': '일부 예제는 기록할 단계가 없어 재생 목록에서 뺐습니다.',
   'constraint-check-few': '입력 조건 검사를 통과한 무작위 입력이 적어 예제 대조만 했습니다.',
   'max-input-filtered': '최대 크기 입력 일부가 입력 조건 검사를 통과하지 못해 실행하지 않았습니다.',
@@ -534,7 +534,7 @@ const warnings = computed(() => {
     seen.add(w.kind)
     out.push(WARN_TEXT[w.kind])
   }
-  if (S.unverifiedViews.length) out.push(`실제 값과 대조하지 못한 뷰: ${S.unverifiedViews.map(viewName).join(', ')}`)
+  if (S.unverifiedViews.length) out.push(`실제 값과 비교하지 못한 그림: ${S.unverifiedViews.map(viewName).join(', ')}`)
   return out
 })
 
@@ -575,7 +575,7 @@ const feedbackInfo = computed(() => {
   const c = feedbackContext.value
   const parts = []
   if (c.sample != null) parts.push(`예제 ${c.sample + 1}`)
-  if (c.frame != null) parts.push(`현재 프레임(${c.frame} / ${stat.value.total || 0})`)
+  if (c.frame != null) parts.push(`현재 단계(${c.frame} / ${stat.value.total || 0})`)
   if (c.viewTypes) parts.push('뷰 유형')
   if (c.grade) parts.push('판정 등급')
   return parts.length ? parts.join(', ') : '없음'
@@ -696,7 +696,7 @@ onBeforeUnmount(() => {
         <template v-else>
           <div class="viewport">
             <div v-if="S.phase === 'ended' && S.end" class="ap-end">
-              <StatusPill :tone="S.end.kind === 'unverified' ? 'bad' : 'warn'">{{ S.end.kind === 'unverified' ? '검증 불가' : '종료' }}</StatusPill>
+              <StatusPill :tone="S.end.kind === 'unverified' ? 'bad' : 'warn'">{{ S.end.kind === 'unverified' ? '검증하지 못함' : '종료' }}</StatusPill>
               <h2>{{ S.end.title }}</h2>
               <p>{{ S.end.message }}</p>
               <div v-if="S.end.counterexample && S.end.counterexample.input" class="ap-cex">
@@ -705,15 +705,15 @@ onBeforeUnmount(() => {
                 <div><div class="k">{{ S.end.counterexample.brute != null ? '완전탐색 출력' : '기대 출력' }}</div><pre>{{ S.end.counterexample.brute ?? S.end.counterexample.expected ?? '' }}</pre></div>
               </div>
               <template v-if="S.end.kind === 'unverified' && S.end.code">
-                <div v-if="S.end.approach" class="ap-why"><div class="k">접근</div><p>{{ S.end.approach }}</p></div>
-                <p>검사를 통과하지 못한 마지막 풀이를 풀이 코드 탭에 "검증하지 못함" 으로 둡니다. 검증되지 않은 코드로는 실행 기록을 만들지 않습니다. 직접 실행 탭에서 다른 입력으로 돌려 볼 수 있습니다.</p>
+                <div v-if="S.end.approach" class="ap-why"><div class="k">풀이 방법</div><p>{{ S.end.approach }}</p></div>
+                <p>검사를 통과하지 못한 마지막 풀이는 풀이 코드 탭에 "검증하지 못함"으로 표시했습니다. 검증하지 못한 코드라서 실행 기록은 만들지 않았습니다. 직접 실행 탭에서 다른 입력을 넣어 실행해 볼 수 있습니다.</p>
               </template>
             </div>
 
             <div v-else-if="S.phase === 'done' && S.grade === 'NONE'" class="ap-end">
               <StatusPill tone="warn">시각화 없음</StatusPill>
               <h2>이 풀이는 실행 기록으로 그리지 않았습니다</h2>
-              <div v-if="S.solution && S.solution.approach" class="ap-why"><div class="k">접근</div><p>{{ S.solution.approach }}</p></div>
+              <div v-if="S.solution && S.solution.approach" class="ap-why"><div class="k">풀이 방법</div><p>{{ S.solution.approach }}</p></div>
               <div v-if="noneReasons.length" class="ap-why">
                 <div class="k">시각화하지 못한 이유</div>
                 <p v-for="(r, i) in noneReasons" :key="i">{{ r }}</p>
@@ -737,14 +737,14 @@ onBeforeUnmount(() => {
               </template>
               <template v-if="(S.grade === 'PARTIAL' || S.vizSolution) && canReplay" #notice>
                 <div v-if="S.vizSolution" class="ap-banner">
-                  <b>시각화용 풀이</b><p>시각화는 대표 자료구조{{ vizStructure ? `(${vizStructure})` : '' }}로 쓴 풀이로 보여 줍니다. 제출용 풀이와 시각화용 풀이는 풀이 코드 탭에 함께 있습니다.</p>
+                  <b>시각화용 풀이</b><p>이 그림은 대표 자료구조{{ vizStructure ? `(${vizStructure})` : '' }}를 쓰도록 따로 만든 풀이를 실행한 것입니다. 제출용 풀이와 시각화용 풀이는 풀이 코드 탭에 함께 있습니다.</p>
                 </div>
                 <div v-if="S.grade === 'PARTIAL'" class="ap-banner">
                   <b>일부 기록</b><p>{{ S.reasons.map((r) => r.detail).join(' ') || '일부만 기록했습니다.' }}</p>
                   <span v-if="S.notShown.length">보이지 않는 것: {{ S.notShown.join(', ') }}</span>
-                  <span v-if="S.notShownIgnored.length">상태가 아니라 등급에서 뺀 것: {{ S.notShownIgnored.join(', ') }}</span>
+                  <span v-if="S.notShownIgnored.length">풀이의 변수가 아니어서 기록 범위를 정할 때 세지 않은 것: {{ S.notShownIgnored.join(', ') }}</span>
                 </div>
-                <p v-else-if="S.notShownIgnored.length" class="ap-ignored">상태가 아니라 등급에서 뺀 것: {{ S.notShownIgnored.join(', ') }}</p>
+                <p v-else-if="S.notShownIgnored.length" class="ap-ignored">풀이의 변수가 아니어서 기록 범위를 정할 때 세지 않은 것: {{ S.notShownIgnored.join(', ') }}</p>
               </template>
               <canvas v-if="canReplay" ref="canvasRef" @mousemove="onCanvasMove" @mouseleave="hover = null"></canvas>
               <div v-else class="ap-skel">
@@ -754,7 +754,7 @@ onBeforeUnmount(() => {
               <div v-if="canReplay && !stat.frame" class="ap-idle">재생 전 상태입니다. 재생이나 다음 단계를 누르면 첫 단계부터 그립니다.</div>
               <template v-if="canReplay" #status>
                 <div class="st-line">
-                  <span>프레임 <b>{{ stat.frame || 0 }}</b> / <b>{{ stat.total || 0 }}</b></span>
+                  <span>단계 <b>{{ stat.frame || 0 }}</b> / <b>{{ stat.total || 0 }}</b></span>
                   <span v-for="v in (stat.values || [])" :key="v.name">{{ v.name }} <b>{{ v.value }}</b></span>
                 </div>
                 <div v-if="stat.log" class="st-log">{{ stat.log }}</div>
@@ -765,10 +765,10 @@ onBeforeUnmount(() => {
               </template>
             </AlgoViewport>
             <Transport v-if="canReplay" bar toggle with-back :playing="playing" :speed="speed" :speed-min="1" :speed-max="30"
-              speed-label="속도 (프레임/초)" @play="play" @pause="pause" @back="stepBack" @step="step" @reset="reset" @update:speed="onSpeed">
+              speed-label="속도 (초당 단계 수)" @play="play" @pause="pause" @back="stepBack" @step="step" @reset="reset" @update:speed="onSpeed">
               <template #scrubber>
                 <div class="scrub">
-                  <input type="range" min="0" :max="stat.total || 0" :value="stat.frame || 0" aria-label="프레임"
+                  <input type="range" min="0" :max="stat.total || 0" :value="stat.frame || 0" aria-label="단계"
                     @input="(e) => seek(Number(e.target.value))" />
                   <span class="count"><b>{{ stat.frame || 0 }}</b> / {{ stat.total || 0 }}</span>
                 </div>
@@ -785,15 +785,15 @@ onBeforeUnmount(() => {
                 <input v-model.number="viewDepth" type="range" min="0" max="2" step="0.05" aria-label="높이 배수" />
               </label>
               <button v-if="viewKind === 'stage'" type="button" class="ap-link" @click="rendererRef && rendererRef.resetView()">처음 방향</button>
-              <label v-if="viewKind === 'stage' && liveCode && canLiveCode"><input v-model="liveCodeOn" type="checkbox" /> 코드를 무대 위에</label>
-              <span v-if="viewKind === 'stage'" class="ap-viewhint">끌어서 돌리기 · 휠로 확대 · 오른쪽 단추로 옮기기 · 층을 누르면 앞으로</span>
+              <label v-if="viewKind === 'stage' && liveCode && canLiveCode"><input v-model="liveCodeOn" type="checkbox" /> 그림에 코드도 표시</label>
+              <span v-if="viewKind === 'stage'" class="ap-viewhint">끌면 돌아가고, 휠로 높이를 바꿉니다. Ctrl을 누르고 휠을 돌리면 확대됩니다. 오른쪽 버튼으로 끌면 옮겨지고, 층을 누르면 앞으로 나옵니다</span>
             </div>
             <div v-if="canReplay && liveCode" class="ap-livehold">
               <div ref="liveCodeRef" class="ap-livecode">
                 <CodeBlock :code="liveCode" :highlight="highlightLine" label="무대 위 풀이 코드" />
               </div>
             </div>
-            <p v-if="canReplay" class="ap-keys">Space 재생/정지 · ← → 한 프레임 · R 처음으로 · F 크게 보기</p>
+            <p v-if="canReplay" class="ap-keys">Space로 재생하거나 멈추고, 왼쪽과 오른쪽 방향키로 한 단계씩 넘깁니다. R은 처음으로, F는 크게 보기입니다</p>
             <AiExtras v-if="canReplay" :S="S" :lab="labRef" :renderer="rendererRef" :canvas="canvasRef" :stat="stat" :run-input="runInputFromExtras" :envelope="replayList[sample] || null" />
           </div>
         </template>
@@ -813,7 +813,7 @@ onBeforeUnmount(() => {
               <div class="ap-facts">
                 <div><b>분석</b><span>문제와 예제를 Claude API(Anthropic, 미국)로 보냅니다.</span></div>
                 <div><b>저장</b><span>문제 원문은 서버에 남기지 않습니다.</span></div>
-                <div><b>실행</b><span>코드는 이 브라우저의 격리된 영역에서만 돕니다.</span></div>
+                <div><b>실행</b><span>코드는 이 브라우저 안의 격리된 영역에서만 실행됩니다.</span></div>
                 <div><b>정답</b><span>채점 결과를 보장하지 않고, 무엇으로 검사했는지를 보여 줍니다.</span></div>
               </div>
               <Hint v-if="S.notice">직전 실행이 비정상적으로 끝났습니다. 같은 문제를 다시 시작하기 전에 다른 탭을 닫아 메모리를 확보해 주세요.</Hint>
@@ -833,7 +833,7 @@ onBeforeUnmount(() => {
             </div>
           </ControlPanel>
           <ControlPanel :number="kept.length ? '03' : '02'" title="지원하지 않는 문제">
-            <Hint>채점기와 주고받는 인터랙티브 문제, 그림이 핵심인 문제는 시작하지 않거나 결과가 부정확합니다.</Hint>
+            <Hint>채점기와 입출력을 주고받는 문제와 그림을 봐야 풀 수 있는 문제는 시작되지 않거나 결과가 정확하지 않을 수 있습니다.</Hint>
           </ControlPanel>
         </template>
 
@@ -897,7 +897,7 @@ onBeforeUnmount(() => {
                           </div>
                         </template>
                         <template v-else-if="S.python.state === 'ok'">
-                          <Hint>대응 줄은 추정입니다. 재생과 줄 강조는 JavaScript 풀이 기준입니다.</Hint>
+                          <Hint>재생과 줄 강조는 JavaScript 풀이가 기준입니다. Python 코드에서 강조되는 줄은 추정한 위치입니다.</Hint>
                           <CodeBlock class="code" :code="S.python.code" :highlight="pyHighlight" label="Python 번역" />
                         </template>
                       </template>
@@ -997,7 +997,7 @@ onBeforeUnmount(() => {
                       </button>
                       <label for="ap-fbtext" class="fb-label">자세한 내용 (선택)</label>
                       <textarea id="ap-fbtext" v-model="feedback.text" class="ap-ta" maxlength="1000"
-                        placeholder="몇 번째 프레임에서 어떻게 보였는지 적어 주시면 확인이 빨라집니다."></textarea>
+                        placeholder="몇 번째 단계에서 무엇이 잘못 보였는지 적어 주시면 더 빨리 확인할 수 있습니다."></textarea>
                       <Hint>함께 보내는 정보: {{ feedbackInfo }}. 문제 원문과 예제는 보내지 않습니다.</Hint>
                       <Hint v-if="feedback.error" class="bad">{{ feedback.error }}</Hint>
                       <div class="row">

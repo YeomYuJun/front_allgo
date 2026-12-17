@@ -1,5 +1,5 @@
 <script setup>
-// 예측 질문. 주 구성 요소의 칸이 하나만 바뀌는 프레임 직전에서 재생을 멈추고, 다음에 바뀔 칸을 캔버스에서 고르게 한 뒤
+// 다음에 바뀔 칸 맞히기. 주 구성 요소의 칸이 하나만 바뀌는 프레임 직전에서 재생을 멈추고, 다음에 바뀔 칸을 캔버스에서 고르게 한 뒤
 // 기록의 실제 변화와 대조한다. 키트 렌더러(2차원 'kit', 3차원 무대 'stage')로 그릴 때만 동작한다(기존 렌더러는 hit, sceneAt 이 없다). 모델 호출이 없다.
 import { ref, reactive, computed, watch, onBeforeUnmount } from 'vue'
 import AppButton from '../../ui/AppButton.vue'
@@ -67,13 +67,13 @@ function ask() {
   question = { ...c, total: props.stat ? props.stat.total : null }
   props.lab.seek(c.k - 1)
   ui.mode = 'ask'
-  ui.message = `${c.k - 1}번째 단계에서 멈췄습니다. 다음 단계에서 값이 바뀌는 칸을 캔버스에서 눌러 주세요.`
+  ui.message = `${c.k - 1}번째 단계에서 멈췄습니다. 다음 단계에서 값이 바뀌는 칸을 그림에서 눌러 주세요.`
   listen()
 }
 
 function listen() {
   const el = props.canvas
-  if (!el) { ui.message = '캔버스를 찾지 못했습니다.'; ui.mode = 'idle'; return }
+  if (!el) { ui.message = '그림을 찾지 못했습니다.'; ui.mode = 'idle'; return }
   const fn = (e) => pick(e, el)
   el.addEventListener('click', fn)
   // 3차원 무대는 재생 캔버스 위에 겹친 캔버스라 커서도 그쪽에 준다(클릭은 무대가 재생 캔버스로 다시 보낸다)
@@ -118,9 +118,9 @@ onBeforeUnmount(stopListening)
 </script>
 
 <template>
-  <section v-if="usable" class="ap-predict" aria-label="예측 질문">
+  <section v-if="usable" class="ap-predict" aria-label="다음에 바뀔 칸 맞히기">
     <div class="row">
-      <b>예측 질문</b>
+      <b>다음에 바뀔 칸 맞히기</b>
       <span v-if="on && ui.total" class="score">맞힘 {{ ui.right }} / {{ ui.total }}</span>
       <AppButton variant="ghost" class="sm toggle" @click="toggle">{{ on ? '끄기' : '켜기' }}</AppButton>
     </div>
@@ -133,7 +133,7 @@ onBeforeUnmount(stopListening)
       <div class="row">
         <AppButton v-if="ui.mode !== 'ask'" class="sm" @click="ask">{{ ui.total ? '다음 질문' : '질문 시작' }}</AppButton>
         <AppButton v-else variant="ghost" class="sm" @click="ask">건너뛰기</AppButton>
-        <span v-if="ui.count" class="muted">후보 {{ ui.count }}개<template v-if="ui.truncated"> (앞 {{ MAX_SCAN }}단계에서)</template></span>
+        <span v-if="ui.count" class="muted">질문할 수 있는 단계 {{ ui.count }}개<template v-if="ui.truncated"> (앞 {{ MAX_SCAN }}단계에서)</template></span>
       </div>
     </template>
   </section>

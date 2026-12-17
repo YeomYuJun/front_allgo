@@ -43,7 +43,7 @@ describe('useAiPipeline with the fake server', () => {
     const p = pipelineFor('noarbiter')
     await p.start(problem)
     expect([p.state.phase, p.state.end.kind]).toEqual(['ended', 'unverified'])
-    expect(p.state.end.message).toContain('따로 계산할 모델')
+    expect(p.state.end.message).toContain('따로 계산할 AI 모델')
   }, 30000)
 
   it('continues to the visualization as examples only when the brute force never finishes on random inputs', async () => {

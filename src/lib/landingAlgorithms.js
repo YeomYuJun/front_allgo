@@ -1,5 +1,5 @@
 // 실험 16종의 이름, 경로, 한 줄 설명, 식. 홈의 목록과 소개 장면, 실험 페이지의 이전과 다음이 이 순서를 쓴다.
-// eq 는 v-html 로 그리는 정적 문자열이다. classic 은 목록에서 "대표 알고리즘" 으로 묶는다.
+// eq 는 v-html 로 그리는 정적 문자열이다. classic 은 목록에서 "기본 알고리즘" 으로 묶는다.
 export const ALL_LABS = [
   { key: 'plotter', name: '3D Function Plotter', route: '/plotter',
     desc: '곡면 위에서 경사하강법이 내려가는 경로를 그립니다', eq: 'z = x<sup>2</sup> − y<sup>2</sup>' },
@@ -8,7 +8,7 @@ export const ALL_LABS = [
   { key: 'fouriertransform', name: 'Fourier Transform (DFT)', route: '/fourier-transform',
     desc: '신호를 원점 둘레에 감아 주파수 성분을 찾습니다', eq: 'X<sub>k</sub> = Σ x<sub>n</sub> e<sup>−2πikn/N</sup>' },
   { key: 'fractal', name: 'Fractal', route: '/fractal',
-    desc: '점마다 식을 반복해 빠져나가는 속도로 칠합니다', eq: 'z<sup>2</sup> + c' },
+    desc: '점마다 식을 반복 계산해 값이 커지는 속도에 따라 색을 칠합니다', eq: 'z<sup>2</sup> + c' },
   { key: 'montecarlo', name: 'Monte Carlo', route: '/monte-carlo',
     desc: '무작위로 찍은 점의 비율로 원주율을 구합니다', eq: 'π = 4 · P(x<sup>2</sup> + y<sup>2</sup> &lt; 1)' },
   { key: 'bezier', name: 'Bézier Curves', route: '/bezier',
@@ -22,7 +22,7 @@ export const ALL_LABS = [
   { key: 'pendulum', name: 'Double Pendulum', route: '/double-pendulum',
     desc: '처음 각도가 조금만 달라도 궤적이 갈라집니다', eq: 'θ″ = f(θ, θ′)' },
   { key: 'voronoi', name: 'Voronoi Diagram', route: '/voronoi',
-    desc: '평면을 가장 가까운 점의 영역으로 나눕니다', eq: '|x − p<sub>i</sub>| ≤ |x − p<sub>j</sub>|' },
+    desc: '평면을 어느 점에 가장 가까운지에 따라 나눕니다', eq: '|x − p<sub>i</sub>| ≤ |x − p<sub>j</sub>|' },
   { key: 'sorting', name: 'Sorting', route: '/sorting',
     desc: '원소가 제자리로 옮겨 가는 과정을 정렬마다 비교합니다', eq: 'n<sup>2</sup>, n log n' },
   { key: 'bfs', name: 'Breadth-First Search', route: '/breadth-first-search', classic: true,
@@ -46,5 +46,5 @@ export const AI_LAB_ENABLED = AI_LAB_MODE !== ''
 
 export const AI_LABS = AI_LAB_MODE === 'on'
   ? [{ key: 'ailab', name: 'AI Problem Lab', route: '/ai-problem-lab',
-      desc: '문제를 붙여 넣으면 풀이를 만들어 검증하고, 실행 과정을 한 단계씩 재생합니다' }]
+      desc: '알고리즘 문제를 붙여 넣으면 AI가 풀이를 만들어 검사하고, 실행 과정을 한 단계씩 보여줍니다' }]
   : []

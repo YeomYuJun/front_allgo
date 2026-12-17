@@ -185,7 +185,7 @@ export function gateBChecks(g) {
 const API_ERRORS = {
   DISABLED: ['지금은 이 기능을 쓸 수 없습니다', '서비스가 꺼져 있습니다.'],
   PAUSED: ['잠시 이 기능을 멈췄습니다', '오늘 쓸 수 있는 전체 예산을 다 썼거나 운영자가 멈췄습니다.'],
-  ORIGIN: ['요청 출처를 확인하지 못했습니다', '허용된 주소에서 다시 열어 주세요.'],
+  ORIGIN: ['요청 출처를 확인하지 못했습니다', 'AllgoMath 사이트에서 이 페이지를 다시 열어 주세요.'],
   INVALID_REQUEST: ['요청 형식이 맞지 않습니다', '입력 길이와 예제 수를 확인해 주세요.'],
   TOO_LARGE: ['요청이 너무 큽니다', '문제와 예제의 길이를 줄여 주세요.'],
   RATE_LIMITED: ['요청이 너무 잦습니다', '잠시 뒤 다시 시도해 주세요.'],
@@ -194,12 +194,12 @@ const API_ERRORS = {
   REJECTED_INPUT: ['입력을 처리할 수 없습니다', '문제 풀이와 관계없는 지시가 들어 있는 것으로 판정했습니다. 문제 지문과 예제만 넣어 다시 시도해 주세요.'],
   RUN_ACTIVE: ['다른 실행이 진행 중입니다', '진행 중인 실행이 끝난 뒤 시작해 주세요.'],
   QUEUE_FULL: ['요청이 몰려 대기열이 찼습니다', '잠시 뒤 다시 시도해 주세요.'],
-  IP_BUDGET: ['오늘 쓸 수 있는 금액을 넘었습니다', '한국 시간 자정에 초기화됩니다.'],
-  RUN_BUDGET: ['이 실행의 비용 상한에 도달했습니다', '같은 문제를 다시 시작하면 저장된 단계부터 이어집니다.'],
-  REPAIR_LIMIT: ['오늘 이 문제의 수정 한도가 소진됐습니다', '한국 시간 자정에 초기화됩니다.'],
+  IP_BUDGET: ['오늘 쓸 수 있는 사용량을 넘었습니다', '한국 시간 자정에 초기화됩니다.'],
+  RUN_BUDGET: ['한 번 실행할 때 쓸 수 있는 사용량을 넘었습니다', '같은 문제를 다시 시작하면 저장된 단계부터 이어집니다.'],
+  REPAIR_LIMIT: ['오늘 이 문제의 풀이를 고칠 수 있는 횟수를 다 썼습니다', '한국 시간 자정에 초기화됩니다.'],
   STAGE_LIMIT: ['이 단계의 요청 한도에 도달했습니다', '같은 문제를 다시 시작해 주세요.'],
   DOWNGRADE_LIMIT: ['기록 범위를 더 줄일 수 없습니다', '같은 문제를 다시 시작해 주세요.'],
-  REFUSED_RECENTLY: ['이 문제는 최근 처리를 거절했습니다', '잠시 뒤 다시 시도해 주세요.'],
+  REFUSED_RECENTLY: ['AI가 얼마 전에 이 문제의 처리를 거절했습니다', '잠시 뒤 다시 시도해 주세요.'],
   TURNSTILE_REQUIRED: ['보안 확인을 마치지 않았습니다', '입력 화면의 확인 상자를 마친 뒤 다시 시작해 주세요.'],
   TURNSTILE_FAILED: ['보안 확인에 실패했습니다', '확인은 한 번만 쓸 수 있고 5분 뒤 만료됩니다. 확인 상자를 다시 마친 뒤 시작해 주세요.'],
   TURNSTILE_UNAVAILABLE: ['보안 확인 서버가 응답하지 않습니다', '잠시 뒤 다시 시도해 주세요.'],
@@ -513,9 +513,9 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
     if (ir && ir.screen && ir.screen.interactive) endWith('interactive', '인터랙티브 문제는 지원하지 않습니다', '채점기와 주고받는 실행은 브라우저에서 재현하지 않습니다.')
     state.gates.A = gate
     report('A', gate.checks)
-    if (!gate.ok && gate.failed === 'constraintCheck') endWith('format', '입력 조건을 구조화하지 못했습니다', '문제 분석 결과의 입력 조건 검사가 예제 입력을 통과시키지 못했습니다. 예제가 원문과 같은지 확인해 주세요.', { gate: 'A' })
-    if (!gate.ok && gate.failed === 'outputLines') endWith('format', '출력 형식을 구조화하지 못했습니다', '문제 분석 결과가 정한 출력 줄 수가 예제 출력의 줄 수와 다릅니다. 예제 출력이 원문과 같은지 확인해 주세요.', { gate: 'A' })
-    if (!gate.ok) endWith('format', '입력 형식을 구조화하지 못했습니다', '예제 입력을 문제 분석 결과의 입력 형식으로 읽지 못했습니다. 예제가 원문과 같은지 확인해 주세요.', { gate: 'A' })
+    if (!gate.ok && gate.failed === 'constraintCheck') endWith('format', '입력 조건을 해석하지 못했습니다', '문제 분석 결과의 입력 조건 검사가 예제 입력을 통과시키지 못했습니다. 예제가 원문과 같은지 확인해 주세요.', { gate: 'A' })
+    if (!gate.ok && gate.failed === 'outputLines') endWith('format', '출력 형식을 해석하지 못했습니다', '문제 분석 결과가 정한 출력 줄 수가 예제 출력의 줄 수와 다릅니다. 예제 출력이 원문과 같은지 확인해 주세요.', { gate: 'A' })
+    if (!gate.ok) endWith('format', '입력 형식을 해석하지 못했습니다', '예제 입력을 문제 분석 결과의 입력 형식으로 읽지 못했습니다. 예제가 원문과 같은지 확인해 주세요.', { gate: 'A' })
     if (ir.screen && ir.screen.missingContent) state.warnings.push({ kind: 'missing-content' })
     if (examples.length === 1) state.warnings.push({ kind: 'single-example' })
     state.ir = ir
@@ -623,7 +623,7 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
           } catch (e) {
             if (!(e instanceof AiApiError && e.code === 'NO_ARBITER')) throw e
             state.gates.B = g
-            endWith('unverified', '풀이를 검증하지 못했습니다', '풀이와 완전탐색이 다른 답을 냈고, 둘 다 자기 답을 유지했습니다. 어느 쪽이 맞는지 따로 계산할 모델이 설정되어 있지 않아 여기서 끝냅니다.', { gate: 'B', counterexample: cex, code: pair.solution && pair.solution.code, approach: pair.solution && pair.solution.approach, brute: pair.brute || null })
+            endWith('unverified', '풀이를 검증하지 못했습니다', '풀이와 완전탐색의 답이 다르고, 다시 확인해도 두 답이 그대로였습니다. 어느 쪽이 맞는지 따로 계산할 AI 모델이 설정되어 있지 않아 여기서 끝냅니다.', { gate: 'B', counterexample: cex, code: pair.solution && pair.solution.code, approach: pair.solution && pair.solution.approach, brute: pair.brute || null })
           }
           const expected = arb && arb.expectedOutput != null ? String(arb.expectedOutput) : null
           const judge = state.ir.judge
@@ -816,7 +816,7 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
     const kitInstead = () => (sceneMode === 'fallback' ? kitTrace(my, { target, code, escalate: false }) : false)
     let ins = cachedPlanVer != null ? cachedInsertions(cachedPlanVer, target) : null
     if (!ins) {
-      setActivity('추적 호출을 넣을 자리를 정하고 있습니다')
+      setActivity('실행 과정을 기록할 위치를 정하고 있습니다')
       ins = await stage(my, 'instrument', { mode: 'first', ...t })
     }
     // attempt: 지금 계획 버전에서 몇 번째 삽입 목록인지(0 부터, 신호에 싣는다)
@@ -824,11 +824,11 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
     let escalated = false
     let replanned = false
     for (;;) {
-      setActivity('계측한 코드로 실행 기록을 만들고 있습니다')
+      setActivity('풀이를 실행해 과정을 기록하고 있습니다')
       const g = await runTraceGate({
         solutionCode: code, plan: state.plan, insertions: ins, examples: state.problem.samples, run: runFor(my),
         seed: `${state.hash}:C`,
-        onProgress: (p) => { if (my === gen) setActivity('계측한 코드로 실행 기록을 만들고 있습니다', { done: p.done, total: p.total }) },
+        onProgress: (p) => { if (my === gen) setActivity('풀이를 실행해 과정을 기록하고 있습니다', { done: p.done, total: p.total }) },
       })
       check(my)
       const fc = g.ok ? null : failureCodeOf(g)
@@ -846,14 +846,14 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
       if (state.repairs.instrument < MAX_REPAIRS) {
         state.repairs.instrument++
         attempt++
-        setActivity('추적 호출을 고치고 있습니다')
+        setActivity('실행 과정을 기록하는 코드를 고치고 있습니다')
         const next = await unlessLimited(() => stageCompat(my, 'instrument', ...withFailure('repair')))
         if (next) { ins = next; continue }
         limited = true
       }
       if (!limited && !escalated && !replanned && !legacy) {
         escalated = true
-        setActivity('상위 모델에 추적 호출을 다시 맡기고 있습니다')
+        setActivity('성능이 더 높은 AI로 기록하는 코드를 다시 만들고 있습니다')
         const next = await unlessLimited(() => stageCompat(my, 'instrument', withFailure('escalate')[0], null))
         if (next) {
           state.escalated = true
@@ -865,7 +865,7 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
       if (!limited && !replanned) {
         let next = null
         if (!legacy && (g.failed === 'viewMatch' || g.failed === 'coverage')) {
-          setActivity('보이지 않는 뷰를 고쳐 다시 계획하고 있습니다')
+          setActivity('그려지지 않은 부분을 고쳐 계획을 다시 세우고 있습니다')
           next = await unlessLimited(() => stageCompat(my, 'plan', withFailure('revise')[0], null))
         }
         if (!next && legacy && state.grade === 'FULL') {
@@ -880,7 +880,7 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
           if (state.grade === 'NONE') { await kitInstead(); return true }
           state.repairs.instrument = 0
           attempt = 0
-          setActivity('추적 호출을 넣을 자리를 정하고 있습니다')
+          setActivity('실행 과정을 기록할 위치를 정하고 있습니다')
           // 직전 계획에서 난 실패를 넘겨 같은 실수를 되풀이하지 않게 한다
           const first = await unlessLimited(() => stageCompat(my, 'instrument', ...withFailure('first')))
           if (first) { ins = first; continue }
@@ -968,11 +968,11 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
     let escalated = false
     while (env) {
       const comp = env.data
-      setActivity('값을 기록한 코드로 실행 기록을 만들고 있습니다')
+      setActivity('풀이를 실행해 과정을 기록하고 있습니다')
       const g = await runKitGate({
         solutionCode: code, plan: state.plan, composition: comp, required: Array.isArray(env.required) ? env.required : [],
         examples: state.problem.samples, run: runFor(my), ir: state.ir, seed: `${state.hash}:C`,
-        onProgress: (p) => { if (my === gen) setActivity('값을 기록한 코드로 실행 기록을 만들고 있습니다', { done: p.done, total: p.total }) },
+        onProgress: (p) => { if (my === gen) setActivity('풀이를 실행해 과정을 기록하고 있습니다', { done: p.done, total: p.total }) },
       })
       check(my)
       reportKit(g, comp, attempt)
@@ -986,7 +986,7 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
       } else if (escalate && !escalated) {
         escalated = true
         attempt++
-        setActivity('상위 모델에 값 기록과 구성을 다시 맡기고 있습니다')
+        setActivity('성능이 더 높은 AI로 기록할 값과 그림 구성을 다시 정하고 있습니다')
         env = await kitStage(my, { mode: 'escalate', failure, ...t })
       } else {
         break
@@ -1031,7 +1031,7 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
     if (e instanceof StageFailed) {
       const known = JOB_ERRORS[e.code]
       if (known) return { kind: 'error', title: known[0], message: known[1] }
-      if (e.retryAfterSec) return { kind: 'limit', title: '모델 호출 한도에 걸렸습니다', message: later(e.retryAfterSec).trim() }
+      if (e.retryAfterSec) return { kind: 'limit', title: '지금은 AI에 더 요청할 수 없습니다', message: later(e.retryAfterSec).trim() }
       return { kind: 'error', title: '단계를 끝내지 못했습니다', message: '같은 문제를 다시 시작해 주세요.' }
     }
     if (e instanceof AiApiError) {

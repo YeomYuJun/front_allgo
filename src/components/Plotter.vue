@@ -188,9 +188,9 @@ const reads = computed(() => {
 })
 function describe(e) {
   if (e.kind === 'converged') return `결과: ${e.steps}번 만에 수렴합니다`
-  if (e.kind === 'diverging') return '결과: 함숫값이 커집니다. 학습률을 낮춰 보세요'
-  if (e.kind === 'edge') return `결과: ${e.at}번째 반복에서 ${e.axis} = ${num(e.value, 1)} 경계에 닿${e.stays ? '고, 그 뒤로는 경계에 붙어 있습니다' : '았습니다'}`
-  return `결과: 최대 반복 ${e.steps}번에 도달합니다`
+  if (e.kind === 'diverging') return '결과: 함숫값이 커집니다. 학습률을 낮추면 줄어들 수 있습니다'
+  if (e.kind === 'edge') return `결과: ${e.at}번째 반복에서 경계 ${e.axis} = ${num(e.value, 1)}에 닿${e.stays ? '고, 그 뒤로도 경계에 머뭅니다' : '습니다'}`
+  return `결과: ${e.steps}번 반복해도 수렴하지 않습니다`
 }
 const diverging = computed(() => !going.value && !failed.value && result.value?.end.kind === 'diverging')
 const status = computed(() => {
@@ -221,7 +221,7 @@ const resFmt = (v) => `${v} × ${v}`
           <RangeField v-model="learningRate" inline :warn="diverging" :min="0.001" :max="0.25" :step="0.001" label="학습률 α" :format="rateFmt" />
         </template>
         <template #toggles>
-          <ToggleControl v-model="wireframe" label="철망" />
+          <ToggleControl v-model="wireframe" label="격자선" />
           <ToggleControl v-model="axesOn" label="좌표축" />
           <ToggleControl v-model="criticalOn" label="임계점" />
           <ToggleControl v-model="heightColorOn" label="높이별 색" />

@@ -6,7 +6,7 @@ import { AI_LABS, ALL_LABS } from '../lib/landingAlgorithms.js'
 import { applyPalette } from '../lib/palette.js'
 import { TIME } from '../lib/motionTime.js'
 import { STEP, useHomeStage } from '../composables/useHomeStage.js'
-import { homeNav, toList, toMotion } from '../stage/homeNav.js'
+import { homeNav, toHow, toList } from '../stage/homeNav.js'
 import AppButton from './ui/AppButton.vue'
 import SiteFooter from './ui/SiteFooter.vue'
 import Stepper from './ui/Stepper.vue'
@@ -17,6 +17,13 @@ import HowTo from './home/HowTo.vue'
 const TITLE = { name: 'AllgoMath', desc: 'A visual playground for algorithms and math' }
 const SEEN = 'agm-home-seen'
 const AI_STEPS = ['접수', '문제 분석', '풀이 작성과 검사', '시각화'].map((label) => ({ label, state: '' }))
+
+// 소개를 다 본 사람이 이어서 볼 곳
+const MORE = [
+  { name: 'Breadth-First Search', en: true, desc: '미로에 벽을 그리고 길이 어떻게 바뀌는지 봅니다', to: '/breadth-first-search' },
+  ...AI_LABS.map((a) => ({ name: a.name, en: true, badge: '실험 중', desc: '알고리즘 문제를 붙여 넣고 풀이가 실행되는 과정을 봅니다', to: a.route })),
+  { name: '이용 방법', desc: '값 바꾸기, 단계별로 보기, 사례 실행을 먼저 해 봅니다', to: toHow() },
+]
 
 const route = useRoute()
 const router = useRouter()
@@ -30,7 +37,7 @@ const picked = computed(() => labOf(homeNav.lab))
 
 const groups = [
   { title: '', labs: ALL_LABS.map((a, i) => ({ ...a, i: i + 1 })).filter((a) => !a.classic) },
-  { title: '대표 알고리즘', labs: ALL_LABS.map((a, i) => ({ ...a, i: i + 1 })).filter((a) => a.classic) },
+  { title: '기본 알고리즘', labs: ALL_LABS.map((a, i) => ({ ...a, i: i + 1 })).filter((a) => a.classic) },
 ]
 
 const stage = useHomeStage({
@@ -63,7 +70,7 @@ async function open(t) {
     stage.enter('motion', Math.min(ALL_LABS.length, top / (STEP * window.innerHeight)))
   } else {
     seen(true)
-    const list = listRef.value.offsetTop, y = t.y ?? (t.at === 'list' ? list : 0)
+    const list = listRef.value.offsetTop, y = t.y ?? (t.at === 'list' ? list : t.at === 'how' ? howRef.value.$el.getBoundingClientRect().top + window.scrollY : 0)
     window.scrollTo(0, homeNav.viaLink ? Math.max(y, list) : y)
     homeNav.viaLink = false
     stage.enter('home')
@@ -141,7 +148,7 @@ const vRise = {
             <AppButton v-else :to="labOf(scene).route" @click.capture="remember(scene)">살펴보기</AppButton>
           </div>
           <nav class="idx" aria-label="알고리즘">
-            <AppButton variant="ghost" class="all" @click="router.push(toList(scene))">목록 보기</AppButton>
+            <AppButton variant="ghost" class="all" @click="router.push(toList(scene))">목록으로 가기</AppButton>
             <template v-for="g in groups" :key="g.title">
               <span v-if="g.title">{{ g.title }}</span>
               <button v-for="a in g.labs" :key="a.key" type="button" lang="en" :class="{ on: scene === a.i }" :aria-current="scene === a.i || undefined" @click="stage.jump(a.i)">{{ a.name }}</button>
@@ -151,11 +158,18 @@ const vRise = {
       </div>
       <section class="fin agm-grid-bg">
         <div class="w">
-          <h2 v-rise class="rise"><span>실험 16종을 모두 봤습니다</span></h2>
-          <div class="acts">
-            <AppButton @click="router.push(toList(scene))">목록 보기</AppButton>
-            <AppButton variant="ghost" @click="stage.jump(0)">처음부터 보기</AppButton>
+          <div>
+            <h2 v-rise class="rise"><span>알고리즘 16가지를 모두 봤습니다</span></h2>
+            <div class="acts">
+              <AppButton @click="router.push(toList(scene))">목록으로 가기</AppButton>
+              <AppButton variant="ghost" @click="stage.jump(0)">처음부터 다시 보기</AppButton>
+            </div>
           </div>
+          <nav class="more" aria-label="이어서 볼 곳">
+            <RouterLink v-for="m in MORE" :key="m.name" :to="m.to">
+              <b :lang="m.en ? 'en' : undefined">{{ m.name }}</b><span v-if="m.badge" class="badge">{{ m.badge }}</span><p>{{ m.desc }}</p>
+            </RouterLink>
+          </nav>
         </div>
       </section>
       <SiteFooter />
@@ -199,15 +213,15 @@ const vRise = {
       </section>
       <div ref="sheetRef" class="sheet" :style="{ '--hole': hole }">
         <div class="face agm-grid-bg"></div>
-        <HowTo ref="howRef" v-rise class="w" @hole="hole = $event" />
-        <section v-for="a in AI_LABS" :key="a.key" v-rise class="ai w">
+        <section v-for="a in AI_LABS" :key="a.key" v-rise class="ai">
           <div>
             <div class="head"><h2 class="rise" lang="en"><span>{{ a.name }}</span></h2><span class="badge">실험 중</span></div>
             <p>{{ a.desc }}</p>
-            <AppButton :to="a.route" class="open">문제 넣어 보기</AppButton>
           </div>
           <Stepper :steps="AI_STEPS" label="진행 순서" />
+          <AppButton :to="a.route" class="open">문제 넣어 보기</AppButton>
         </section>
+        <HowTo ref="howRef" v-rise class="w" @hole="hole = $event" />
         <SiteFooter />
       </div>
     </div>
@@ -249,8 +263,15 @@ h1,h2{font-size:48px;line-height:1.25;letter-spacing:-.02em;font-weight:700;}
 .idx .all{margin-bottom:12px;background:var(--panel);}
 .idx .all:hover{background:var(--panel-2);}
 .idx span{margin-top:12px;padding:4px;font-size:13px;color:var(--fg-mute);}
-.fin{position:relative;display:flex;align-items:center;min-height:64dvh;border-radius:var(--r-sheet) var(--r-sheet) 0 0;}
-.fin .w{width:100%;}
+.fin{position:relative;border-radius:var(--r-sheet) var(--r-sheet) 0 0;}
+.fin .w{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:64px;align-items:center;padding:48px 0;}
+.fin h2{font-size:36px;}
+.fin .acts{margin-top:24px;}
+.more a{display:flex;flex-wrap:wrap;align-items:center;gap:0 12px;padding:12px 0;border-top:1px solid var(--line-2);transition:background .2s,padding .3s var(--ease);}
+.more a:last-child{border-bottom:1px solid var(--line-2);}
+.more a:hover{background:var(--row-on);padding-left:16px;}
+.more b{font-size:18px;line-height:1.5;font-weight:600;}
+.more p{width:100%;font-size:14px;line-height:1.7;color:var(--fg-dim);}
 
 /* home */
 .hero{display:flex;align-items:flex-end;min-height:100dvh;padding-bottom:72px;}
@@ -270,12 +291,15 @@ h1,h2{font-size:48px;line-height:1.25;letter-spacing:-.02em;font-weight:700;}
 /* 면의 바탕. 이용 방법의 창 자리를 --hole 로 도려낸다 */
 .face{position:absolute;inset:0;clip-path:var(--hole);}
 .sheet>*:not(.face){position:relative;}
-/* 판 전체가 버튼의 링크다. 버튼의 ::after 가 판을 덮는다 */
-.ai{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:64px;align-items:center;margin-bottom:96px;padding:48px;border:1px solid var(--line-2);border-radius:var(--r-panel);background:var(--panel-2);transition:background .2s;}
+/* 목록과 이용 방법 사이의 영역. 전체가 버튼의 링크다. 버튼의 ::after 가 영역을 덮는다 */
+.ai{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:32px 64px;padding:64px var(--side);border-bottom:1px solid var(--line-2);background:var(--panel-2);transition:background .2s;}
 .ai:hover{background:var(--bg-2);}
+.ai>div{grid-row:1/3;}
+.ai .steps{align-self:center;}
+.ai .open{justify-self:end;align-self:end;}
 .ai .head{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;}
 .ai h2{font-size:36px;white-space:nowrap;}
-.ai p{margin:12px 0 24px;font-size:18px;line-height:1.7;color:var(--fg-dim);text-wrap:pretty;}
+.ai p{margin-top:12px;font-size:18px;line-height:1.7;color:var(--fg-dim);text-wrap:pretty;}
 .badge{padding:4px 8px;border:1px solid var(--line-2);border-radius:var(--r-chip);font-size:14px;line-height:1.4;color:var(--fg);}
 .open::after{content:"";position:absolute;inset:0;}
 
@@ -300,10 +324,13 @@ h1,h2{font-size:48px;line-height:1.25;letter-spacing:-.02em;font-weight:700;}
   .info .agm-eq{display:none;}
   .info .go{margin-top:8px;}
   .info p{font-size:14px;}
-  .ai{grid-template-columns:minmax(0,1fr);gap:24px;margin-bottom:48px;padding:24px 16px;}
+  .fin .w{grid-template-columns:minmax(0,1fr);gap:24px;padding:32px 0;}
+  .fin h2{font-size:24px;}
+  .ai{grid-template-columns:minmax(0,1fr);gap:24px;padding:48px var(--side);}
+  .ai>div{grid-row:auto;}
   .ai h2{font-size:24px;}
   .ai p{font-size:16px;}
-  .ai .steps{flex-direction:column;align-items:flex-start;gap:8px;}
+  .ai .steps{flex-direction:column;align-self:start;align-items:flex-start;gap:8px;}
   .ai .steps :deep(.bar){display:none;}
 }
 @media (prefers-reduced-motion:reduce){ .landing :deep(.rise span){transform:none;} }

@@ -233,7 +233,7 @@ function applyPreset(p) {
     :subtitle="content.subtitle"
     :tags="content.tags" :eq="content.eq">
     <template #viewport>
-      <AlgoViewport hint="제어점을 드래그해 곡선을 바꿔 보세요">
+      <AlgoViewport hint="제어점을 끌면 곡선이 바뀝니다">
         <template #expr>degree {{ degreeText }}</template>
         <template #status>
           <div class="ln">t = <b>{{ tText }}</b> · degree <b>{{ degreeText }}</b></div>
@@ -247,7 +247,7 @@ function applyPreset(p) {
         <SegControl v-model="degree" :options="DEGREES" />
         <RangeField :modelValue="t" @update:modelValue="onTInput" :min="0" :max="1" :step="0.01"
                     label="Parameter · t" :format="(v) => v.toFixed(2)" />
-        <Hint>뷰포트의 제어점을 끌어 곡선을 바꿀 수 있습니다.</Hint>
+        <Hint>그림에서 제어점을 끌면 곡선이 바뀝니다.</Hint>
       </ControlPanel>
       <ControlPanel number="02" title="Display">
         <div class="toggles">

@@ -1,5 +1,5 @@
 <script setup>
-// 실측 증가 곡선. 검증된 풀이를 입력 크기를 바꿔 가며 sandbox 에서 실행해 반복 본문과 함수 호출 횟수를 재고
+// 입력 크기에 따른 실행 횟수. 검증된 풀이를 입력 크기를 바꿔 가며 sandbox 에서 실행해 반복 본문과 함수 호출 횟수를 재고
 // 로그-로그 축에 크기-횟수 점을 그린다. 서버로 보내는 것은 없다.
 import { computed, ref, onBeforeUnmount } from 'vue'
 import AppButton from '../../ui/AppButton.vue'
@@ -23,9 +23,9 @@ let token = 0
 const available = computed(() => props.S && props.S.phase === 'done' && props.S.solution && props.S.solution.code && props.S.ir)
 
 const FAIL_TEXT = {
-  instrument: '풀이 코드에 횟수 문장을 넣지 못했습니다.',
+  instrument: '풀이에 실행 횟수를 세는 코드를 넣지 못했습니다.',
   run: '생성한 입력에서 풀이가 끝까지 실행되지 않았습니다.',
-  output: '횟수 문장을 넣은 코드의 출력이 원래 풀이와 달라 측정을 멈췄습니다.',
+  output: '횟수를 세는 코드를 넣은 뒤 출력이 원래 풀이와 달라져 측정을 멈췄습니다.',
 }
 
 const STOP_TEXT = {
@@ -98,7 +98,7 @@ const varName = computed(() => (result.value && result.value.name) || 'n')
 <template>
   <section v-if="available" class="growth">
     <header class="hd">
-      <h3>실측 증가 곡선</h3>
+      <h3>입력 크기에 따른 실행 횟수</h3>
       <AppButton variant="ghost" :disabled="state === 'running'" @click="measure">{{ state === 'running' ? '측정하는 중' : state === 'idle' ? '측정하기' : '다시 측정' }}</AppButton>
     </header>
     <p class="desc">입력 크기를 바꿔 가며 풀이를 이 브라우저에서 실행하고, 반복문 본문과 함수가 실행된 횟수를 셉니다.</p>

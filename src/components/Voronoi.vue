@@ -214,7 +214,7 @@ useLabHotkeys({
     :subtitle="content.subtitle"
     :tags="content.tags" :eq="content.eq">
     <template #viewport>
-      <AlgoViewport size="tall" hint="빈 곳을 클릭해 사이트를 추가하고, 드래그로 옮겨 보세요">
+      <AlgoViewport size="tall" hint="빈 곳을 누르면 점이 생기고, 점을 끌면 옮겨집니다">
         <template #expr>{{ metric === 'euclid' ? 'Euclidean' : 'Manhattan' }} · {{ siteCountText }} sites</template>
         <template #status>
           <div class="ln"><b>{{ siteCountText }}</b> sites · <b>{{ metric }}</b></div>
@@ -231,7 +231,7 @@ useLabHotkeys({
           <AppButton variant="ghost" @click="clearSites">Clear</AppButton>
         </div>
         <SegControl v-model="metric" :options="METRICS" />
-        <Hint>뷰포트를 클릭해 사이트를 추가하고, 드래그해 옮길 수 있습니다.</Hint>
+        <Hint>그림의 빈 곳을 누르면 점이 생기고, 점을 끌면 옮겨집니다.</Hint>
       </ControlPanel>
       <ControlPanel number="02" title="Display">
         <div class="toggles">

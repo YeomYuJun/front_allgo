@@ -87,7 +87,7 @@ function applyPreset(p) {
     :subtitle="content.subtitle"
     :tags="content.tags" :eq="content.eq">
     <template #viewport>
-      <AlgoViewport hint="일시정지 상태에서 캔버스를 클릭하면 한 스텝씩 진행합니다">
+      <AlgoViewport hint="멈춘 상태에서 그림을 누르면 한 단계씩 진행합니다">
         <template #expr>{{ stat.strategy }}</template>
         <template #status>
           <div class="ln"><b>{{ stat.selected }}</b> selected · optimal <b>{{ stat.optimal }}</b></div>
@@ -101,8 +101,8 @@ function applyPreset(p) {
         <Transport with-run :run-primary="dirty" :run-disabled="running"
           :speed="speed" :speed-min="1" :speed-max="10" :speed-step="1" @update:speed="onSpeed"
           @run="run" @play="play" @pause="pause" @step="step" @reset="reset" />
-        <Hint v-if="!ranOnce">실행을 눌러 고른 전략으로 task를 스케줄링하세요.</Hint>
-        <Hint v-else-if="dirty">task를 편집했습니다. 실행을 눌러 다시 스케줄링하세요.</Hint>
+        <Hint v-if="!ranOnce">실행을 누르면 선택한 전략에 따라 겹치지 않는 작업을 고릅니다.</Hint>
+        <Hint v-else-if="dirty">작업이나 전략이 바뀌었습니다. 실행을 누르면 다시 고릅니다.</Hint>
       </ControlPanel>
 
       <ControlPanel number="02" title="Tasks">

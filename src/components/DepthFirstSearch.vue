@@ -103,7 +103,7 @@ function applyPreset(p) {
     :subtitle="content.subtitle"
     :tags="content.tags" :eq="content.eq">
     <template #viewport>
-      <AlgoViewport hint="드래그로 벽을 그리고, Start/Goal 툴로 끝점을 옮겨 보세요">
+      <AlgoViewport hint="끌면 벽이 그려집니다. Start나 Goal을 고르면 시작점과 도착점을 옮길 수 있습니다">
         <template #expr>stack-based DFS</template>
         <template #status>
           <div class="ln"><b>{{ stat.visited }}</b> visited · depth <b>{{ stat.depth }}</b></div>
@@ -117,9 +117,9 @@ function applyPreset(p) {
         <Transport with-run :run-primary="dirty" :run-disabled="running"
           :speed="speed" :speed-min="1" :speed-max="30" :speed-step="1" @update:speed="onSpeed"
           @run="run" @play="play" @pause="pause" @step="step" @reset="reset" />
-        <Hint v-if="!ranOnce">실행을 눌러 Start에서 Goal까지 탐색하세요.</Hint>
-        <Hint v-else-if="dirty">미로를 편집했습니다. 실행을 눌러 다시 탐색하세요.</Hint>
-        <Hint v-else-if="ranOnce">이제 벽을 그리거나 지우면 즉시 재탐색되어 경로가 우회합니다.</Hint>
+        <Hint v-if="!ranOnce">실행을 누르면 Start에서 Goal까지 가는 길을 찾습니다.</Hint>
+        <Hint v-else-if="dirty">미로가 바뀌었습니다. 실행을 누르면 길을 다시 찾습니다.</Hint>
+        <Hint v-else-if="ranOnce">이제 벽을 그리거나 지우면 바로 길을 다시 찾습니다.</Hint>
       </ControlPanel>
 
       <ControlPanel number="02" title="Maze">
@@ -129,7 +129,7 @@ function applyPreset(p) {
           <AppButton variant="ghost" @click="lab && lab.randomMaze()">Random</AppButton>
           <AppButton variant="ghost" @click="lab && lab.clearWalls()">Clear</AppButton>
         </div>
-        <Hint>캔버스를 칠해 벽을 만들고, Start/Goal 툴로 끝점을 옮기세요.</Hint>
+        <Hint>그림을 끌면 벽이 생깁니다. Start나 Goal을 고른 뒤 누르면 시작점이나 도착점이 옮겨집니다.</Hint>
       </ControlPanel>
 
       <ControlPanel number="03" title="Readout">

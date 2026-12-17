@@ -50,7 +50,7 @@ onBeforeUnmount(() => {
           <text x="102" y="64" font-size="42" font-weight="700">AllgoMath</text>
         </svg>
       </a>
-      <button v-if="isLanding" type="button" class="swap" @click="swap">{{ onHome ? '전체 훑어보기' : '목록 보기' }}</button>
+      <button v-if="isLanding" type="button" class="swap" @click="swap">{{ onHome ? '전체 훑어보기' : '목록으로 가기' }}</button>
     </nav>
     <slot />
     <transition name="toastfade">
@@ -72,7 +72,7 @@ nav.away:not(:focus-within){transform:translateY(-100%);}
 .lockup text{fill:var(--fg);font-family:var(--sans);}
 .swap{min-height:44px;padding:0 4px;font-size:16px;font-weight:500;color:var(--fg);}
 .swap:hover{color:var(--acc);}
-/* 소개 화면에서는 오른쪽 이름 목록 위의 "목록 보기" 를 쓴다 */
+/* 소개 화면에서는 오른쪽 이름 목록 위의 "목록으로 가기" 를 쓴다 */
 .quiet .swap{visibility:hidden;}
 .api-toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:80;width:max-content;max-width:calc(100vw - 32px);font-size:14px;color:var(--fg);background:var(--glass-strong);border:1px solid var(--danger);border-radius:var(--r-ctrl);padding:12px 16px;}
 .toastfade-enter-active,.toastfade-leave-active{transition:opacity .2s;}

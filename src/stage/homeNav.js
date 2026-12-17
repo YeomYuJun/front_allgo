@@ -11,5 +11,6 @@ export const homeNav = reactive({
 
 /* 홈의 목록으로 가는 주소. i 는 골라 둘 실험의 번호, y 는 스크롤 위치(없으면 목록의 처음) */
 export const toList = (i, y) => ({ path: '/', hash: '#home', state: { at: 'list', lab: i || 1, y } })
+export const toHow = () => ({ path: '/', hash: '#home', state: { at: 'how' } })
 export const toTop = () => ({ path: '/', hash: '#home', state: { at: 'top' } })
 export const toMotion = (i) => ({ path: '/', hash: '#motion', state: { at: 'scene', lab: i } })
