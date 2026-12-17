@@ -123,6 +123,12 @@ function clearGrid() { pattern.value = 'empty'; applyPattern() }
 
 /* ---- 규칙: 바뀌면 받아 둔 세대만 버려 다음 세대부터 새 규칙으로 간다 ---- */
 const ruleString = computed(() => `B${birth.value.join('') || '–'}/S${survive.value.join('') || '–'}`)
+// 제목 옆의 설명은 지금 고른 규칙을 말로 푼 것이다
+const ruleText = computed(() => {
+  if (ruleString.value === 'B3/S23') return content.subtitle
+  const b = birth.value.join(', '), v = survive.value.join(', ')
+  return `${b ? `빈 칸은 이웃이 ${b}칸이면 태어나고` : '빈 칸은 태어나지 않고'}, ${v ? `산 칸은 이웃이 ${v}칸이면 살아남습니다` : '산 칸은 다음 세대에 모두 죽습니다'}`
+})
 const currentPreset = computed(() => {
   const eq = (a, b) => a.length === b.length && a.every((v, i) => v === b[i])
   const hit = RULE_PRESETS.find((p) => eq(p.birth, birth.value) && eq(p.survive, survive.value))
@@ -207,7 +213,7 @@ const status = computed(() => {
 </script>
 
 <template>
-  <AlgorithmLayout :title="content.heading" :subtitle="content.subtitle">
+  <AlgorithmLayout :title="content.heading" :subtitle="ruleText">
     <template #stage>
       <StageSlot ref="stageRef" draws :eq="ruleString" :domain="`${GRID} × ${GRID} 격자`" hint="누르거나 끌어서 칸을 채웁니다"
         :reads="reads" :status="status" :tone="failed ? 'danger' : ''" label="세포 자동자 격자. 방향키로 칸을 고르고 Space 로 켜거나 끕니다" />

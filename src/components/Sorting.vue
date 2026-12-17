@@ -133,7 +133,7 @@ const status = computed(() => {
     </template>
 
     <template #explain>
-      <LabExplain :text="content.explain" />
+      <LabExplain :text="content.explains[algorithm]" />
       <ApplicationCards :cards="APP_CARDS" @apply="applyPreset" />
     </template>
   </AlgorithmLayout>

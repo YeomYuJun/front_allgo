@@ -16,7 +16,7 @@ export const ALL_LABS = [
   { key: 'flowfield', name: 'Perlin Flow Field', route: '/flow',
     desc: '노이즈가 정한 방향을 따라 입자가 흐릅니다', eq: 'θ = 2π · noise(x, y)' },
   { key: 'life', name: 'Cellular Automata', route: '/cellular-automata',
-    desc: '이웃이 셋이면 태어나고, 둘이나 셋이면 살아남습니다', eq: 'B3/S23' },
+    desc: '빈 칸은 이웃이 셋이면 태어나고, 산 칸은 이웃이 둘이나 셋이면 살아남습니다', eq: 'B3/S23' },
   { key: 'lissajous', name: 'Lissajous Figures', route: '/lissajous',
     desc: '수직인 두 진동을 합쳐 곡선을 그립니다', eq: 'x = sin(at + δ), y = sin(bt)' },
   { key: 'pendulum', name: 'Double Pendulum', route: '/double-pendulum',

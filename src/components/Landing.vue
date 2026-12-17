@@ -16,13 +16,13 @@ import HowTo from './home/HowTo.vue'
 // 처음 온 사람은 motion, home 을 한 번 본 사람은 home 에서 시작한다.
 const TITLE = { name: 'AllgoMath', desc: 'A visual playground for algorithms and math' }
 const SEEN = 'agm-home-seen'
-const AI_STEPS = ['접수', '문제 분석', '풀이 작성과 검사', '시각화'].map((label) => ({ label, state: '' }))
+const AI_STEPS = ['접수', '문제 분석', '풀이 작성과 검사', '시각화']
 
 // 소개를 다 본 사람이 이어서 볼 곳
 const MORE = [
-  { name: 'Breadth-First Search', en: true, desc: '미로에 벽을 그리고 길이 어떻게 바뀌는지 봅니다', to: '/breadth-first-search' },
-  ...AI_LABS.map((a) => ({ name: a.name, en: true, badge: '실험 중', desc: '알고리즘 문제를 붙여 넣고 풀이가 실행되는 과정을 봅니다', to: a.route })),
-  { name: '이용 방법', desc: '값 바꾸기, 단계별로 보기, 사례 실행을 먼저 해 봅니다', to: toHow() },
+  { name: 'Breadth-First Search', en: true, desc: ALL_LABS.find((a) => a.key === 'bfs').desc, to: '/breadth-first-search' },
+  ...AI_LABS.map((a) => ({ name: a.name, en: true, badge: '실험 중', desc: a.desc, to: a.route })),
+  { name: '이용 방법', desc: '값 바꾸기, 단계별로 보기, 설명과 사례', to: toHow() },
 ]
 
 const route = useRoute()
@@ -114,6 +114,26 @@ function onRow(e, i) {
 }
 const slideTo = (el) => stage.scrollTo(el.getBoundingClientRect().top + window.scrollY, TIME.scroll * 1200)
 
+/* AI Problem Lab 의 진행 막대. 화면에 보이는 동안 첫 단계부터 차오르고, 다 차면 잠시 뒤 처음부터 다시 찬다 */
+const FILL = 1.3, REST = 1.8 // 한 단계가 차는 시간과 다 찬 뒤 쉬는 시간(초)
+const aiAt = ref(stage.calm ? AI_STEPS.length : 0)
+const aiSteps = computed(() => AI_STEPS.map((label, i) => ({ label, state: i < Math.floor(aiAt.value) ? 'done' : i === Math.floor(aiAt.value) ? 'now' : '', part: aiAt.value % 1 })))
+const vFill = {
+  mounted(el) {
+    if (stage.calm) return
+    let raf = 0, t = 0, last = 0
+    const run = (now) => {
+      t = (t + Math.min(100, now - last) / 1000) % (AI_STEPS.length * FILL + REST); last = now
+      aiAt.value = Math.min(AI_STEPS.length, t / FILL)
+      raf = requestAnimationFrame(run)
+    }
+    el.fill = new IntersectionObserver(([e]) => { cancelAnimationFrame(raf); if (e.isIntersecting) { last = performance.now(); raf = requestAnimationFrame(run) } }, { threshold: 0.4 })
+    el.fill.observe(el)
+    el.halt = () => { el.fill.disconnect(); cancelAnimationFrame(raf) }
+  },
+  unmounted(el) { el.halt?.() },
+}
+
 /* 화면에 들어온 제목을 아래에서 올린다 */
 const vRise = {
   mounted(el) {
@@ -159,7 +179,7 @@ const vRise = {
       <section class="fin agm-grid-bg">
         <div class="w">
           <div>
-            <h2 v-rise class="rise"><span>알고리즘 16가지를 모두 봤습니다</span></h2>
+            <h2 v-rise class="rise" lang="en"><span>Now it’s your move.</span></h2>
             <div class="acts">
               <AppButton @click="router.push(toList(scene))">목록으로 가기</AppButton>
               <AppButton variant="ghost" @click="stage.jump(0)">처음부터 다시 보기</AppButton>
@@ -213,12 +233,12 @@ const vRise = {
       </section>
       <div ref="sheetRef" class="sheet" :style="{ '--hole': hole }">
         <div class="face agm-grid-bg"></div>
-        <section v-for="a in AI_LABS" :key="a.key" v-rise class="ai">
+        <section v-for="a in AI_LABS" :key="a.key" v-rise v-fill class="ai">
           <div>
             <div class="head"><h2 class="rise" lang="en"><span>{{ a.name }}</span></h2><span class="badge">실험 중</span></div>
             <p>{{ a.desc }}</p>
           </div>
-          <Stepper :steps="AI_STEPS" label="진행 순서" />
+          <Stepper :steps="aiSteps" label="진행 순서" />
           <AppButton :to="a.route" class="open">문제 넣어 보기</AppButton>
         </section>
         <HowTo ref="howRef" v-rise class="w" @hole="hole = $event" />
@@ -296,6 +316,8 @@ h1,h2{font-size:48px;line-height:1.25;letter-spacing:-.02em;font-weight:700;}
 .ai:hover{background:var(--bg-2);}
 .ai>div{grid-row:1/3;}
 .ai .steps{align-self:center;}
+/* 매 프레임 값을 주므로 막대의 전환을 끈다 */
+.ai .steps :deep(.bar::before){transition:none;}
 .ai .open{justify-self:end;align-self:end;}
 .ai .head{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;}
 .ai h2{font-size:36px;white-space:nowrap;}
