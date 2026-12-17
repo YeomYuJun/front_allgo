@@ -169,7 +169,7 @@ const steps = computed(() => {
   return STAGE_LABEL.map((label, i) => {
     if (S.phase === 'done' || i < at) return { label, state: 'done' }
     if (i === at && S.phase === 'ended') return { label, state: 'fail' }
-    if (i === at && S.phase === 'running') return { label, state: 'now', part: S.progress && S.progress.total ? S.progress.done / S.progress.total : 0 }
+    if (i === at && S.phase === 'running') return { label, state: 'now', part: S.progress && S.progress.total ? S.progress.done / S.progress.total : undefined }
     return { label, state: '' }
   })
 })

@@ -1,13 +1,13 @@
 <script setup>
 defineProps({
-  steps: { type: Array, required: true }, // [{label, state, part?}] state: 'done' | 'now' | 'fail' | ''. part 는 지금 단계가 진행된 만큼(0~1)
+  steps: { type: Array, required: true }, // [{label, state, part?}] state: 'done' | 'now' | 'fail' | ''. part 는 지금 단계가 진행된 만큼(0~1). 없으면 막대 대신 원이 깜박인다
   label: { type: String, default: '' }, // ol aria-label
 })
 </script>
 
 <template>
   <ol class="steps" :aria-label="label || undefined">
-    <li v-for="(s, i) in steps" :key="i" :class="s.state || undefined"
+    <li v-for="(s, i) in steps" :key="i" :class="[s.state, { wait: s.state === 'now' && s.part == null }]"
         :aria-current="s.state === 'now' ? 'step' : undefined">
       <span class="dot" aria-hidden="true"></span>
       <span class="lbl">{{ s.label }}</span>
@@ -27,9 +27,10 @@ defineProps({
 .done{color:var(--fg-dim);}
 .done .dot{background:var(--acc);border-color:var(--acc);}
 .now{color:var(--fg);font-weight:600;}
-.now .dot{border-color:var(--acc);animation:beat 1.2s infinite;}
+.now .dot{background:var(--acc);border-color:var(--acc);}
+.wait .dot{animation:beat 1.2s infinite;}
 .fail{color:var(--danger);font-weight:600;}
 .fail .dot{background:var(--danger);border-color:var(--danger);}
-@keyframes beat{50%{background:var(--acc);}}
-@media (prefers-reduced-motion:reduce){ .now .dot{animation:none;} .bar::before{transition:none;} }
+@keyframes beat{50%{background:transparent;}}
+@media (prefers-reduced-motion:reduce){ .wait .dot{animation:none;} .bar::before{transition:none;} }
 </style>
