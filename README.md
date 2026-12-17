@@ -37,10 +37,6 @@ src/
 │   ├── Fractal.vue
 │   ├── MonteCarloVisualization.vue
 │   └── BezierVisualization.vue
-├── three/               # Three.js 유틸리티
-│   ├── SceneManager.js  # 3D 씬 관리
-│   ├── MathVisualization.js
-│   └── GradientDescent.js
 ├── services/
 │   └── api.js           # Axios API 클라이언트
 ├── router/
@@ -80,12 +76,8 @@ npm run build
 
 - **Axios** (v1.8.3): REST API 통신 및 인터셉터
 
-### Three.js 씬 관리
+### Three.js
 
-`SceneManager.js`를 통한 3D 씬 초기화 및 렌더링:
-
-- Camera, Renderer, Controls 설정
-- 애니메이션 루프 관리
-- 반응형 캔버스 리사이징
+`packages/scenekit` 의 3차원 무대가 씁니다. 알고리즘 페이지의 그림은 `src/stage/` 가 그립니다.
 
 ---
