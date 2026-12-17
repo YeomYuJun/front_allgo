@@ -97,6 +97,25 @@ function sandboxBuildCheck() {
 // 시각화 패키지. 저장소 안의 packages/scenekit 를 패키지 이름으로 가져온다
 const SCENEKIT = fileURLToPath(new URL('./packages/scenekit', import.meta.url))
 
+// 로컬 AI 서버가 요구하는 비밀 헤더 값. 환경 변수가 없으면 옆 폴더 allgomath-ai 의 .env 에서 읽는다.
+// 프록시 요청에만 붙고 번들에는 들어가지 않는다. wt/ 아래의 작업 폴더에서는 한 단계 더 올라간다.
+function aiOriginSecret() {
+  if (process.env.ALLGOMATH_AI_ORIGIN_SECRET) return process.env.ALLGOMATH_AI_ORIGIN_SECRET
+  for (const rel of ['../allgomath-ai/.env', '../../allgomath-ai/.env']) {
+    const file = fileURLToPath(new URL(rel, import.meta.url))
+    if (!fs.existsSync(file)) continue
+    const value = /^ALLGOMATH_AI_ORIGIN_SECRET=(.*)$/m.exec(fs.readFileSync(file, 'utf8'))?.[1].trim().replace(/^(['"])(.*)\1$/, '$2')
+    if (value) return value
+  }
+  return ''
+}
+
+// AI 서버는 출처로 localhost:5173 만 받는다. 다른 포트의 개발 서버에서도 쓰도록 같은 값으로 보낸다
+function aiProxyHeaders() {
+  const secret = aiOriginSecret()
+  return { origin: 'http://localhost:5173', ...(secret ? { 'x-allgomath-origin-secret': secret } : {}) }
+}
+
 // https://vitejs.dev/config/
 export default defineConfig({
   plugins: [vue(), sandboxHeaders(), sandboxBuildCheck()],
@@ -105,12 +124,11 @@ export default defineConfig({
     port: 5173,
     proxy: {
       // AI Problem Lab 서버(allgomath-ai). /api 규칙보다 먼저 와야 한다.
-      // 서버가 요구하는 출처 비밀 헤더는 셸 환경 변수 ALLGOMATH_AI_ORIGIN_SECRET 에서 읽는다(VITE_ 접두어가 없어 번들에 들어가지 않는다)
       '/api/ai': {
         target: 'http://localhost:8081',
         changeOrigin: true,
         secure: false,
-        headers: process.env.ALLGOMATH_AI_ORIGIN_SECRET ? { 'x-allgomath-origin-secret': process.env.ALLGOMATH_AI_ORIGIN_SECRET } : {},
+        headers: aiProxyHeaders(),
       },
       // API 요청을 Spring Boot로 프록시
       '/api': {
