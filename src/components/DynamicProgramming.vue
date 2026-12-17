@@ -12,9 +12,9 @@ import StageSlot from './stage/StageSlot.vue'
 import { useTraceLab } from '../composables/useTraceLab.js'
 import { solve } from '../services/dpApi.js'
 import { createDpLab } from '../lib/dpLab.js'
-import { POINTS } from '../stage/stage.js'
-import { MODE } from '../stage/shaders.js'
-import { DP_VIEW, createDpPlot } from '../stage/plots/dp.js'
+import { fg } from '../lib/theme.js'
+import { fitCells } from '../stage/flat/cells.js'
+import { DP_CELL, paintDp } from '../stage/flat/dp.js'
 import APP_CARDS from '../content/applications/dp.js'
 import { LABS } from '../content/labs.js'
 
@@ -29,34 +29,33 @@ const stageRef = ref(null)
 const size = ref(6)
 const mode = ref('max')
 
-const plot = createDpPlot(POINTS)
-let hover = null, cursor = null
+let at = null, hover = -1, cursor = -1 // at 은 칸의 자리
 const focused = () => document.activeElement === stageRef.value?.surface
+const pick = (x, y) => (x === null || page.opening ? -1 : at?.at(x, y) ?? -1)
 
 const page = useTraceLab(stageRef, {
   key: 'dp', speed: 4, send: solve, createLab: createDpLab,
-  build(l) { plot.setTable(l.table); plot.update(0, true, l.view); return plot.data },
-  frame(dt, calm, l) { if (plot.update(dt, calm, l.view)) page.patch(plot.data); return 1.7 },
   marks: (l) => l.view,
-  ink(c, pr, marks) {
-    plot.ink(c, pr, marks)
-    if (hover) plot.outline(c, pr, hover, 1.5)
-    if (cursor && focused()) plot.outline(c, pr, cursor, 2.5)
+  paint(c, w, h, marks) {
+    const { table } = page.lab
+    at = fitCells(table.n, table.n, w, h, window.devicePixelRatio || 1, DP_CELL)
+    paintDp(c, at, table, marks)
+    if (hover >= 0) at.outline(c, hover, fg(), 2)
+    if (cursor >= 0 && focused()) at.outline(c, cursor, fg(), 3)
   },
   stage: {
-    mode: MODE.order, view: () => DP_VIEW, wide: 1.3,
-    inkKey: () => [hover, focused() && cursor],
-    press(x, y, pr) { const at = !page.opening && plot.pick(x, y, pr); cursor = null; if (at) page.lab.bump(...at) },
-    hover(x, y, pr) { hover = x === null || page.opening ? null : plot.pick(x, y, pr) },
+    inkKey: () => [hover, focused() ? cursor : -1],
+    press(x, y) { const u = pick(x, y); cursor = -1; if (u >= 0) page.lab.bump(Math.floor(u / size.value), u % size.value) },
+    hover(x, y) { hover = pick(x, y) },
     key(e) {
       const move = MOVES[e.key]
       if (!move && e.code !== 'Space') return false
       // 같은 키를 쓰는 페이지 단축키(재생, 다음 단계)가 함께 눌리지 않게 한다
       e.stopPropagation()
       if (page.opening) return true
-      const last = size.value - 1, [r, c] = cursor || [0, 0], to = (v, d) => Math.max(0, Math.min(last, v + d))
-      hover = null
-      cursor = move ? [to(r, move[0]), to(c, move[1])] : [r, c]
+      const n = size.value, u = Math.max(0, cursor), r = Math.floor(u / n), c = u % n, to = (v, d) => Math.max(0, Math.min(n - 1, v + d))
+      hover = -1
+      cursor = move ? to(r, move[0]) * n + to(c, move[1]) : u
       if (!move) page.lab.bump(r, c)
       return true
     },
@@ -65,7 +64,7 @@ const page = useTraceLab(stageRef, {
 const { lab, runner, stat, speed, slow, failed, ran, open, setSpeed, toTop } = page
 const { dirty } = runner
 
-function setSize(v) { size.value = v; hover = cursor = null; lab.setSize(v) }
+function setSize(v) { size.value = v; hover = cursor = -1; lab.setSize(v) }
 function setMode(v) { mode.value = v; lab.setMode(v) }
 function applyPreset(p) {
   setSpeed(p.speed)
@@ -99,7 +98,7 @@ const status = computed(() => {
 <template>
   <AlgorithmLayout :title="content.heading" :subtitle="content.subtitle">
     <template #stage>
-      <StageSlot ref="stageRef" :eq="eq" :domain="`${size} × ${size} 표`" hint="칸을 누르면 값이 1씩 커지고, 9 다음은 1입니다"
+      <StageSlot ref="stageRef" flat :eq="eq" :domain="`${size} × ${size} 표`" hint="칸을 누르면 값이 1씩 커지고, 9 다음은 1입니다"
         :reads="reads" :status="status" :tone="failed ? 'danger' : ''" label="값을 채우는 표. 방향키로 칸을 옮기고 Space로 값을 올립니다" />
       <StageBar more-label="표 설정">
         <template #pick><SegControl :model-value="mode" :options="MODES" label="고르는 값" @update:model-value="setMode" /></template>

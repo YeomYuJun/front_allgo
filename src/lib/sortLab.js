@@ -1,11 +1,9 @@
-// Sorting 의 값과 재생 상태. 그리기는 stage/plots/sorting.js, 정렬은 백엔드가 한다.
-const RATE = 5 // 속도 1 이 1초에 나아가는 단계 수
-
+// Sorting 의 값과 재생 상태. 그리기는 stage/flat/sorting.js, 정렬은 백엔드가 한다.
 export function createSortLab({ onStat, onEdit } = {}) {
-  const st = { speed: 10, algorithm: 'bubble' }
+  const st = { speed: 4, algorithm: 'bubble' }
   let base = [], cur = []
   let events = [], head = 0, done = 0, phase = 'idle', playing = false, version = 0
-  let locked = new Set(), pivot = -1, hot = [], now = null
+  let locked = new Set(), pivot = -1, hot = [], now = null, was = null // was 는 새 값을 쓰기 전의 값
   let comparisons = 0, swaps = 0, writes = 0
 
   function rewind() {
@@ -13,16 +11,17 @@ export function createSortLab({ onStat, onEdit } = {}) {
     locked = new Set()
     pivot = -1
     hot = []
-    now = null
+    now = was = null
     head = done = comparisons = swaps = writes = 0
     phase = 'idle'
   }
   function apply(e) {
     const { type, a, b } = e
     now = e
+    hot = []
     if (type === 'compare') { comparisons++; hot = [a, b] }
     else if (type === 'swap') { swaps++; hot = [a, b]; [cur[a], cur[b]] = [cur[b], cur[a]] }
-    else if (type === 'write') { writes++; hot = [a]; cur[a] = b }
+    else if (type === 'write') { writes++; hot = [a]; was = cur[a]; cur[a] = b }
     else if (type === 'pivot') pivot = a
     else if (type === 'lock') { locked.add(a); if (pivot === a) pivot = -1 }
   }
@@ -35,8 +34,7 @@ export function createSortLab({ onStat, onEdit } = {}) {
 
   return {
     get version() { return version },
-    get values() { return base },
-    get view() { return { cur, locked, pivot, hot, kind: now?.type, phase } },
+    get view() { return { cur, most: Math.max(1, ...base.map(Math.abs)), locked, pivot, hot, now, was, phase, step: done } },
     getState: () => ({ algorithm: st.algorithm, values: base }),
     setTrace(t) { events = t.events; playing = false; rewind(); version++; emit() },
     setData(values) { base = values; clearTrace(); version++; onEdit?.() },
@@ -45,7 +43,8 @@ export function createSortLab({ onStat, onEdit } = {}) {
     tick(dt, calm) {
       if (!playing || !events.length) return
       phase = 'run'
-      head = calm ? events.length : Math.min(events.length, head + dt * st.speed * RATE)
+      // 속도는 1초에 나아가는 단계 수다
+      head = calm ? events.length : Math.min(events.length, head + dt * st.speed)
       advance()
       emit()
     },

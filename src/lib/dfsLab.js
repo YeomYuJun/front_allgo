@@ -1,10 +1,8 @@
-// DFS 의 미로와 재생 상태. 그리기는 stage/plots/dfs.js, 탐색은 백엔드가 한다.
+// DFS 의 미로와 재생 상태. 그리기는 stage/flat/dfs.js, 탐색은 백엔드가 한다.
 import { createMaze } from './mazeLab.js'
 
-const RATE = 10 // 속도 1 이 1초에 나아가는 단계 수
-
 export function createDfsLab({ onStat, onEdit } = {}) {
-  const st = { speed: 8 }
+  const st = { speed: 10 }
   const maze = createMaze(24)
   let events = [], path = [], found = false
   let marks = [{ depth: 0, visited: 0, cell: -1, back: false }] // 단계마다의 깊이, 들른 칸 수, 지금 칸
@@ -30,11 +28,11 @@ export function createDfsLab({ onStat, onEdit } = {}) {
   return {
     get version() { return version },
     get maze() { return maze.state },
-    get trace() { return { events, path } },
-    get view() { return { head, phase, cell: marks[Math.floor(head)].cell } },
+    get trace() { return { events, found, deepest: Math.max(1, ...marks.map((m) => m.depth)) } },
+    get view() { return { head: Math.floor(head), phase } },
     getState: () => ({ ...maze.state }),
 
-    // preserve 는 실행한 뒤에 미로를 고친 경우다. 재생 중이면 자리를 지키고 아니면 결과를 바로 보인다
+    // preserve 는 실행한 뒤에 미로를 고친 경우다. 탐색 도중이면(멈춤 포함) 자리를 지키고 아니면 결과를 바로 보인다
     setTrace(t, preserve = false) {
       load(t.events)
       path = t.path
@@ -49,7 +47,7 @@ export function createDfsLab({ onStat, onEdit } = {}) {
     tick(dt, calm) {
       if (!playing || !events.length) return
       phase = 'search'
-      head = calm ? events.length : Math.min(events.length, head + dt * st.speed * RATE)
+      head = calm ? events.length : Math.min(events.length, head + dt * st.speed) // 속도는 1초에 나아가는 단계 수다
       if (head >= events.length) finish()
       emit()
     },

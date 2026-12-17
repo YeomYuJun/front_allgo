@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { fitCells, mix } from '../flat/cells.js'
+import { fitLanes, pickTask } from '../flat/greedy.js'
 import { pointsFrom } from '../flat/picture.js'
 
 describe('flat cells', () => {
@@ -21,6 +22,16 @@ describe('flat cells', () => {
   })
 
   it('mixes colors', () => expect(mix('#000000', '#ffffff', 0.5)).toBe('rgb(128 128 128)'))
+})
+
+it('a task bar is held by its middle or by either end', () => {
+  const at = fitLanes(2, 1200, 784, 1.5), plan = { tasks: [{ s: 10, e: 40 }, { s: 50, e: 60 }], lanes: [1, 0] }
+  const y = (row) => at.y0 + (row + 0.5) * at.step, grab = (t, row) => pickTask(at, at.x(t), y(row), plan)
+  expect(grab(25, 1)).toEqual({ i: 0, part: 'm' })
+  expect(grab(10, 1)).toEqual({ i: 0, part: 's' })
+  expect(grab(60, 0)).toEqual({ i: 1, part: 'e' })
+  expect(grab(25, 0)).toBe(null)
+  expect(at.time(at.x(37))).toBeCloseTo(37, 0)
 })
 
 it('without a 2D canvas every point is hidden', () => {

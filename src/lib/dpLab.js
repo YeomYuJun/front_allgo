@@ -1,4 +1,4 @@
-// DP 의 격자와 재생 상태. 그리기는 stage/plots/dp.js, 표 채우기는 백엔드가 한다.
+// DP 의 격자와 재생 상태. 그리기는 stage/flat/dp.js, 표 채우기는 백엔드가 한다.
 import { cycleValue, randomGrid } from './dpGrid.js'
 
 export function createDpLab({ onStat, onEdit } = {}) {

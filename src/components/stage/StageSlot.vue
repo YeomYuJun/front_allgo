@@ -51,6 +51,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%;}
 .tr{right:24px;top:16px;display:grid;justify-items:end;gap:4px;font-size:14px;color:var(--fg-mute);}
 @media (min-width:1064px){ .flat .tr{display:flex;flex-direction:row-reverse;gap:24px;} }
 .dom{font-variant-numeric:tabular-nums;}
+.tr span:empty{display:none;}
 .bottom{left:24px;right:24px;bottom:16px;display:flex;align-items:flex-end;justify-content:space-between;gap:24px;}
 .status{font-size:14px;color:var(--fg-dim);text-align:right;}
 .status.warn{color:var(--warn);}

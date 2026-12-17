@@ -26,7 +26,18 @@ export function createFourierPlot(N) {
     const x = ((u / TAU) % 1 + 1) % 1 * Q, i = Math.floor(x), row = table[count]
     return row[i] + (row[Math.min(Q, i + 1)] - row[i]) * (x - i)
   }
-  const sum = (u) => harmonics.reduce((s, { n, a }) => s + a * Math.sin(n * u), 0)
+  // 앞쪽 파형에서 길이의 비율(0~1)을 가로 자리로 바꾸는 함수. 가파른 곳에도 점이 같은 간격으로 놓인다
+  function byLength() {
+    const cum = new Float32Array(Q + 1)
+    for (let i = 1; i <= Q; i++) cum[i] = cum[i - 1] + Math.hypot(W / Q, (look(i / Q * 2 * TAU) - look((i - 1) / Q * 2 * TAU)) * A)
+    return (v) => {
+      const d = v * cum[Q]
+      let a = 0, b = Q
+      while (b - a > 1) { const m = (a + b) >> 1; if (cum[m] <= d) a = m; else b = m }
+      return (a + (d - cum[a]) / (cum[b] - cum[a])) / Q
+    }
+  }
+  const sum = (u) =>harmonics.reduce((s, { n, a }) => s + a * Math.sin(n * u), 0)
 
   return {
     sum,
@@ -61,15 +72,17 @@ export function createFourierPlot(N) {
       return out
     },
 
-    build({ target = true, circles = true, t = 0 } = {}) {
+    /* even 이면 앞쪽 파형의 점을 길이로 고르게 나눈다 */
+    build({ target = true, circles = true, t = 0, even = false } = {}) {
       const n = harmonics.length, at = (u, y, z) => [X0 + u * W, y * A, z], L = Math.max(1, n - 1)
       const parts = [{ w: 7, f: () => [CX, 0, ZF, 0, 0] }]
       for (let k = 1; k < n; k++) parts.push({ w: 75 / L, f: (j, m) => {
         const u = (j + 0.5) / m, y = look(u * 2 * TAU, k)
         return [...at(u, y, ZF - (n - k) * Math.min(0.16, 2.2 / n)), 0.17 + 0.34 * (k / n) + 0.16 * Math.abs(y), u * 0.6 + k * 0.012]
       } })
+      const place = even ? byLength() : (u) => u
       parts.push({ w: n > 1 ? 11 : 80, f: (j, m) => {
-        const u = Math.floor(j / 4) / (m / 4), a = j % 4 / 4 * TAU, q = at(u, look(u * 2 * TAU), ZF)
+        const u = place(Math.floor(j / 4) / (m / 4)), a = j % 4 / 4 * TAU, q = at(u, look(u * 2 * TAU), ZF)
         return [q[0] + Math.cos(a) * 0.004, q[1] + Math.sin(a) * 0.006, q[2], 0.78, u * 0.6]
       } })
       if (target) parts.push({ w: 7, f: (j, m) => {

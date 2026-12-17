@@ -7,16 +7,20 @@ export function mix(a, b, t) {
   return `rgb(${p.map((v, i) => Math.round(v + (q[i] - v) * t)).join(' ')})`
 }
 
+export const SEEN ='#1a575c' // 점 그림의 어두운 쪽 색과 같다
+/* 지나온 칸의 색. t 는 0~1 이고 클수록 강조색에 가깝다. 1 까지는 흰 숫자가 4.5:1 로 읽힌다 */
+export const seenTone = (acc, t) => mix(SEEN, acc, 0.04 + 0.18 * t)
+
 /* 무대에 겹친 글자가 쓰는 위, 아래, 옆의 여백. StageSlot 의 flat 배치와 짝이다 */
 export function textRoom(w) {
   if (w < 800) return [44, 104, 8]
   return w < 1000 ? [76, 76, 24] : [52, 76, 24]
 }
 
-/* 무대 w x h 에 cols x rows 칸을 놓는다 */
-export function fitCells(cols, rows, w, h, dpr = 1) {
+/* 무대 w x h 에 cols x rows 칸을 놓는다. 칸의 크기는 most 를 넘지 않는다 */
+export function fitCells(cols, rows, w, h, dpr = 1, most = Infinity) {
   const [top, bottom, side] = textRoom(w), snap = (v) => Math.round(v * dpr) / dpr
-  const k = Math.max(1, Math.floor(Math.min((w - side * 2) / cols, (h - top - bottom) / rows) * dpr)) / dpr
+  const k = Math.max(1, Math.floor(Math.min(most, (w - side * 2) / cols, (h - top - bottom) / rows) * dpr)) / dpr
   const gap = Math.max(1, Math.round(k * 0.05 * dpr)) / dpr
   const x0 = snap((w - k * cols) / 2), y0 = snap(top + (h - top - bottom - k * rows) / 2)
   const left = (u) => x0 + u % cols * k, up = (u) => y0 + Math.floor(u / cols) * k

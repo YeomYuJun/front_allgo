@@ -13,10 +13,9 @@ import { useLabHotkeys } from '../composables/useLabHotkeys.js'
 import { useLabStage } from '../composables/useLabStage.js'
 import { compute } from '../services/bezierApi.js'
 import { PRESETS, curveLength } from '../lib/bezier.js'
-import { POINTS, stage } from '../stage/stage.js'
-import { MODE } from '../stage/shaders.js'
+import { stage } from '../stage/stage.js'
 import { clamp } from '../stage/points.js'
-import { createBezierPlot } from '../stage/plots/bezier.js'
+import { createBezierPicture } from '../stage/flat/bezier.js'
 import APP_CARDS from '../content/applications/bezier.js'
 import { LABS } from '../content/labs.js'
 
@@ -36,35 +35,31 @@ const showPoly = ref(true)
 const showCast = ref(true)
 const points = ref(PRESETS[3])
 const picked = ref(-1) // 마지막으로 잡은 제어점
-const result = shallowRef(null) // { curve, degree, points }. points 는 요청할 때의 제어점
+const result = shallowRef(null) // 응답 { curve, degree }
 const slow = ref(false)
 const failed = ref(false)
 
 /* ---- 그림 ---- */
-const picture = createBezierPlot(POINTS)
-let fontOn = false, time = 0, dirty = false, held = -1
-const shows = () => ({ poly: showPoly.value, cast: showCast.value })
+const picture = createBezierPicture()
+let fontOn = false, time = 0, held = -1, version = 0, entered = false
 
 const plot = useLabStage(stageRef, {
   lab: 'bezier',
-  mode: MODE.order,
-  get wide() { return picture.wide },
-  view: () => [0, 0.02, 1, 0, 0, 1],
   tick(dt) {
-    if (stage.state.docked && picture.fit(...stage.size(), window.devicePixelRatio)) draw(false)
     if (animate.value) { time += dt * 1.2; t.value = (Math.sin(time * 0.6) + 1) / 2 }
-    if (dirty) { dirty = false; plot.patch(picture.live(points.value, t.value, shows())) }
-    return t.value
+    return null
   },
-  inkKey: () => [fontOn, t.value, points.value, showCast.value, picked.value],
-  ink: (c, pr) => picture.ink(c, pr, points.value, t.value, { cast: showCast.value, picked: picked.value }),
-  down(x, y, pr) {
-    held = picture.pick(points.value, x, y, pr)
+  inkKey: () => [fontOn, version, t.value, points.value, showPoly.value, showCast.value, picked.value],
+  paint: (c, w, h) => picture.paint(c, w, h, {
+    curve: result.value?.curve, points: points.value, t: t.value, poly: showPoly.value, cast: showCast.value, picked: picked.value,
+  }),
+  down(x, y) {
+    held = picture.pick(points.value, x, y)
     if (held >= 0) picked.value = held
   },
-  drag(x, y, pr) { if (held >= 0) move(held, picture.toPoint(x, y, pr)) },
-  hover(x, y, pr) {
-    const on = x !== null && picture.pick(points.value, x, y, pr) >= 0
+  drag(x, y) { if (held >= 0) move(held, picture.toPoint(x, y)) },
+  hover(x, y) {
+    const on = x !== null && picture.pick(points.value, x, y) >= 0
     stageRef.value.surface.style.cursor = on ? '' : 'default'
   },
   // 숫자로 제어점을 고르고 방향키로 옮긴다. Shift 를 함께 누르면 다섯 배로 움직인다
@@ -78,45 +73,34 @@ const plot = useLabStage(stageRef, {
     move(i, [clamp(p[0] + d[0] * k), clamp(p[1] + d[1] * k)])
     return true
   },
-  restore: () => draw(false),
 })
 function move(i, p) { points.value = points.value.map((q, k) => (k === i ? p : q)) }
-function draw(morph) {
-  const r = result.value
-  if (!r) return
-  dirty = false
-  plot.redraw(picture.build(r.curve, r.points, points.value, t.value, shows()), morph)
-}
 
 /* ---- 응답 ---- */
-let busy = false, again = false, morphNext = true, slowTimer = null, gone = false
+let busy = false, again = false, slowTimer = null, gone = false
 
 // 한 번에 하나만 요청하고, 기다리는 동안 값이 또 바뀌면 끝난 뒤 마지막 값으로 한 번 더 요청한다
 async function load() {
   if (busy) { again = true; return }
   busy = true
   if (!slowTimer) slowTimer = setTimeout(() => { slow.value = true }, 400)
-  const sent = points.value, morph = morphNext
-  morphNext = false
   try {
-    const r = await compute({ controlPoints: sent, samples: SAMPLES }, { quiet: true })
+    const r = await compute({ controlPoints: points.value, samples: SAMPLES }, { quiet: true })
     if (gone) return
-    result.value = { curve: r.curve, degree: r.degree, points: sent }
+    result.value = { curve: r.curve, degree: r.degree }
+    version++
     failed.value = false
-    draw(morph)
   } catch (e) {
     console.error('Bezier compute failed:', e)
     failed.value = true
-    morphNext = morphNext || morph
   } finally {
     busy = false
+    // 곡선을 받지 못해도 제어점과 작도선은 보인다
+    if (!entered && !gone) { entered = true; plot.enter() }
     if (again && !gone) { again = false; load() } else { clearTimeout(slowTimer); slowTimer = null; slow.value = false }
   }
 }
-watch(points, () => { dirty = true; load() })
-watch(t, () => { dirty = true })
-watch(showPoly, () => { dirty = true })
-watch(showCast, () => draw(false))
+watch(points, load)
 
 onMounted(() => {
   load()
@@ -128,7 +112,7 @@ onMounted(() => {
 onBeforeUnmount(() => { gone = true; clearTimeout(slowTimer) })
 
 /* ---- 조작 ---- */
-function place(d) { morphNext = true; picked.value = held = -1; points.value = PRESETS[d].map((p) => [...p]) }
+function place(d) { picked.value = held = -1; points.value = PRESETS[d].map((p) => [...p]) }
 function setDegree(d) { degree.value = d; place(d) }
 function setT(v) { t.value = v; animate.value = false }
 function play(on) {
@@ -168,7 +152,7 @@ const tFmt = (v) => v.toFixed(2)
 <template>
   <AlgorithmLayout :title="content.heading" :subtitle="content.subtitle">
     <template #stage>
-      <StageSlot ref="stageRef" eq="B(t) = Σ b<sub>i,n</sub>(t) P<sub>i</sub>" domain="t = 0 ~ 1" hint="제어점을 끌면 곡선이 바뀝니다" :reads="reads" :status="status" :tone="tone"
+      <StageSlot ref="stageRef" flat eq="B(t) = Σ b<sub>i,n</sub>(t) P<sub>i</sub>" domain="t = 0 ~ 1" hint="제어점을 끌면 곡선이 바뀝니다" :reads="reads" :status="status" :tone="tone"
         :label="`제어점 ${points.length}개로 만든 베지어 곡선. 숫자 1~${points.length} 로 제어점을 고르고 방향키로 옮깁니다`" />
       <StageBar>
         <template #pick><SegControl :model-value="degree" :options="DEGREES" label="차수" @update:model-value="setDegree" /></template>

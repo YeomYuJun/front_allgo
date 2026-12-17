@@ -12,8 +12,7 @@ import StageSlot from './stage/StageSlot.vue'
 import { useMazeLab } from '../composables/useMazeLab.js'
 import { search } from '../services/dfsApi.js'
 import { createDfsLab } from '../lib/dfsLab.js'
-import { MODE } from '../stage/shaders.js'
-import { DFS_VIEW, createDfsPlot } from '../stage/plots/dfs.js'
+import { paintDfs } from '../stage/flat/dfs.js'
 import APP_CARDS from '../content/applications/dfs.js'
 import { LABS } from '../content/labs.js'
 
@@ -27,14 +26,10 @@ const TOOLS = [
 
 const stageRef = ref(null)
 
-let tail = 0 // 찾은 길이 그려진 만큼
 const { lab, runner, stat, tool, speed, size, slow, failed, ran, open, setSpeed, setSize, toTop } = useMazeLab(stageRef, {
-  key: 'dfs', mode: MODE.backtrack, view: DFS_VIEW, createLab: createDfsLab, createPlot: createDfsPlot, send: search,
-  progress(dt, { view: { head, phase } }, plot) {
-    tail = phase === 'done' ? Math.min(1, tail + dt * 1.3) : 0
-    return plot.progress(head, tail)
-  },
-  marks: ({ view: { phase, cell } }) => ({ cell: phase === 'search' ? cell : -1 }),
+  key: 'dfs', createLab: createDfsLab, send: search, speed: 10,
+  marks: (l) => l.view,
+  paint: (c, at, { maze, trace }, marks) => paintDfs(c, at, maze, trace, marks),
 })
 const { dirty } = runner
 
@@ -75,13 +70,13 @@ const widthFmt = (v) => `${v}칸`
 <template>
   <AlgorithmLayout :title="content.heading" :subtitle="content.subtitle">
     <template #stage>
-      <StageSlot ref="stageRef" draws :domain="domain" hint="끌면 벽이 그려집니다. 시작이나 도착을 고르면 시작점과 도착점을 옮길 수 있습니다"
+      <StageSlot ref="stageRef" draws flat :domain="domain" hint="끌면 벽이 그려집니다. 시작이나 도착을 고르면 시작점과 도착점을 옮길 수 있습니다"
         :reads="reads" :status="status" :tone="tone" label="미로와 깊이 우선 탐색. 방향키로 칸을 옮기고 Space로 벽을 그리거나 지웁니다" />
       <StageBar more-label="미로 설정">
         <template #pick><SegControl v-model="tool" :options="TOOLS" label="끌 때 하는 일" /></template>
         <template #acts><AppButton @click="runner.run">{{ failed ? '다시 시도' : '탐색 실행' }}</AppButton></template>
         <template #fields>
-          <Transport inline toggle :playing="stat.playing" :speed="speed" :speed-min="1" :speed-max="30"
+          <Transport inline toggle :playing="stat.playing" :speed="speed" :speed-min="1" :speed-max="60"
             @play="runner.play" @pause="runner.pause" @step="runner.step" @reset="runner.reset" @update:speed="setSpeed" />
         </template>
         <template #more>

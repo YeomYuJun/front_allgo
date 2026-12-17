@@ -1,10 +1,9 @@
 import { describe, it, expect } from 'vitest'
 import { polyline, smooth } from '../plots/polyline.js'
 import { createTransformPlot } from '../plots/fouriertransform.js'
-import { createBezierPlot } from '../plots/bezier.js'
+import { createFourierPlot } from '../plots/fourier.js'
 import { createLissajousPlot } from '../plots/lissajous.js'
 import { createPendulumPlot } from '../plots/pendulum.js'
-import { PRESETS } from '../../lib/bezier.js'
 import { firstComps } from '../../lib/fourierLab.js'
 
 const N = 4000
@@ -41,22 +40,11 @@ describe('curve pictures', () => {
     expect([...p.live(3, true)]).toEqual([...a.slice(0, p.live(3, true).length)])
   })
 
-  it('bezier hides the polygon and the construction separately', () => {
-    const p = createBezierPlot(N), lit = (a) => { let n = 0; for (let i = 3; i < a.length; i += 5) if (a[i] > 0) n++; return n }
-    const all = lit(p.live(PRESETS[3], 0.5, { poly: true, cast: true }))
-    const poly = lit(p.live(PRESETS[3], 0.5, { poly: true, cast: false })), cast = lit(p.live(PRESETS[3], 0.5, { poly: false, cast: true }))
-    expect(poly).toBeGreaterThan(0)
-    expect(cast).toBeGreaterThan(0)
-    expect(poly + cast).toBe(all)
-    for (const d of [2, 3, 4]) expect(finite(p.build(PRESETS[d], PRESETS[d], PRESETS[d], 0.5, { poly: true, cast: true }))).toBe(true)
-  })
-
-  it('bezier turns a screen position back into a control point', () => {
-    const p = createBezierPlot(N), pr = ([x, y]) => [600 + x * 290, 270 - y * 290]
-    const [x, y] = p.toPoint(600, 270 - 0.06 * 290, pr)
-    expect(x).toBeCloseTo(0.5, 6)
-    expect(y).toBeCloseTo(0.5, 6)
-    expect(p.toPoint(-999, 9999, pr)).toEqual([0, 1])
+  it('fourier series spreads the front wave by length only when asked', () => {
+    const p = createFourierPlot(N)
+    p.set([{ n: 1, a: 1.27 }, { n: 3, a: 0.42 }, { n: 5, a: 0.25 }], 'square')
+    expect([...p.build({ t: 2, even: false })]).toEqual([...p.build({ t: 2 })])
+    expect(finite(p.build({ t: 2, even: true }))).toBe(true)
   })
 
   it('trails accept empty and single-point lists', () => {

@@ -3,7 +3,7 @@ import { bg, cell, fg, wall } from '../../lib/theme.js'
 import { tag } from '../points.js'
 
 const NUMBER_MIN = 22 // 칸이 이보다 작으면 숫자를 쓰지 않는다
-const NAME_MIN = 30 // 칸이 이보다 작으면 시작과 도착의 이름을 칸 위에 쓴다
+const NAME_MIN = 25// 칸이 이보다 작으면 시작과 도착의 이름을 칸 위에 쓴다
 
 /* 이어진 벽은 틈 없이 한 덩어리로 칠한다 */
 function paintWalls(c, at, { cols, walls }) {
@@ -43,19 +43,21 @@ function paintLine(c, at, cells, upto, color, width) {
  * @param {number[]} p.path  찾은 길
  * @param {number} p.grown  길이 그려진 만큼(칸 단위)
  * @param {boolean} p.reached  도착점까지 이어졌는가
+ * @param {number} [p.now]  길 위에 덮어 칠할 지금 칸
  */
-export function paintMaze(c, at, { maze, acc, marks, path, grown, reached }) {
+export function paintMaze(c, at, { maze, acc, marks, path, grown, reached, now = -1 }) {
   const { walls, start, goal } = maze, empty = cell(), size = Math.max(13, Math.min(18, Math.round(at.k * 0.34)))
   for (let u = 0; u < walls.length; u++) if (!walls[u]) at.fill(c, u, marks.get(u)?.color || empty)
   paintWalls(c, at, maze)
   if (at.k >= NUMBER_MIN) for (const [u, m] of marks) if (m.text && !walls[u]) at.text(c, u, m.text, m.dark ? bg() : fg(), size)
   paintLine(c, at, path, grown, acc, Math.max(3, Math.min(14, at.k * 0.26)))
+  if (now >= 0) at.fill(c, now, fg())
 
   at.fill(c, start, acc)
   if (reached) at.fill(c, goal, acc)
   else { at.fill(c, goal, bg()); at.outline(c, goal, acc, at.k < NAME_MIN ? 2 : 3) }
   for (const [u, name, dark] of [[start, '시작', true], [goal, '도착', reached]]) {
-    if (at.k >= NAME_MIN) at.text(c, u, name, dark ? bg() : fg(), Math.max(14, Math.min(18, Math.round(at.k * 0.3))))
+    if (at.k >= NAME_MIN) at.text(c, u, name, dark ? bg() : fg(), Math.max(13, Math.min(18, Math.round(at.k * 0.34))))
     else { const [x] = at.mid(u); tag(c, name, x, at.up(u) - 10, 'center') }
   }
 }

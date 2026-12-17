@@ -23,7 +23,7 @@ const KEY_TURN = { ArrowLeft: [-0.12, 0], ArrowRight: [0.12, 0], ArrowUp: [0, 0.
  * @param {(ctx:CanvasRenderingContext2D, pr:Function) => void} [plot.ink]  겹치는 글자와 표시. pr 은 무대 좌표를 px 로 바꾼다
  * @param {() => any} [plot.inkKey]  점 그림은 그대로인데 겹친 표시만 바뀌었는지 알리는 값
  * @param {(x:number, y:number, pr:Function) => void} [plot.press]  끌지 않고 눌렀다 뗌
- * @param {Function} [plot.down]  누른 순간. plot.drag 는 끄는 동안, plot.hover 는 가리키는 동안(벗어나면 null)
+ * @param {Function} [plot.down]  누른 순간. plot.drag 는 끄는 동안, plot.up 은 뗀 순간, plot.hover 는 가리키는 동안(벗어나면 null)
  * @param {(e:KeyboardEvent) => boolean} [plot.key]  무대에 초점이 있을 때의 키. true 를 돌려주면 처리한 것으로 본다
  * @param {(ctx:CanvasRenderingContext2D, w:number, h:number) => void} [plot.paint]  정면 그림. 무대를 덮는 2D 캔버스에 전부 그린다.
  *   점 그림은 들어오고 나갈 때만 보이고 mode, view, ink 는 쓰지 않는다. 처음 그릴 것이 생기면 enter 를 부르고, 바뀐 것은 inkKey 로 알린다
@@ -141,8 +141,10 @@ export function useLabStage(slotRef, plot) {
     plot.hover?.(...xy(e), pr)
   }
   function onUp(e) {
-    if (grab && e.type === 'pointerup' && grab.far < 5) plot.press?.(...xy(e), pr)
+    if (!grab) return
+    if (e.type === 'pointerup' && grab.far < 5) plot.press?.(...xy(e), pr)
     grab = null
+    plot.up?.()
   }
   const onLeave = () => plot.hover?.(null)
   function onKey(e) {

@@ -14,10 +14,7 @@ import { useLabStage } from '../composables/useLabStage.js'
 import { useSimulation } from '../composables/useSimulation.js'
 import { simulate } from '../services/automataApi.js'
 import { createEmpty, randomGrid, countPopulation, placeGlider } from '../lib/lifeGrid.js'
-import { POINTS } from '../stage/stage.js'
-import { MODE } from '../stage/shaders.js'
-import { automataView, createAutomataPlot } from '../stage/plots/automata.js'
-import { planeFromScreen } from '../stage/plots/plane.js'
+import { createAutomataBoard } from '../stage/flat/automata.js'
 import APP_CARDS from '../content/applications/automata.js'
 import { LABS } from '../content/labs.js'
 
@@ -48,24 +45,30 @@ const slow = ref(false)
 const failed = ref(false)
 
 /* ---- 그림 ---- */
-const board = createAutomataPlot(POINTS, GRID, GRID)
-let dirty = false, drawing = false, byKey = false
+const board = createAutomataBoard(GRID, GRID)
+let last = null, byKey = false
 const plot = useLabStage(stageRef, {
   lab: 'life',
-  mode: MODE.order,
-  wide: 0.01, // 크기는 automataView 가 무대에 맞춘다
-  view: automataView,
-  tick() {
-    if (dirty) { dirty = false; plot.patch(board.paint()) }
-    return 9
+  inkKey: () => [board.version, cursor.value],
+  paint: (c, w, h) => board.paint(c, w, h, cursor.value),
+  down(x, y) {
+    const at = board.pick(x, y)
+    byKey = false
+    last = at && [x, y]
+    if (at) paintCell(at, true)
   },
-  inkKey: () => [cursor.value?.row, cursor.value?.col],
-  ink: (c, pr) => board.ink(c, pr, cursor.value),
-  down(x, y, pr) { drawing = byKey = false; const at = cellAt(x, y, pr); if (at) { drawing = true; paintCell(at, true) } },
-  drag(x, y, pr) { const at = drawing && cellAt(x, y, pr); if (at) paintCell(at, false) },
-  hover(x, y, pr) { if (x !== null) cursor.value = cellAt(x, y, pr); else if (!byKey) cursor.value = null },
+  // 빨리 끌어도 지나간 칸이 빠지지 않게 사이를 나눠 칠한다
+  drag(x, y) {
+    if (!last) return
+    const n = Math.max(1, Math.ceil(Math.hypot(x - last[0], y - last[1]) / 4))
+    for (let i = 1; i <= n; i++) {
+      const at = board.pick(last[0] + (x - last[0]) * i / n, last[1] + (y - last[1]) * i / n)
+      if (at && !sim.current[at.row][at.col]) paintCell(at, false)
+    }
+    last = [x, y]
+  },
+  hover(x, y) { if (x !== null) cursor.value = board.pick(x, y); else if (!byKey) cursor.value = null },
   key: onStageKey,
-  restore: () => plot.redraw(board.paint(), false),
 })
 
 /* ---- 세대 ---- */
@@ -87,7 +90,6 @@ const sim = useSimulation({
   onStep(grid) {
     if (sim.count.value) board.next(grid); else board.set(grid)
     population.value = countPopulation(grid)
-    dirty = true
   },
   batch: BATCH,
   initialSpeed: 10,
@@ -150,11 +152,6 @@ function toggleRule(list, n) {
 const RULE_ROWS = [{ label: '태어남(B)', list: birth }, { label: '살아남음(S)', list: survive }]
 
 /* ---- 칸 그리기 ---- */
-function cellAt(x, y, pr) {
-  const [u, v] = planeFromScreen(pr, board.at)(x, y)
-  if (u < 0 || u >= 1 || v < 0 || v >= 1) return null
-  return { row: Math.floor(v * GRID), col: Math.floor(u * GRID) }
-}
 function paintCell({ row, col }, toggle) {
   const g = sim.current
   if (!g) return
@@ -163,7 +160,6 @@ function paintCell({ row, col }, toggle) {
   sim.count.value = 0
   sim.invalidate()
   population.value = countPopulation(g)
-  dirty = true
 }
 
 // 방향키로 칸을 고르고 Space 로 켜거나 끈다. 방향키를 쓰기 전의 Space 는 재생에 남긴다
@@ -180,7 +176,7 @@ function onStageKey(e) {
   return true
 }
 
-onMounted(() => { sim.reset(randomGrid(GRID, GRID, 0.28)); plot.redraw(board.paint(), true) })
+onMounted(() => { sim.reset(randomGrid(GRID, GRID, 0.28)); plot.enter() })
 onBeforeUnmount(() => { jumping = true })
 
 useLabHotkeys({
@@ -215,7 +211,7 @@ const status = computed(() => {
 <template>
   <AlgorithmLayout :title="content.heading" :subtitle="ruleText">
     <template #stage>
-      <StageSlot ref="stageRef" draws :eq="ruleString" :domain="`${GRID} × ${GRID} 격자`" hint="누르거나 끌어서 칸을 채웁니다"
+      <StageSlot ref="stageRef" draws flat :eq="ruleString" :domain="`${GRID} × ${GRID} 격자`" hint="누르거나 끌어서 칸을 채웁니다"
         :reads="reads" :status="status" :tone="failed ? 'danger' : ''" label="세포 자동자 격자. 방향키로 칸을 고르고 Space 로 켜거나 끕니다" />
       <StageBar more-label="규칙과 무늬">
         <template #pick><SegControl :model-value="currentPreset" :options="RULE_PRESETS" label="규칙" scroll @update:model-value="applyRulePreset" /></template>

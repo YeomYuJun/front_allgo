@@ -76,7 +76,7 @@ export function createTransformPlot(N) {
       out.set(this.live(f, path))
       out.set(fill(N - D - nSig, parts), (D + nSig) * 5)
       const bins = spec?.bins || [{ f: FMIN, mag: 0 }]
-      polyline(out, D, nSig, bins.map((b) => fx(b.f)), bins.map((b) => (spec ? high(b.mag) : 0)), bins.length - 1, Z, pitch, () => [0.72, -1])
+      polyline(out, D, nSig, bins.map((b) => fx(b.f)), bins.map((b) => (spec ? high(b.mag) : 0)), bins.length - 1, Z, pitch * 2.2, () => [0.5, -1])
       return out
     },
 

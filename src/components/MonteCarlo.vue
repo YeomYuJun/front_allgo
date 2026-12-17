@@ -12,17 +12,14 @@ import StageSlot from './stage/StageSlot.vue'
 import { useLabHotkeys } from '../composables/useLabHotkeys.js'
 import { useLabStage } from '../composables/useLabStage.js'
 import { integrate } from '../services/monteCarloApi.js'
-import { POINTS } from '../stage/stage.js'
-import { MODE } from '../stage/shaders.js'
 import { num } from '../stage/points.js'
-import { REGIONS, monteCarloPoints, monteCarloProgress, monteCarloView } from '../stage/plots/montecarlo.js'
+import { REGIONS, paintRegion } from '../stage/flat/montecarlo.js'
 import APP_CARDS from '../content/applications/montecarlo.js'
 import { LABS } from '../content/labs.js'
 
 const content = LABS['/monte-carlo']
 const FUNCTIONS = Object.entries(REGIONS).map(([value, r]) => ({ value, label: r.label }))
 const SECONDS = 2.6 // 표본이 다 찍히는 데 걸리는 시간
-const AFTER = 0.5 // 마지막 표본의 빛이 잦아드는 시간
 
 const stageRef = ref(null)
 const selectedFunction = ref('square')
@@ -40,21 +37,17 @@ const total = computed(() => result.value?.points.length ?? 0)
 let time = 0
 const plot = useLabStage(stageRef, {
   lab: 'montecarlo',
-  mode: MODE.order,
-  wide: 0.01, // 크기는 monteCarloView 가 무대에 맞춘다
-  view: () => monteCarloView(selectedFunction.value),
   tick(dt, calm) {
-    if (going.value) {
-      time = calm ? SECONDS + AFTER : time + dt
-      // 처음 몇 개는 천천히, 뒤로 갈수록 빠르게 찍는다
-      shown.value = Math.min(total.value, Math.ceil(total.value * Math.min(1, time / SECONDS) ** 1.8))
-      if (time >= SECONDS + AFTER) going.value = false
-    }
-    return monteCarloProgress(shown.value, total.value, going.value ? Math.max(0, time - SECONDS) : 9)
+    if (!going.value) return null
+    time = calm ? SECONDS : time + dt
+    // 처음 몇 개는 천천히, 뒤로 갈수록 빠르게 찍는다
+    shown.value = Math.min(total.value, Math.ceil(total.value * Math.min(1, time / SECONDS) ** 1.8))
+    if (time >= SECONDS) going.value = false
+    return null
   },
-  restore: () => draw(false),
+  inkKey: () => [selectedFunction.value, turn, shown.value],
+  paint: (c, w, h) => paintRegion(c, w, h, selectedFunction.value, result.value?.points, shown.value),
 })
-const draw = (morph) => plot.redraw(monteCarloPoints(POINTS, selectedFunction.value, result.value?.points), morph)
 
 /* ---- 표본 찍기 ---- */
 let busy = false, gone = false, turn = 0
@@ -70,7 +63,6 @@ async function run() {
     result.value = data
     time = shown.value = 0
     going.value = true
-    draw(false)
   } catch (e) {
     if (gone || mine !== turn) return
     console.error('Monte Carlo failed:', e)
@@ -82,19 +74,18 @@ async function run() {
 }
 
 /* 표본을 지운다. 기다리던 응답도 버린다 */
-function reset(morph = false) {
+function reset() {
   clearTimeout(first)
   turn++
   busy = going.value = slow.value = failed.value = false
   result.value = null
   shown.value = 0
-  draw(morph)
 }
-watch(selectedFunction, () => reset(true), { flush: 'sync' })
+watch(selectedFunction, reset, { flush: 'sync' })
 
 // 테두리가 자리를 잡은 뒤 처음 값으로 한 번 찍는다
 let first = 0
-onMounted(() => { draw(true); first = setTimeout(() => { if (!result.value) run() }, plot.calm ? 0 : TIME.morph * 1000) })
+onMounted(() => { plot.enter(); first = setTimeout(() => { if (!result.value) run() }, plot.calm ? 0 : TIME.morph * 1000) })
 onBeforeUnmount(() => { gone = true; clearTimeout(first) })
 
 useLabHotkeys({ onPlayPause: run, onReset: () => reset() })
@@ -146,7 +137,7 @@ const status = computed(() => {
 <template>
   <AlgorithmLayout :title="content.heading" :subtitle="content.subtitle">
     <template #stage>
-      <StageSlot ref="stageRef" class="still" :eq="region.eq" :domain="domain"
+      <StageSlot ref="stageRef" class="still" flat :eq="region.eq" :domain="domain"
         :reads="reads" :status="status" :tone="failed ? 'danger' : ''" :label="`${region.label} 영역과 무작위로 찍은 표본`" />
       <StageBar>
         <template #pick><SegControl v-model="selectedFunction" :options="FUNCTIONS" label="영역" scroll /></template>

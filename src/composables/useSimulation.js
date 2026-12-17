@@ -35,17 +35,22 @@ export function useSimulation({ fetchBatch, onStep, batch = 60, initialSpeed = 1
     onStep(current)
   }
 
+  // 타이머가 늦게 불린 만큼 다음 간격을 줄여 1초에 speed 걸음을 지킨다. 한 걸음보다 더 밀렸으면 몰아서 진행하지 않는다
+  let due = 0
   function scheduleNext() {
     if (!playing.value || disposed) return
+    const now = performance.now()
+    due = Math.max(now, due + 1000 / speed.value)
     timer = setTimeout(async () => {
       await advanceOne()
       scheduleNext()
-    }, 1000 / speed.value)
+    }, due - now)
   }
 
   function play() {
     if (playing.value || disposed) return
     playing.value = true
+    due = performance.now()
     scheduleNext()
   }
 

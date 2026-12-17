@@ -12,9 +12,7 @@ import StageSlot from './stage/StageSlot.vue'
 import { useTraceLab } from '../composables/useTraceLab.js'
 import { run as runSort } from '../services/sortApi.js'
 import { createSortLab } from '../lib/sortLab.js'
-import { POINTS } from '../stage/stage.js'
-import { MODE } from '../stage/shaders.js'
-import { SORT_VIEW, createSortPlot } from '../stage/plots/sorting.js'
+import { paintSort } from '../stage/flat/sorting.js'
 import APP_CARDS from '../content/applications/sorting.js'
 import { LABS } from '../content/labs.js'
 
@@ -34,7 +32,7 @@ const PRESETS = [
 const stageRef = ref(null)
 const algorithm = ref('bubble')
 const preset = ref('random')
-const size = ref(28)
+const size = ref(12)
 
 function generate() {
   const n = size.value
@@ -54,15 +52,17 @@ function generate() {
   return v
 }
 
-const plot = createSortPlot(POINTS)
-const { lab, runner, stat, speed, slow, failed, ran, open, setSpeed, patch, toTop } = useTraceLab(stageRef, {
-  key: 'sorting', speed: 10, live: 160, replay: true, send: runSort,
+let step = 0, moved = 1 // 그린 단계와, 그 단계에서 막대가 움직인 만큼
+const { lab, runner, stat, speed, slow, failed, ran, open, setSpeed, toTop } = useTraceLab(stageRef, {
+  key: 'sorting', speed: 4, live: 160, replay: true, send: runSort,
   createLab(on) { const l = createSortLab(on); l.setData(generate()); return l },
-  build(l) { plot.setValues(l.values); plot.update(0, true, l.view); return plot.data },
-  frame(dt, calm, l) { if (plot.update(dt, calm, l.view)) patch(plot.data); return 1.7 },
-  marks: ({ view: { pivot, hot, phase } }) => ({ pivot, hot, phase }),
-  ink: plot.ink,
-  stage: { mode: MODE.order, view: () => SORT_VIEW },
+  // 막대는 한 단계에 주어진 시간의 앞쪽 60% 안에 움직임을 마친다
+  frame(dt, calm, l) {
+    if (l.view.step !== step) { step = l.view.step; moved = 0 }
+    moved = calm ? 1 : Math.min(1, moved + dt / Math.min(0.24, 0.6 / speed.value))
+  },
+  marks: ({ view: { step, phase } }) => ({ step, phase, moved }),
+  paint: (c, w, h) => paintSort(c, w, h, window.devicePixelRatio || 1, lab.view, moved),
 })
 const { dirty } = runner
 
@@ -108,20 +108,21 @@ const status = computed(() => {
   if (!ran.value) return ''
   if (dirty.value || s.phase === 'idle') return '정렬 실행을 누르면 정렬 과정을 한 단계씩 재생합니다'
   if (s.phase === 'done') return `비교 ${s.comparisons}번, ${s.writes ? `쓰기 ${s.writes}` : `교환 ${s.swaps}`}번으로 정렬을 마쳤습니다`
-  return s.playing || !s.now ? '정렬하고 있습니다' : describe(s.now)
+  // 빠르게 재생할 때는 문장을 읽을 수 없어 단계 설명을 쓰지 않는다
+  return !s.now || (s.playing && speed.value > 5) ? '정렬하고 있습니다' : describe(s.now)
 })
 </script>
 
 <template>
   <AlgorithmLayout :title="content.heading" :subtitle="content.subtitle">
     <template #stage>
-      <StageSlot ref="stageRef" :eq="algo.eq" :domain="domain" hint="정렬이나 데이터를 바꾸면 자동으로 다시 실행됩니다"
+      <StageSlot ref="stageRef" flat :eq="algo.eq" :domain="domain" hint="정렬이나 데이터를 바꾸면 자동으로 다시 실행됩니다"
         :reads="reads" :status="status" :tone="failed ? 'danger' : ''" :label="`${algo.label} 정렬의 값 막대 ${size}개`" />
       <StageBar more-label="데이터 설정">
         <template #pick><SegControl v-model="algorithm" :options="ALGOS" label="정렬" /></template>
         <template #acts><AppButton @click="runner.run">{{ failed ? '다시 시도' : '정렬 실행' }}</AppButton></template>
         <template #fields>
-          <Transport inline toggle :playing="stat.playing" :speed="speed" :speed-min="1" :speed-max="60"
+          <Transport inline toggle :playing="stat.playing" :speed="speed" :speed-min="1" :speed-max="120"
             @play="runner.play" @pause="runner.pause" @step="runner.step" @reset="runner.reset" @update:speed="setSpeed" />
         </template>
         <template #more>

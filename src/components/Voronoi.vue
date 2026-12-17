@@ -13,10 +13,7 @@ import { useLabHotkeys } from '../composables/useLabHotkeys.js'
 import { useLabStage } from '../composables/useLabStage.js'
 import { compute } from '../services/voronoiApi.js'
 import { randomSites } from '../lib/voronoi.js'
-import { POINTS } from '../stage/stage.js'
-import { MODE } from '../stage/shaders.js'
-import { planeFromScreen } from '../stage/plots/plane.js'
-import { voronoiAt, voronoiInk, voronoiPoints, voronoiView } from '../stage/plots/voronoi.js'
+import { paintVoronoi, regionsOf, unitBox } from '../stage/flat/voronoi.js'
 import APP_CARDS from '../content/applications/voronoi.js'
 import { LABS } from '../content/labs.js'
 
@@ -35,7 +32,7 @@ const count = ref(10)
 const metric = ref('euclid')
 const delaunay = ref(false)
 const sites = shallowRef(randomSites(10))
-const result = shallowRef(null) // 마지막 응답과 그때의 값: { owner, edges, sites, metric }
+const result = shallowRef(null) // 마지막 응답과 그때의 값: { edges, sites, metric, lines, areas }
 const held = ref(-1) // 잡고 있는 점의 번호
 const cursor = ref(null) // 방향키로 옮기는 자리 [u, v]
 const full = ref(false)
@@ -45,36 +42,38 @@ const failed = ref(false)
 /* ---- 그림 ---- */
 const plot = useLabStage(stageRef, {
   lab: 'voronoi',
-  mode: MODE.order,
-  wide: 0.01, // 크기는 voronoiView 가 무대에 맞춘다
-  view: voronoiView,
-  tick: () => 9,
-  inkKey: () => [sites.value, held.value, cursor.value, delaunay.value],
-  ink: (c, pr) => voronoiInk(c, pr, {
-    sites: sites.value, held: held.value, cursor: cursor.value,
+  inkKey: () => [version, sites.value, held.value, cursor.value, delaunay.value],
+  paint: (c, w, h) => paintVoronoi(c, w, h, {
+    result: result.value, sites: sites.value, held: held.value, cursor: cursor.value,
     // 점이 늘거나 줄어든 뒤 응답이 오기 전에는 앞 응답의 번호가 맞지 않는다
     edges: delaunay.value && result.value?.sites.length === sites.value.length ? result.value.edges : null,
   }),
-  down(x, y, pr) {
+  down(x, y) {
     cursor.value = null
     held.value = -1
-    const f = fieldAt(x, y, pr)
+    const f = fieldAt(x, y)
     if (!inside(f)) return
     const i = nearestSite(f)
     if (i >= 0) held.value = i; else addSite(f)
   },
-  drag(x, y, pr) { if (held.value >= 0) moveSite(fieldAt(x, y, pr)) },
+  drag(x, y) { if (held.value >= 0) moveSite(fieldAt(x, y)) },
   key: onStageKey,
-  restore: () => draw(false),
 })
-const fieldAt = (x, y, pr) => planeFromScreen(pr, voronoiAt)(x, y)
+function fieldAt(x, y) {
+  const { clientWidth, clientHeight } = stageRef.value.ink, box = unitBox(clientWidth, clientHeight)
+  return [(x - box.x) / box.k, (y - box.y) / box.k]
+}
 const inside = ([u, v]) => u >= 0 && u <= 1 && v >= 0 && v <= 1
-function draw(morph) { plot.redraw(voronoiPoints(POINTS, result.value || {}), morph) }
+function show(r) {
+  result.value = r
+  version++
+  if (first) { first = false; plot.enter() }
+}
 
 /* ---- 응답: 한 번에 하나만 요청하고, 기다리는 동안 값이 바뀌면 마지막 값으로 다시 요청한다 ---- */
-let computing = false, again = false, first = true, gone = false, slowTimer = null
+let computing = false, again = false, first = true, gone = false, slowTimer = null, version = 0
 async function recompute() {
-  if (!sites.value.length) { again = false; result.value = null; failed.value = false; draw(false); return }
+  if (!sites.value.length) { again = false; failed.value = false; show(null); return }
   if (computing) { again = true; return }
   computing = true
   if (!slowTimer) slowTimer = setTimeout(() => { slow.value = true }, 400)
@@ -84,13 +83,13 @@ async function recompute() {
     if (gone) return
     failed.value = false
     // 기다리는 동안 점을 모두 지웠으면 버린다
-    if (sites.value.length) { result.value = { ...at, owner: res.owner, edges: res.edges }; draw(first); first = false }
+    if (sites.value.length) show({ ...at, edges: res.edges, ...regionsOf(res.owner, at.sites, at.metric) })
   } catch (e) {
     if (gone) return
     console.error('Voronoi compute failed:', e)
     failed.value = sites.value.length > 0
     // 그린 적이 없으면 테두리와 점이라도 보인다
-    if (first) { draw(true); first = false }
+    if (first) show(null)
   } finally {
     computing = false
     if (again && !gone) { again = false; recompute() } else { clearTimeout(slowTimer); slowTimer = null; slow.value = false }
@@ -180,7 +179,7 @@ const status = computed(() => {
 <template>
   <AlgorithmLayout :title="content.heading" :subtitle="content.subtitle">
     <template #stage>
-      <StageSlot ref="stageRef" draws eq="|x − p<sub>i</sub>| ≤ |x − p<sub>j</sub>|" hint="빈 곳을 누르면 점이 생기고, 점을 끌면 옮겨집니다"
+      <StageSlot ref="stageRef" draws flat eq="|x − p<sub>i</sub>| ≤ |x − p<sub>j</sub>|" hint="빈 곳을 누르면 점이 생기고, 점을 끌면 옮겨집니다"
         :reads="reads" :status="status" :tone="failed ? 'danger' : full ? 'warn' : ''"
         label="보로노이 다이어그램. 방향키로 자리를 옮기고 Space 로 점을 놓거나 잡습니다" />
       <StageBar>

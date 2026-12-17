@@ -46,7 +46,7 @@ const failed = ref(false)
 /* ---- 그림 ---- */
 const picture = createFourierPlot(POINTS)
 let t = 2, touched = false
-const draw = (morph) => { if (harmonics.value.length) plot.redraw(picture.build({ target: targetOn.value, circles: epicyclesOn.value, t }), morph) }
+const draw = (morph) => { if (harmonics.value.length) plot.redraw(picture.build({ target: targetOn.value, circles: epicyclesOn.value, t, even: true }), morph) }
 const plot = useLabStage(stageRef, {
   lab: 'fourier',
   mode: MODE.flow,
