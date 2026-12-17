@@ -1,121 +1,102 @@
 <script setup>
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { computed, ref } from 'vue'
 import AlgorithmLayout from './ui/AlgorithmLayout.vue'
-import AlgoViewport from './ui/AlgoViewport.vue'
-import ControlPanel from './ui/ControlPanel.vue'
+import AppButton from './ui/AppButton.vue'
+import ApplicationCards from './ui/ApplicationCards.vue'
+import LabExplain from './ui/LabExplain.vue'
 import RangeField from './ui/RangeField.vue'
 import SegControl from './ui/SegControl.vue'
-import AppButton from './ui/AppButton.vue'
-import Readout from './ui/Readout.vue'
-import ApplicationCards from './ui/ApplicationCards.vue'
-import Hint from './ui/Hint.vue'
-import LabExplain from './ui/LabExplain.vue'
 import Transport from './ui/Transport.vue'
-import { createGreedyLab } from '../lib/greedyLab.js'
+import StageBar from './stage/StageBar.vue'
+import StageSlot from './stage/StageSlot.vue'
+import { useTraceLab } from '../composables/useTraceLab.js'
 import { schedule } from '../services/greedyApi.js'
+import { createGreedyLab } from '../lib/greedyLab.js'
+import { POINTS } from '../stage/stage.js'
+import { MODE } from '../stage/shaders.js'
+import { GREEDY_VIEW, createGreedyPlot } from '../stage/plots/greedy.js'
 import APP_CARDS from '../content/applications/greedy.js'
-import { useLabHotkeys } from '../composables/useLabHotkeys.js'
-import { useTraceRunner } from '../composables/useTraceRunner.js'
 import { LABS } from '../content/labs.js'
 
 const content = LABS['/greedy']
-
 const STRATEGIES = [
-  { value: 'finish', label: 'Finish' },
-  { value: 'start', label: 'Start' },
-  { value: 'shortest', label: 'Shortest' },
+  { value: 'finish', label: 'Finish', rule: '먼저 끝나는 순' },
+  { value: 'start', label: 'Start', rule: '먼저 시작하는 순' },
+  { value: 'shortest', label: 'Shortest', rule: '짧은 순' },
 ]
 
-const canvasRef = ref(null)
+const stageRef = ref(null)
 const count = ref(9)
 const strategy = ref('finish')
-const speed = ref(2)
-const stat = ref({ considered: 0, total: 0, selected: 0, optimal: 0, strategy: 'finish', phase: 'idle' })
 
-const ranOnce = ref(false)
-
-let lab = null
-
-const runner = useTraceRunner({
-  getLab: () => lab,
-  solve: async (l) => {
-    const trace = await schedule(l.getState())
-    ranOnce.value = true
-    return trace
+const plot = createGreedyPlot(POINTS)
+let shown = -1 // 그림에 반영한 판단 수
+const page = useTraceLab(stageRef, {
+  key: 'greedy', speed: 2, send: schedule, createLab: createGreedyLab,
+  build(l) { const { seen } = l.view; shown = seen.length; plot.setPlan(l.plan); return plot.build(seen) },
+  frame(dt, calm, l) {
+    const { seen } = l.view
+    if (seen.length !== shown) { shown = seen.length; page.patch(plot.build(seen)) }
+    return 1.7
   },
+  marks: (l) => l.view,
+  ink: plot.ink,
+  // 멈춘 상태에서 누르면 한 단계 나아간다. 응답이 없으면 받은 뒤에 나아간다
+  stage: { mode: MODE.order, view: () => GREEDY_VIEW, wide: 2, press: () => { if (!page.lab.isPlaying()) page.runner.step() } },
 })
-const { dirty, running, run, play, pause, step, reset } = runner
+const { lab, runner, stat, speed, slow, failed, ran, open, setSpeed, toTop } = page
+const { dirty } = runner
 
-onMounted(() => {
-  lab = createGreedyLab(canvasRef.value, {
-    onStat: (s) => { stat.value = s },
-    onEdit: () => runner.markDirty(),
-  })
-})
-
-onBeforeUnmount(() => { if (lab) lab.dispose() })
-
-function onCount(v) { count.value = v; lab && lab.setCount(v) }
-function onStrategy(v) { strategy.value = v; lab && lab.setStrategy(v) }
-function onSpeed(v) { speed.value = v; lab && lab.setSpeed(v) }
-
-useLabHotkeys({
-  onPlayPause: () => { if (!lab) return; lab.isPlaying() ? pause() : play() },
-  onReset: () => reset(),
-  onStepForward: () => step(),
-})
-
-const readoutItems = computed(() => [
-  { k: 'selected', v: String(stat.value.selected), acc: true },
-  { k: 'optimal', v: String(stat.value.optimal) },
-  { k: 'strategy', v: stat.value.strategy },
-  { k: 'phase', v: stat.value.phase },
-])
-
+function setCount(v) { count.value = v; lab.setCount(v) }
+function setStrategy(v) { strategy.value = v; lab.setStrategy(v) }
 function applyPreset(p) {
-  if (!lab) return
-  if (p.count != null) onCount(p.count)
-  if (p.strategy) onStrategy(p.strategy)
-  run()
-  window.scrollTo({ top: 0, behavior: 'smooth' })
+  setSpeed(p.speed)
+  open(() => { count.value = p.tasks.length; lab.setTasks(p.tasks); setStrategy(p.strategy) })
+  toTop()
 }
+
+/* ---- 글 ---- */
+const rule = computed(() => STRATEGIES.find((s) => s.value === strategy.value).rule)
+const reads = computed(() => {
+  const { selected, optimal, phase, playing } = stat.value
+  return [
+    { k: '고른 수', v: String(selected), acc: true },
+    { k: '최댓값', v: optimal === null ? '-' : String(optimal) },
+    { k: '기준', v: rule.value },
+    { k: '단계', v: { idle: '대기', done: '끝남' }[phase] || (playing ? '고르는 중' : '멈춤') },
+  ]
+})
+const short = computed(() => stat.value.phase === 'done' && stat.value.selected < stat.value.optimal)
+const status = computed(() => {
+  const { selected, optimal, now, phase } = stat.value
+  if (failed.value) return '서버에서 결과를 받지 못했습니다'
+  if (slow.value) return '계산하고 있습니다'
+  if (!ran.value) return ''
+  if (dirty.value) return '작업이나 전략이 바뀌었습니다. 일정 짜기를 누르면 다시 고릅니다'
+  if (phase === 'idle') return '일정 짜기를 누르면 선택한 전략에 따라 겹치지 않는 작업을 고릅니다'
+  if (phase === 'scan') return now?.accepted ? `t${now.idx} 작업을 골랐습니다` : now ? `t${now.idx} 작업은 마지막으로 고른 작업이 끝나기 전에 시작합니다` : '첫 작업부터 살펴봅니다'
+  return short.value ? `${selected}개를 골랐습니다. 최댓값 ${optimal}개보다 적습니다` : `${selected}개를 골랐습니다. 고를 수 있는 최댓값입니다`
+})
+const tone = computed(() => (failed.value ? 'danger' : short.value && !slow.value && !dirty.value ? 'warn' : ''))
 </script>
 
 <template>
-  <AlgorithmLayout
-    :index="content.index" :title="content.heading"
-    :subtitle="content.subtitle"
-    :tags="content.tags" :eq="content.eq">
-    <template #viewport>
-      <AlgoViewport hint="멈춘 상태에서 그림을 누르면 한 단계씩 진행합니다">
-        <template #expr>{{ stat.strategy }}</template>
-        <template #status>
-          <div class="ln"><b>{{ stat.selected }}</b> selected · optimal <b>{{ stat.optimal }}</b></div>
+  <AlgorithmLayout :title="content.heading" :subtitle="content.subtitle">
+    <template #stage>
+      <StageSlot ref="stageRef" eq="s<sub>i</sub> ≥ f<sub>j</sub>" :domain="`작업 ${count}개, 시간 0 ~ 100`" hint="멈춘 상태에서 그림을 누르면 한 단계씩 진행합니다"
+        :reads="reads" :status="status" :tone="tone" label="시간 축 위에 놓인 작업 막대와 고른 작업" />
+      <StageBar more-label="작업 설정">
+        <template #pick><SegControl :model-value="strategy" :options="STRATEGIES" label="고르는 기준" @update:model-value="setStrategy" /></template>
+        <template #acts><AppButton @click="runner.run">{{ failed ? '다시 시도' : '일정 짜기' }}</AppButton></template>
+        <template #fields>
+          <Transport inline toggle :playing="stat.playing" :speed="speed" :speed-min="1" :speed-max="10"
+            @play="runner.play" @pause="runner.pause" @step="runner.step" @reset="runner.reset" @update:speed="setSpeed" />
         </template>
-        <canvas ref="canvasRef" class="vp-host"></canvas>
-      </AlgoViewport>
-    </template>
-
-    <template #controls>
-      <ControlPanel number="01" title="Run">
-        <Transport with-run :run-primary="dirty" :run-disabled="running"
-          :speed="speed" :speed-min="1" :speed-max="10" :speed-step="1" @update:speed="onSpeed"
-          @run="run" @play="play" @pause="pause" @step="step" @reset="reset" />
-        <Hint v-if="!ranOnce">실행을 누르면 선택한 전략에 따라 겹치지 않는 작업을 고릅니다.</Hint>
-        <Hint v-else-if="dirty">작업이나 전략이 바뀌었습니다. 실행을 누르면 다시 고릅니다.</Hint>
-      </ControlPanel>
-
-      <ControlPanel number="02" title="Tasks">
-        <RangeField :model-value="count" :min="4" :max="20" :step="1" label="Count" @update:model-value="onCount" />
-        <SegControl :model-value="strategy" :options="STRATEGIES" @update:model-value="onStrategy" />
-        <div class="btnrow">
-          <AppButton variant="ghost" @click="lab && lab.randomize()">Random</AppButton>
-        </div>
-      </ControlPanel>
-
-      <ControlPanel number="03" title="Readout">
-        <Readout :items="readoutItems" />
-      </ControlPanel>
+        <template #more>
+          <RangeField inline :model-value="count" :min="4" :max="20" label="작업 수" :format="(v) => `${v}개`" @update:model-value="setCount" />
+          <AppButton variant="plain" @click="open(lab.randomize)">새 작업</AppButton>
+        </template>
+      </StageBar>
     </template>
 
     <template #explain>
@@ -124,9 +105,3 @@ function applyPreset(p) {
     </template>
   </AlgorithmLayout>
 </template>
-
-<style scoped>
-.vp-host{position:absolute;inset:0;width:100%;height:100%;}
-.btnrow{display:flex;gap:10px;flex-wrap:wrap;}
-.ln b{color:var(--acc);font-weight:400;}
-</style>

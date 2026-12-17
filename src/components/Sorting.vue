@@ -1,29 +1,28 @@
 <script setup>
-import { ref, computed, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
-import ApplicationCards from './ui/ApplicationCards.vue'
-import APP_CARDS from '../content/applications/sorting.js'
+import { computed, nextTick, ref, watch } from 'vue'
 import AlgorithmLayout from './ui/AlgorithmLayout.vue'
-import AlgoViewport from './ui/AlgoViewport.vue'
-import ControlPanel from './ui/ControlPanel.vue'
+import AppButton from './ui/AppButton.vue'
+import ApplicationCards from './ui/ApplicationCards.vue'
+import LabExplain from './ui/LabExplain.vue'
 import RangeField from './ui/RangeField.vue'
 import SegControl from './ui/SegControl.vue'
-import AppButton from './ui/AppButton.vue'
-import Readout from './ui/Readout.vue'
-import Hint from './ui/Hint.vue'
-import LabExplain from './ui/LabExplain.vue'
 import Transport from './ui/Transport.vue'
-import { createSortLab } from '../lib/sortLab.js'
+import StageBar from './stage/StageBar.vue'
+import StageSlot from './stage/StageSlot.vue'
+import { useTraceLab } from '../composables/useTraceLab.js'
 import { run as runSort } from '../services/sortApi.js'
-import { useLabHotkeys } from '../composables/useLabHotkeys.js'
-import { useTraceRunner } from '../composables/useTraceRunner.js'
+import { createSortLab } from '../lib/sortLab.js'
+import { POINTS } from '../stage/stage.js'
+import { MODE } from '../stage/shaders.js'
+import { SORT_VIEW, createSortPlot } from '../stage/plots/sorting.js'
+import APP_CARDS from '../content/applications/sorting.js'
 import { LABS } from '../content/labs.js'
 
 const content = LABS['/sorting']
-
 const ALGOS = [
-  { value: 'bubble', label: 'Bubble', eq: 'O(n²)' },
+  { value: 'bubble', label: 'Bubble', eq: 'O(n<sup>2</sup>)' },
   { value: 'merge', label: 'Merge', eq: 'O(n log n)' },
-  { value: 'quick', label: 'Quick', eq: 'O(n log n) avg' },
+  { value: 'quick', label: 'Quick', eq: 'O(n log n)', note: ', 평균 복잡도' },
 ]
 const PRESETS = [
   { value: 'random', label: 'Random' },
@@ -32,17 +31,10 @@ const PRESETS = [
   { value: 'few', label: 'Few unique' },
 ]
 
-const canvasRef = ref(null)
+const stageRef = ref(null)
 const algorithm = ref('bubble')
 const preset = ref('random')
 const size = ref(28)
-const speed = ref(10)
-const ranOnce = ref(false)
-const stat = ref({ comparisons: 0, swaps: 0, writes: 0, progress: 0, total: 0, phase: 'idle', n: 0 })
-const totals = ref(null)
-
-let lab = null
-let rerunTimer = null, rerunToken = 0
 
 function generate() {
   const n = size.value
@@ -62,111 +54,82 @@ function generate() {
   return v
 }
 
-const runner = useTraceRunner({
-  getLab: () => lab,
-  solve: async (l) => {
-    const res = await runSort({ algorithm: algorithm.value, values: l.getValues() })
-    totals.value = { comparisons: res.comparisons, swaps: res.swaps, writes: res.writes }
-    ranOnce.value = true
-    return res
-  },
+const plot = createSortPlot(POINTS)
+const { lab, runner, stat, speed, slow, failed, ran, open, setSpeed, patch, toTop } = useTraceLab(stageRef, {
+  key: 'sorting', speed: 10, live: 160, replay: true, send: runSort,
+  createLab(on) { const l = createSortLab(on); l.setData(generate()); return l },
+  build(l) { plot.setValues(l.values); plot.update(0, true, l.view); return plot.data },
+  frame(dt, calm, l) { if (plot.update(dt, calm, l.view)) patch(plot.data); return 1.7 },
+  marks: ({ view: { pivot, hot, phase } }) => ({ pivot, hot, phase }),
+  ink: plot.ink,
+  stage: { mode: MODE.order, view: () => SORT_VIEW },
 })
-const { dirty, running, run, play, pause, step, reset } = runner
+const { dirty } = runner
 
-function reseed() {
-  if (!lab) return
-  lab.setData(generate())
-  totals.value = null
-  runner.markDirty()
-  if (ranOnce.value) scheduleRerun()
-}
-
-// 실행 이후 데이터/알고리즘 변경은 자동으로 재실행해 즉시 반응하게 한다
-function scheduleRerun() {
-  clearTimeout(rerunTimer)
-  const token = ++rerunToken
-  rerunTimer = setTimeout(async () => {
-    if (token !== rerunToken || !lab) return
-    await run()
-  }, 160)
-}
-
-onMounted(() => {
-  lab = createSortLab(canvasRef.value, { onStat: (s) => { stat.value = s } })
-  lab.setData(generate())
-  lab.setSpeed(speed.value)
-})
-
-onBeforeUnmount(() => { rerunToken++; clearTimeout(rerunTimer); if (lab) lab.dispose(); lab = null })
-
-useLabHotkeys({
-  onPlayPause: () => { if (!lab) return; lab.isPlaying() ? pause() : play() },
-  onReset: () => reset(),
-  onStepForward: () => step(),
-})
-
+// 값이나 정렬을 바꾸면 잠시 뒤 스스로 다시 실행한다
+const reseed = () => lab.setData(generate())
 watch([size, preset], reseed)
-watch(algorithm, () => { if (ranOnce.value) scheduleRerun(); })
-watch(speed, (v) => { lab && lab.setSpeed(v) })
+watch(algorithm, lab.setAlgorithm)
 
 async function applyPreset(p) {
-  if (p.algorithm) algorithm.value = p.algorithm
-  if (p.preset) preset.value = p.preset
-  if (p.size != null) size.value = p.size
-  // size/preset watcher의 reseed가 먼저 반영되도록 한 틱 대기
+  setSpeed(p.speed)
+  algorithm.value = p.algorithm
+  preset.value = p.preset
+  size.value = p.size
+  toTop()
   await nextTick()
-  await run()
-  window.scrollTo({ top: 0, behavior: 'smooth' })
+  open(reseed)
 }
 
-const algoMeta = computed(() => ALGOS.find((a) => a.value === algorithm.value) || ALGOS[0])
-const readoutItems = computed(() => [
-  { k: 'comparisons', v: String(stat.value.comparisons), acc: true },
-  { k: 'swaps · writes', v: `${stat.value.swaps} · ${stat.value.writes}` },
-  { k: 'events', v: stat.value.total ? `${stat.value.progress} / ${stat.value.total}` : '—' },
-  { k: 'phase', v: stat.value.phase },
-])
+/* ---- 글 ---- */
+const algo = computed(() => ALGOS.find((a) => a.value === algorithm.value))
+const domain = computed(() => `원소 ${size.value}개${algo.value.note || ''}`)
+const reads = computed(() => {
+  const s = stat.value
+  return [
+    { k: '비교', v: String(s.comparisons), acc: true },
+    { k: '교환과 쓰기', v: String(s.swaps + s.writes) },
+    { k: '진행', v: s.total ? `${s.progress} / ${s.total}` : '-' },
+    { k: '단계', v: { idle: '대기', done: '끝남' }[s.phase] || (s.playing ? '정렬 중' : '멈춤') },
+  ]
+})
+// 쓰기는 병합 정렬에서만 나온다
+function describe({ type, a, b }) {
+  if (type === 'compare') return `${a + 1}번째 값과 ${b + 1}번째 값을 비교합니다`
+  if (type === 'swap') return `${a + 1}번째 값과 ${b + 1}번째 값을 바꿉니다`
+  if (type === 'write') return `${a + 1}번째 자리에 합친 값을 씁니다`
+  if (type === 'pivot') return `${a + 1}번째 값을 피벗으로 정합니다`
+  return `${a + 1}번째 값의 자리가 정해졌습니다`
+}
+const status = computed(() => {
+  const s = stat.value
+  if (failed.value) return '서버에서 결과를 받지 못했습니다'
+  if (slow.value) return '계산하고 있습니다'
+  if (!ran.value) return ''
+  if (dirty.value || s.phase === 'idle') return '정렬 실행을 누르면 정렬 과정을 한 단계씩 재생합니다'
+  if (s.phase === 'done') return `비교 ${s.comparisons}번, ${s.writes ? `쓰기 ${s.writes}` : `교환 ${s.swaps}`}번으로 정렬을 마쳤습니다`
+  return s.playing || !s.now ? '정렬하고 있습니다' : describe(s.now)
+})
 </script>
 
 <template>
-  <AlgorithmLayout
-    :index="content.index" :title="content.heading"
-    :subtitle="content.subtitle"
-    :tags="content.tags" :eq="algoMeta.eq">
-    <template #viewport>
-      <AlgoViewport>
-        <template #expr>{{ algoMeta.label }} sort · {{ algoMeta.eq }}</template>
-        <template #status>
-          <div class="ln"><b>{{ stat.comparisons }}</b> comparisons · <b>{{ stat.swaps + stat.writes }}</b> moves</div>
+  <AlgorithmLayout :title="content.heading" :subtitle="content.subtitle">
+    <template #stage>
+      <StageSlot ref="stageRef" :eq="algo.eq" :domain="domain" hint="정렬이나 데이터를 바꾸면 자동으로 다시 실행됩니다"
+        :reads="reads" :status="status" :tone="failed ? 'danger' : ''" :label="`${algo.label} 정렬의 값 막대 ${size}개`" />
+      <StageBar more-label="데이터 설정">
+        <template #pick><SegControl v-model="algorithm" :options="ALGOS" label="정렬" /></template>
+        <template #acts><AppButton @click="runner.run">{{ failed ? '다시 시도' : '정렬 실행' }}</AppButton></template>
+        <template #fields>
+          <Transport inline toggle :playing="stat.playing" :speed="speed" :speed-min="1" :speed-max="60"
+            @play="runner.play" @pause="runner.pause" @step="runner.step" @reset="runner.reset" @update:speed="setSpeed" />
         </template>
-        <canvas ref="canvasRef" class="vp-host"></canvas>
-      </AlgoViewport>
-    </template>
-
-    <template #controls>
-      <ControlPanel number="01" title="Run">
-        <Transport with-run :run-primary="dirty" :run-disabled="running"
-          v-model:speed="speed" :speed-min="1" :speed-max="60" :speed-step="1"
-          @run="run" @play="play" @pause="pause" @step="step" @reset="reset" />
-        <Hint v-if="dirty">실행을 누르면 정렬 과정을 한 단계씩 재생합니다.</Hint>
-        <Hint v-else>알고리즘이나 데이터를 바꾸면 자동으로 다시 실행됩니다.</Hint>
-      </ControlPanel>
-
-      <ControlPanel number="02" title="Algorithm & data">
-        <SegControl v-model="algorithm" :options="ALGOS" />
-        <SegControl v-model="preset" :options="PRESETS" />
-        <RangeField v-model="size" :min="8" :max="96" :step="4" label="Elements" />
-        <div class="btnrow">
-          <AppButton variant="ghost" @click="reseed">Shuffle</AppButton>
-        </div>
-      </ControlPanel>
-
-      <ControlPanel number="03" title="Readout">
-        <Readout :items="readoutItems" />
-        <Hint v-if="totals">
-          total — {{ totals.comparisons }} comparisons · {{ totals.swaps }} swaps · {{ totals.writes }} writes
-        </Hint>
-      </ControlPanel>
+        <template #more>
+          <SegControl v-model="preset" :options="PRESETS" label="데이터" />
+          <RangeField v-model="size" inline :min="8" :max="96" :step="4" label="원소" :format="(v) => `${v}개`" />
+          <AppButton variant="plain" @click="open(reseed)">섞기</AppButton>
+        </template>
+      </StageBar>
     </template>
 
     <template #explain>
@@ -175,9 +138,3 @@ const readoutItems = computed(() => [
     </template>
   </AlgorithmLayout>
 </template>
-
-<style scoped>
-.vp-host{position:absolute;inset:0;width:100%;height:100%;}
-.btnrow{display:flex;gap:10px;flex-wrap:wrap;}
-.ln b{color:var(--acc);font-weight:400;}
-</style>

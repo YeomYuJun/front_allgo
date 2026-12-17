@@ -1,24 +1,22 @@
 // Greedy 응용 카드. preset은 Greedy.vue의 applyPreset이 해석한다 (적용 후 자동 Run).
+// tasks 는 [시작, 끝]. 설명한 결과가 나오는 작업 묶음이다: 6개 중 6개, 5개 중 4개, 5개 중 3개
 export default [
   {
-    angle: 'Case 1',
     title: '회의실 예약',
     body: '하루에 회의를 최대한 많이 잡으려면 일찍 시작하는 순서가 아니라 일찍 끝나는 순서로 받아야 합니다. 빨리 끝날수록 남는 시간이 길어지고, 이 전략이 최적이라는 증명도 있습니다.',
-    preset: { count: 12, strategy: 'finish' },
+    preset: { strategy: 'finish', speed: 2, tasks: [[54, 67], [67, 80], [18, 45], [25, 38], [42, 61], [35, 58], [2, 21], [7, 26], [38, 54], [39, 47], [0, 10], [13, 22]] },
     presetLabel: 'earliest-finish 최적해 보기',
   },
   {
-    angle: 'Case 2',
     title: '실무의 그리디 알고리즘',
     body: 'zip의 허프만 코딩, OS의 SJF 스케줄링, 다익스트라가 모두 그리디입니다. 다만 성립 조건을 벗어나면 오류 없이 틀린 답을 냅니다. shortest 전략은 그럴듯하지만 최적을 놓칩니다.',
-    preset: { count: 16, strategy: 'shortest' },
+    preset: { strategy: 'shortest', speed: 3, tasks: [[7, 22], [41, 57], [32, 42], [17, 26], [9, 17], [48, 78], [39, 67], [6, 33], [36, 54], [64, 90], [54, 83], [5, 25], [75, 87], [23, 35], [8, 23], [78, 99]] },
     presetLabel: 'shortest 전략 결과 보기',
   },
   {
-    angle: 'Case 3',
     title: '교환 논증',
     body: '최적해의 첫 선택을 그리디의 첫 선택으로 바꿔도 손해가 없음을 보이면 귀납법으로 그리디 전체가 최적임이 증명됩니다. start 전략에서는 이 논증이 통하지 않아 반례가 바로 나옵니다.',
-    preset: { count: 12, strategy: 'start' },
+    preset: { strategy: 'start', speed: 2, tasks: [[5, 32], [83, 91], [37, 57], [23, 46], [24, 36], [51, 69], [10, 34], [31, 45], [59, 85], [46, 55], [11, 28], [63, 78]] },
     presetLabel: 'start 전략 반례 보기',
   },
 ]
