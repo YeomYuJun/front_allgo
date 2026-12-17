@@ -95,6 +95,17 @@ export function escapeIter(type, x0, y0, maxIter, jRe = -0.745, jIm = 0.113) {
   return it
 }
 
+/**
+ * Mandelbrot 의 가장 큰 두 덩어리(심장 모양과 왼쪽 원) 안의 점인가. 안이면 몇 번을 반복해도 벗어나지 않는다.
+ */
+export function inMainBody(x, y) {
+  const y2 = y * y, u = x - 0.25, q = u * u + y2
+  return q * (q + u) <= 0.25 * y2 || (x + 1) * (x + 1) + y2 <= 0.0625
+}
+
+// 끄는 동안의 해상도 비율과, 그때 한 장에 쓰는 시간(ms)의 목표
+const LOW = 0.34, LOWEST = 0.12, BUDGET = 7
+
 /* ---- Factory --------------------------------------------------------- */
 
 export function createFractalLab(canvas, opts = {}) {
@@ -126,6 +137,7 @@ export function createFractalLab(canvas, opts = {}) {
   }
 
   let paused = !!opts.paused // resume() 을 부를 때까지 그리지 않는다
+  let low = LOW // 끄는 동안의 해상도 비율. 직전 장이 걸린 시간에 맞춘다
   let dirty = true, interacting = false, idleTimer = null, raf = null, alive = false
 
   function unitsPerPixel() { return st.span / H }
@@ -150,6 +162,7 @@ export function createFractalLab(canvas, opts = {}) {
     const r = _viewRanges()
     const sx = (r.x1 - r.x0) / rw, sy = (r.y1 - r.y0) / rh
     const isJulia = st.type === 'julia', isShip = st.type === 'burningship'
+    const isMandel = !isJulia && !isShip
     const jr = st.jRe, ji = st.jIm
     const bail = 256 // larger bailout => smoother
     const invLog2 = 1 / Math.log(2)
@@ -162,7 +175,7 @@ export function createFractalLab(canvas, opts = {}) {
         let zx, zy, cx, cy
         if (isJulia) { zx = x0; zy = y0; cx = jr; cy = ji }
         else { zx = 0; zy = 0; cx = x0; cy = y0 }
-        let it = 0, zx2 = zx * zx, zy2 = zy * zy
+        let it = isMandel && inMainBody(x0, y0) ? maxIter : 0, zx2 = zx * zx, zy2 = zy * zy
         while (it < maxIter && zx2 + zy2 <= bail) {
           if (isShip) { zx = Math.abs(zx); zy = Math.abs(zy) }
           zy = 2 * zx * zy + cy
@@ -187,7 +200,8 @@ export function createFractalLab(canvas, opts = {}) {
     ctx.clearRect(0, 0, W, H)
     ctx.drawImage(buf, 0, 0, rw, rh, 0, 0, W, H)
     if (st.axes) drawAxes(r)
-    const ms = Math.round(performance.now() - t0)
+    const took = performance.now() - t0, ms = Math.round(took)
+    if (quality < 1) low = clamp(low * Math.sqrt(BUDGET / Math.max(0.5, took)), LOWEST, LOW)
     if (st.onStat) st.onStat(buildStat(rw, rh, ms))
   }
 
@@ -240,7 +254,7 @@ export function createFractalLab(canvas, opts = {}) {
     if (!alive) return
     if (dirty && !paused) {
       dirty = false
-      render(st.autoQ && interacting ? 0.34 : 1)
+      render(st.autoQ && interacting ? low : 1)
     }
     raf = requestAnimationFrame(loop)
   }

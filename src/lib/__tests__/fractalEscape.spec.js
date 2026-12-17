@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { escapeIter, viewRanges } from '../fractalEscape.js'
+import { escapeIter, viewRanges, inMainBody } from '../fractalEscape.js'
 
 describe('escapeIter', () => {
   it('origin is inside the Mandelbrot set (returns maxIter)', () => {
@@ -52,4 +52,15 @@ describe('viewRanges', () => {
     expect(r.y0).toBeCloseTo(1)
     expect(r.y1).toBeCloseTo(3)
   })
+})
+
+it('the shortcut for the main body only marks points that never escape', () => {
+  let inside = 0
+  for (let i = 0; i <= 120; i++) for (let j = 0; j <= 100; j++) {
+    const x = -2 + i * 0.025, y = -1.25 + j * 0.025
+    if (!inMainBody(x, y)) continue
+    inside++
+    expect(escapeIter('mandelbrot', x, y, 300)).toBe(300)
+  }
+  expect(inside).toBeGreaterThan(1500)
 })
