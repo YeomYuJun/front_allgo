@@ -42,7 +42,7 @@ export function resolveScene({ explicit = null, search = '', envValue = null, de
   return SCENES.includes(envValue) ? envValue : 'off'
 }
 
-// 틀린 변형과 반례 설정: off(요청하지 않음), on(시각화가 끝난 뒤 1회)
+// 틀린 변형과 반례의 자동 요청 설정: off(requestMistake 를 부를 때만), on(시각화가 끝난 뒤 1회)
 export const MISTAKES = ['off', 'on']
 
 /* 틀린 변형 설정. 명시값, 개발 서버·평가 하네스의 주소 ?mistake=, VITE_AI_MISTAKE 순. 모르는 값이면 off */
@@ -1274,12 +1274,14 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
 
   // ---------- 틀린 변형과 반례 ----------
   // 시각화에 쓴 풀이(시각화용 풀이가 있으면 그것)로 변형을 1회 받아 반례를 찾는다. 실패해도 결과 상태는 바꾸지 않는다
-  async function requestMistake(my) {
+  async function requestMistake(my = gen) {
     const m = state.mistake
+    if (m.state === 'loading' || m.state === 'ok') return
     const viz = !!state.vizSolution
     const code = viz ? state.vizSolution.code : state.solution && state.solution.code
     if (!code || !state.hash) return
     m.state = 'loading'
+    m.error = null
     m.code = code
     try {
       const target = viz ? 'viz-solution' : 'solution'
@@ -1321,5 +1323,5 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
     sandbox = null
   }
 
-  return { state, quota, kept, scene: sceneMode, refreshQuota, start, correct, cancel, leave, reopen, runCustom, canRunCustom: () => !!customTarget(), requestPython, reportReplay, sendFeedback, dispose }
+  return { state, quota, kept, scene: sceneMode, refreshQuota, start, correct, cancel, leave, reopen, runCustom, canRunCustom: () => !!customTarget(), requestPython, requestMistake: () => requestMistake(), reportReplay, sendFeedback, dispose }
 }

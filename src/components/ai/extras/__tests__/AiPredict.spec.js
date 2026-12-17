@@ -33,7 +33,7 @@ describe('AiPredict', () => {
     await w.vm.$nextTick()
     expect(lab.seek).toHaveBeenLastCalledWith(2)
     expect(w.text()).toContain('맞았습니다.')
-    expect(w.text()).toContain('a[1] 0 → 7')
+    expect(w.text()).toContain('바뀐 칸: a[1]. 앞의 값 0, 새 값 7')
     expect(w.text()).toContain('맞힘 1 / 1')
   })
 

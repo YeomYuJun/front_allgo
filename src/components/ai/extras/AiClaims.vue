@@ -2,6 +2,7 @@
 // 불변식. 키트 게이트가 예제와 무작위 입력의 모든 rec 프레임에서 평가해 한 번도 거짓이 아니었던 식만 보인다.
 // 목록은 게이트 결과(S.gates.C.claims)에서 읽는다. 모델 호출과 sandbox 실행이 없다.
 import { computed } from 'vue'
+import AiPanel from '../AiPanel.vue'
 
 const props = defineProps({
   S: { type: Object, required: true },
@@ -24,26 +25,20 @@ const inputsText = computed(() => {
 </script>
 
 <template>
-  <section v-if="result" class="ap-claims" aria-label="불변식">
-    <div class="row">
-      <b>불변식</b>
-      <span class="muted">검사한 모든 입력에서 성립<template v-if="inputsText"> ({{ inputsText }})</template></span>
-    </div>
+  <AiPanel v-if="result" title="불변식">
+    <p class="note">검사한 모든 입력에서 성립<template v-if="inputsText"> ({{ inputsText }})</template></p>
     <ul>
       <li v-for="c in result.kept" :key="c.index">
         <p>{{ c.text }}</p>
         <code>{{ c.expr }}</code>
       </li>
     </ul>
-  </section>
+  </AiPanel>
 </template>
 
 <style scoped>
-.ap-claims { border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
-.row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.row b { font-family: var(--num); font-size: 12px; letter-spacing: .04em; }
-.muted { font-family: var(--num); font-size: 12px; color: var(--fg-mute); }
-ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-li { border-left: 3px solid var(--acc); padding-left: 10px; color: var(--fg-dim); }
-code { font-family: var(--mono); font-size: 12px; color: var(--fg-mute); }
+.note{font-size:14px;line-height:1.7;color:var(--fg-mute);}
+ul{display:grid;gap:12px;margin:0;padding:0;list-style:none;}
+li p{font-size:16px;line-height:1.7;color:var(--fg-dim);}
+code{display:block;margin-top:4px;font-family:var(--mono);font-size:14px;line-height:1.7;color:var(--fg);overflow-wrap:anywhere;}
 </style>

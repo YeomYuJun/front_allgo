@@ -2,6 +2,8 @@
 // 장 목록. 연출 설정(VITE_AI_DIRECT, 개발 서버는 ?direct=on)이 켜진 키트 기록에서 구성 notes 마다 장을 나눠 보인다.
 // 장은 지금 재생 중인 봉투(envelope, 직접 입력 재생 포함)로 계산한다. 장을 누르면 그 장의 첫 프레임으로 옮긴다. "구간마다 멈춤" 이 켜져 있으면 재생 중 장 경계에서 멈춘다.
 import { computed, ref, watch } from 'vue'
+import AiPanel from '../AiPanel.vue'
+import ToggleControl from '../../ui/ToggleControl.vue'
 import { chapters, directOn } from '@allgomath/scenekit/scene/direct.js'
 
 const props = defineProps({
@@ -58,30 +60,24 @@ watch(head, (now, before) => {
 </script>
 
 <template>
-  <section v-if="result.list.length || result.ambiguous" class="ap-chapters" aria-label="장 목록">
-    <div class="row">
-      <b>실행 구간</b>
-      <label class="muted"><input v-model="pauseEach" type="checkbox"> 구간마다 멈춤</label>
-    </div>
-    <p v-if="result.ambiguous" class="muted">단계 수가 같은 예제가 여러 개라서 지금 재생 중인 기록의 구간을 알 수 없습니다.</p>
+  <AiPanel v-if="result.list.length || result.ambiguous" title="실행 구간">
+    <template #action><ToggleControl v-model="pauseEach" label="구간마다 멈춤" /></template>
+    <p v-if="result.ambiguous" class="note">단계 수가 같은 예제가 여러 개라서 지금 재생 중인 기록의 구간을 알 수 없습니다.</p>
     <ol v-else>
       <li v-for="(c, i) in result.list" :key="c.k">
         <button type="button" :class="{ on: i === current }" :aria-current="i === current ? 'step' : undefined" @click="go(c)">
-          <span class="k">{{ c.k }}</span>{{ c.text }}
+          <span class="k">{{ c.k }}</span><span>{{ c.text }}</span>
         </button>
       </li>
     </ol>
-  </section>
+  </AiPanel>
 </template>
 
 <style scoped>
-.ap-chapters { border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
-.row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.row b { font-family: var(--num); font-size: 12px; letter-spacing: .04em; }
-.muted { font-family: var(--num); font-size: 12px; color: var(--fg-mute); }
-.row label { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
-ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
-button { width: 100%; text-align: left; background: none; border: 0; border-left: 3px solid var(--line); padding: 4px 10px; color: var(--fg-dim); font: inherit; cursor: pointer; }
-button.on { border-left-color: var(--acc); color: var(--fg); }
-.k { font-family: var(--num); font-size: 11px; color: var(--fg-mute); margin-right: 8px; }
+.note{font-size:14px;line-height:1.7;color:var(--fg-mute);}
+ol{display:grid;gap:4px;margin:0 -12px;padding:0;list-style:none;}
+ol button{display:grid;grid-template-columns:32px minmax(0,1fr);gap:8px;align-items:baseline;width:100%;min-height:44px;padding:8px 12px;border-radius:var(--r-ctrl);font-size:14px;line-height:1.7;text-align:left;color:var(--fg-dim);cursor:pointer;transition:background .2s,color .2s;}
+ol button:hover{color:var(--fg);}
+ol button.on{background:var(--row-on);color:var(--fg);}
+.k{font-variant-numeric:tabular-nums;color:var(--fg-mute);}
 </style>
