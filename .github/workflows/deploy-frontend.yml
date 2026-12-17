@@ -44,7 +44,7 @@ jobs:
       # 4. Vue 프로덕션 빌드
       - name: Build Vue project
         env:
-          VITE_AI_LAB: hidden
+          VITE_AI_LAB: 'on'
           # AI Lab 그림은 키트 렌더러로, 키트 기록은 기존 계측이 실패했을 때만
           VITE_AI_RENDERER: kit
           VITE_AI_SCENE: fallback
