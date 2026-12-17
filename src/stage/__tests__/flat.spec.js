@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { fitCells, mix } from '../flat/cells.js'
 import { fitLanes, pickTask } from '../flat/greedy.js'
 import { pointsFrom } from '../flat/picture.js'
+import { ADDED, addedWall, detourMaze } from '../flat/detour.js'
 
 describe('flat cells', () => {
   it('finds the cell under the pointer and nothing outside the grid', () => {
@@ -22,6 +23,16 @@ describe('flat cells', () => {
   })
 
   it('mixes colors', () => expect(mix('#000000', '#ffffff', 0.5)).toBe('rgb(128 128 128)'))
+})
+
+it('the home maze adds one wall at a time on an open cell', () => {
+  const first = detourMaze(0), last = detourMaze(ADDED)
+  expect([first.cols * first.rows, first.walls.length]).toEqual([96, 96])
+  for (let n = 1; n <= ADDED; n++) {
+    const a = detourMaze(n - 1).walls, b = detourMaze(n).walls
+    expect(b.flatMap((on, u) => (on !== a[u] ? [u] : []))).toEqual([addedWall(n)])
+  }
+  expect([last.walls[last.start], last.walls[last.goal]]).toEqual([false, false])
 })
 
 it('a task bar is held by its middle or by either end', () => {

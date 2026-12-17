@@ -1,7 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { fill, num, tile } from '../points.js'
 import { createSurface, describeDescent, pathPoint, plotterPoints } from '../plots/plotter.js'
-import { createBfsPlot } from '../plots/bfs.js'
 import { createFourierPlot } from '../plots/fourier.js'
 
 const R = 2, n = 16
@@ -56,17 +55,7 @@ describe('plotter points', () => {
   })
 })
 
-describe('bfs and fourier points', () => {
-  it('bfs progress goes from hidden to the full path', () => {
-    const p = createBfsPlot(2000)
-    p.setMaze({ cols: 4, rows: 4, walls: new Array(16).fill(false), start: 0, goal: 3 })
-    expect(p.progress(0, 0)).toBeLessThan(0)
-    p.setTrace({ order: [0, 1, 2, 3], dist: [0, 1, 2, 3], path: [0, 1, 2, 3] })
-    expect(p.progress(2, 0)).toBe(0.5)
-    expect(p.progress(4, 1)).toBe(1.5)
-    expect([...p.build()].every(Number.isFinite)).toBe(true)
-  })
-
+describe('fourier points', () => {
   it('fourier sums the coefficients of the response', () => {
     const p = createFourierPlot(2000)
     p.set([{ n: 1, a: 1 }, { n: 3, a: 1 / 3 }], 'square')

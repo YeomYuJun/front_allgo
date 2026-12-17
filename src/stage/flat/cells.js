@@ -17,9 +17,9 @@ export function textRoom(w) {
   return w < 1000 ? [76, 76, 24] : [52, 76, 24]
 }
 
-/* 무대 w x h 에 cols x rows 칸을 놓는다. 칸의 크기는 most 를 넘지 않는다 */
-export function fitCells(cols, rows, w, h, dpr = 1, most = Infinity) {
-  const [top, bottom, side] = textRoom(w), snap = (v) => Math.round(v * dpr) / dpr
+/* 무대 w x h 에 cols x rows 칸을 놓는다. 칸의 크기는 most 를 넘지 않는다. room 은 위, 아래, 옆의 여백 */
+export function fitCells(cols, rows, w, h, dpr = 1, most = Infinity, room = textRoom(w)) {
+  const [top, bottom, side] = room, snap = (v) => Math.round(v * dpr) / dpr
   const k = Math.max(1, Math.floor(Math.min(most, (w - side * 2) / cols, (h - top - bottom) / rows) * dpr)) / dpr
   const gap = Math.max(1, Math.round(k * 0.05 * dpr)) / dpr
   const x0 = snap((w - k * cols) / 2), y0 = snap(top + (h - top - bottom - k * rows) / 2)

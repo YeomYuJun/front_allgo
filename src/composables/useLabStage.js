@@ -4,6 +4,7 @@ import { POINTS, project, stage } from '../stage/stage.js'
 import { clamp } from '../stage/points.js'
 import { MODE } from '../stage/shaders.js'
 import { pointsFrom } from '../stage/flat/picture.js'
+import { createPixels } from '../stage/flat/pixels.js'
 import { fillView } from '../stage/plots/plane.js'
 import { bg } from '../lib/theme.js'
 
@@ -32,7 +33,7 @@ const KEY_TURN = { ArrowLeft: [-0.12, 0], ArrowRight: [0.12, 0], ArrowUp: [0, 0.
  */
 export function useLabStage(slotRef, plot) {
   const flat = !!plot.paint
-  let key = null, orbit = [0, 0], shown = null, grab = null, inkSig = null, ready = false, pixels = null, share = 0
+  let key = null, orbit = [0, 0], shown = null, grab = null, inkSig = null, ready = false, share = 0
   const ctx = { tool: false, lab: true }
   const picture = () => ({ mode: flat ? MODE.order : plot.mode, color: plot.lab, view })
 
@@ -68,8 +69,7 @@ export function useLabStage(slotRef, plot) {
   function drawFlat() {
     const el = slotRef.value?.ink, c = key && (ready || (ctx.done && stage.state.docked)) ? el?.getContext('2d') : null
     if (!c) return
-    const d = window.devicePixelRatio || 1, want = size().map((v) => Math.round(v * d))
-    const [w, h] = pixels && pixels.every((v, i) => Math.abs(v - want[i]) < 2) ? pixels : want, sig = JSON.stringify([w, h, d, plot.inkKey?.()])
+    const d = window.devicePixelRatio || 1, [w, h] = pixels.of(...size(), d), sig = JSON.stringify([w, h, d, plot.inkKey?.()])
     if (sig === inkSig) return
     inkSig = sig
     if (el.width !== w || el.height !== h) { el.width = w; el.height = h }
@@ -77,11 +77,7 @@ export function useLabStage(slotRef, plot) {
     paint(c, w / d, h / d)
     if (!ready) { ready = true; el.classList.add('ready') }
   }
-  // 배율이 정수가 아니면 요소의 크기가 화소와 딱 맞지 않는다. 브라우저가 실제로 쓰는 화소 수를 받아 캔버스를 만든다
-  const watcher = flat && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(([e]) => {
-    const b = e.devicePixelContentBoxSize?.[0]
-    pixels = b ? [b.inlineSize, b.blockSize] : null
-  }) : null
+  const pixels = flat ? createPixels() : null
 
   function turn(dx, dy) {
     const v = plot.view()
@@ -160,10 +156,10 @@ export function useLabStage(slotRef, plot) {
     for (const n in EVENTS) surface.addEventListener(n, EVENTS[n])
     const fly = stage.use(driver) && !stage.state.docked
     stage.dock(slot, fly)
-    try { watcher?.observe(slotRef.value.ink, { box: 'device-pixel-content-box' }) } catch { /* 이 크기를 알려 주지 않는 브라우저는 배율로 계산한다 */ }
+    pixels?.watch(slotRef.value.ink)
   })
   onBeforeUnmount(() => {
-    watcher?.disconnect()
+    pixels?.stop()
     // 나갈 때는 지금 그림과 같은 점에서 다음 화면으로 이어진다
     if (ready) points(false)
     if (key) stage.freeze(key, shown || view())
