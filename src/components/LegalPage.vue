@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
 import { LEGAL } from '../content/legal.js'
+import ListLink from './ui/ListLink.vue'
 
 const route = useRoute()
 const page = computed(() => LEGAL[route.path] ?? null)
@@ -10,6 +11,7 @@ const page = computed(() => LEGAL[route.path] ?? null)
 <template>
   <article v-if="page" class="legal wrap">
     <header>
+      <ListLink />
       <h1>{{ page.nameKo }}</h1>
       <p class="sub">{{ page.subtitle }}</p>
     </header>

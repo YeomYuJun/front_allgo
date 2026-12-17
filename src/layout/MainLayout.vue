@@ -1,7 +1,6 @@
 <script setup>
 import { computed, ref, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ALL_LABS } from '../lib/landingAlgorithms.js'
 import { homeNav, toList, toMotion, toTop } from '../stage/homeNav.js'
 import StageCanvas from '../components/stage/StageCanvas.vue'
 import SiteFooter from '../components/ui/SiteFooter.vue'
@@ -25,9 +24,10 @@ function goTop() {
   if (onHome.value) window.scrollTo({ top: 0, behavior: 'smooth' })
   else router.push(toTop())
 }
+// 홈의 두 화면을 오간다. 다른 페이지에서는 제목 앞의 ListLink 로 돌아간다
 function swap() {
   if (onHome.value) { router.push(toMotion(window.scrollY > window.innerHeight * 0.5 ? homeNav.lab : 1)); return }
-  router.push(toList(isLanding.value ? homeNav.lab : ALL_LABS.findIndex((a) => a.route === route.path) + 1))
+  router.push(toList(homeNav.lab))
 }
 
 onMounted(() => window.addEventListener('agm:api-error', onApiError))
@@ -50,7 +50,7 @@ onBeforeUnmount(() => {
           <text x="102" y="64" font-size="42" font-weight="700">AllgoMath</text>
         </svg>
       </a>
-      <button type="button" class="swap" @click="swap">{{ onHome ? '실험 훑어보기' : '전체 보기' }}</button>
+      <button v-if="isLanding" type="button" class="swap" @click="swap">{{ onHome ? '전체 훑어보기' : '목록 보기' }}</button>
     </nav>
     <slot />
     <transition name="toastfade">
@@ -72,12 +72,14 @@ nav.away:not(:focus-within){transform:translateY(-100%);}
 .lockup text{fill:var(--fg);font-family:var(--sans);}
 .swap{min-height:44px;padding:0 4px;font-size:16px;font-weight:500;color:var(--fg);}
 .swap:hover{color:var(--acc);}
-/* 소개 화면에서는 오른쪽 이름 목록 위의 "전체 보기" 를 쓴다 */
+/* 소개 화면에서는 오른쪽 이름 목록 위의 "목록 보기" 를 쓴다 */
 .quiet .swap{visibility:hidden;}
 .api-toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:80;width:max-content;max-width:calc(100vw - 32px);font-size:14px;color:var(--fg);background:var(--glass-strong);border:1px solid var(--danger);border-radius:var(--r-ctrl);padding:12px 16px;}
 .toastfade-enter-active,.toastfade-leave-active{transition:opacity .2s;}
 .toastfade-enter-from,.toastfade-leave-to{opacity:0;}
-.foot{border-top:1px solid var(--line-2);}
+/* 내용이 짧은 화면에서도 바닥글을 맨 아래에 둔다 */
+.agm-root{display:flex;flex-direction:column;min-height:100dvh;}
+.foot{margin-top:auto;}
 @media (max-width:860px){
   nav{height:56px;padding:0 16px;}
   .quiet .swap{visibility:visible;}

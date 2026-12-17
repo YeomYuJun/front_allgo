@@ -1,4 +1,4 @@
-import { flushPromises, mount } from '@vue/test-utils'
+import { mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import { describe, it, expect, afterEach, beforeEach } from 'vitest'
 import { createRouter, createMemoryHistory } from 'vue-router'
@@ -23,21 +23,16 @@ beforeEach(() => { homeNav.view = ''; homeNav.lab = 1; homeNav.deep = false })
 afterEach(() => { wrapper?.unmount() })
 
 describe('MainLayout', () => {
-  it('lab pages link back to the list with the current lab selected', async () => {
-    const router = await mountAt('/fourier')
-    expect(wrapper.get('.swap').text()).toBe('전체 보기')
+  it('lab pages have a footer and no view switch', async () => {
+    await mountAt('/fourier')
+    expect(wrapper.find('.swap').exists()).toBe(false)
     expect(wrapper.find('footer').exists()).toBe(true)
-    let target = null
-    router.beforeEach((to) => { target = to })
-    await wrapper.get('.swap').trigger('click')
-    await flushPromises()
-    expect(target.fullPath).toBe('/#home')
   })
 
   it('home swaps to the motion view and has its own footer', async () => {
     homeNav.view = 'home'
     await mountAt('/#home')
-    expect(wrapper.get('.swap').text()).toBe('실험 훑어보기')
+    expect(wrapper.get('.swap').text()).toBe('전체 훑어보기')
     expect(wrapper.find('footer').exists()).toBe(false)
   })
 

@@ -7,6 +7,7 @@ import Hint from './ui/Hint.vue'
 import Transport from './ui/Transport.vue'
 import Tabs from './ui/Tabs.vue'
 import CodeBlock from './ui/CodeBlock.vue'
+import ListLink from './ui/ListLink.vue'
 import Stepper from './ui/Stepper.vue'
 import StatusPill from './ui/StatusPill.vue'
 import { useAiPipeline, MAX_REPAIRS, KEEP_RESULTS, CUSTOM_INPUT_MAX } from '../composables/useAiPipeline.js'
@@ -626,9 +627,7 @@ onBeforeUnmount(() => {
 <template>
   <main class="wrap">
     <div class="crumb">
-      <RouterLink to="/">Index</RouterLink>
-      <span class="sep">/</span><span>AI</span>
-      <span class="sep">/</span><span>Problem Lab</span>
+      <ListLink /><span class="sep">/</span><span>AI Problem Lab</span>
     </div>
     <header class="head">
       <div class="l">
@@ -1041,8 +1040,7 @@ onBeforeUnmount(() => {
 /* 상자가 안 보일 때 빈 자리가 남지 않게 controls 의 줄 간격(16px)을 상쇄한다 */
 .ap-turnstile { margin-bottom: -16px; }
 .wrap{max-width:1280px;margin:0 auto;padding:96px 40px 40px;position:relative;z-index:3;}
-.crumb{display:flex;align-items:center;gap:12px;font-family:var(--num);font-size:12px;color:var(--fg-mute);letter-spacing:.04em;margin-bottom:26px;}
-.crumb a:hover{color:var(--acc);}
+.crumb{display:flex;align-items:center;gap:12px;font-size:16px;color:var(--fg-mute);margin-bottom:24px;}
 .crumb .sep{opacity:.5;}
 .head{display:flex;align-items:flex-end;justify-content:space-between;gap:30px;flex-wrap:wrap;border-bottom:1px solid var(--line);padding-bottom:34px;}
 .head .l{display:flex;flex-direction:column;gap:16px;}
