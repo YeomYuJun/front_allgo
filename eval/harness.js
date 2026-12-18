@@ -35,6 +35,12 @@ function plain(x) {
   return s.length > DETAIL_MAX ? { truncated: s.slice(0, DETAIL_MAX) } : JSON.parse(s)
 }
 
+// 길이를 자르지 않는 JSON 사본. 옮길 수 없으면 null
+function jsonCopy(x) {
+  if (x == null) return null
+  try { return JSON.parse(JSON.stringify(x, (_k, v) => (typeof v === 'bigint' ? String(v) : v))) } catch { return null }
+}
+
 /* 게이트 결과 요약. 실패한 검사는 게이트가 돌려준 detail 과 수정 요청용 repair 를 그대로 담는다 */
 function gateOf(g) {
   if (!g) return null
@@ -133,9 +139,9 @@ function recordingApi(base) {
       trail.push({ kind: 'request', stage, mode: body.mode, target: body.target || null, format: body.format || null, failure: plain(body.failure), basedOn: plain(body.basedOn), jobs: r.jobs.map((j) => ({ jobId: j.jobId, task: j.task, model: j.model })) })
       return r
     },
-    async getJob(jobId) {
+    async getJob(jobId, opts) {
       if (!startedAt.has(jobId)) startedAt.set(jobId, performance.now())
-      const j = await base.getJob(jobId)
+      const j = await base.getJob(jobId, opts)
       if ((j.status === 'done' || j.status === 'failed') && !seen.has(jobId)) {
         seen.add(jobId)
         const a = j.artifact
@@ -224,6 +230,8 @@ async function runProblem(problem, opts = {}) {
     ms: Math.round(performance.now() - t0),
     artifacts: { ir: s.ir, solution: s.solution, brute: s.brute, plan: s.plan, composition: s.composition || null },
     trail: rec.trail,
+    // 프레임이 있는 첫 예제의 재생 봉투. 도구가 재생 품질을 판정하고 결과 폴더에 따로 저장한다(results.json 에는 넣지 않는다)
+    replayEnvelope: jsonCopy((s.envelopes || []).find((e) => e && Array.isArray(e.frames) && e.frames.length) || null),
   }
   p.cancel()
   return out
