@@ -472,7 +472,7 @@ async function main() {
     // 3차원 무대 렌더러의 그림은 페이지가 부르는 이 함수가 상자를 스크린숏으로 떠서 data URL 로 돌려준다
     await page.exposeFunction('agmShot', async (id) => `data:image/png;base64,${(await page.locator(`#${id}`).screenshot()).toString('base64')}`)
     page.on('pageerror', (e) => console.error(`[page] ${e.message}`))
-    await page.goto(`http://localhost:${o.port}/eval/replay.html`)
+    await page.goto(`http://localhost:${o.port}/eval/replay.html`, { timeout: 180000 })
     await page.waitForFunction(() => window.__agmReplay && window.__agmReplay.ready, null, { timeout: 60000 })
     const available = await page.evaluate(() => window.__agmReplay.renderers)
     const renderers = o.renderers || available

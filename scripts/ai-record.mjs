@@ -127,7 +127,7 @@ function insertionOf(insertions, line, names) {
  * - skip: 같은 반복문 안의 다른 기록 호출보다 프레임이 적게 나온 기록 호출. 반복에서 값이 직전과 같아 기록(단계)이 생략됐을 수 있다
  * - pointer: 단계의 코드 줄이 배열 칸을 읽는데(a[k]) 그 배열 줄에 포인터·경계·표시가 없다
  */
-function analyse(rec, env, sampleNo) {
+export function analyse(rec, env, sampleNo) {
   const code = rec.vizSolution ? rec.vizSolution.code : rec.solution ? rec.solution.code : ''
   const lines = code.split('\n')
   const insertions = (rec.record === 'kit' && rec.composition ? rec.composition.insertions : rec.insertions) || []
@@ -172,7 +172,10 @@ function analyse(rec, env, sampleNo) {
       const top = Math.max(...list.map((i) => perIns.get(i) || 0))
       for (const i of list) {
         const c = perIns.get(i) || 0
-        if (c < top) findings.push({ kind: 'skip', k: null, msg: `${insertions[i].afterLine}번 줄 뒤의 \`${insertions[i].call}\` 는 ${c}번 기록됐지만 같은 반복문(${loop}번 줄)의 다른 기록은 ${top}번 나왔다. 반복에서 값이 직전과 같아 단계가 생략됐을 수 있다(조건문 안의 기록이면 정상)` })
+        const why = c === 0
+          ? '한 번도 프레임을 내지 않았다. 기록 자리가 break, continue, return 뒤라 실행되지 않거나 값이 처음부터 같다'
+          : '반복에서 값이 직전과 같아 단계가 생략됐을 수 있다(조건문 안의 기록이면 정상)'
+        if (c < top) findings.push({ kind: 'skip', k: null, msg: `${insertions[i].afterLine}번 줄 뒤의 \`${insertions[i].call}\` 는 ${c}번 기록됐지만 같은 반복문(${loop}번 줄)의 다른 기록은 ${top}번 나왔다. ${why}` })
       }
     }
   }
@@ -307,7 +310,9 @@ async function main() {
   console.log(`steps: ${path.join(outDir, 'steps.md')}`)
 }
 
-main().catch((e) => {
-  console.error(e.message)
-  process.exit(1)
-})
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((e) => {
+    console.error(e.message)
+    process.exit(1)
+  })
+}
