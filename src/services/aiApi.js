@@ -157,9 +157,10 @@ export function createAiApi({ http } = {}) {
       return { runId: d.runId || null, jobs: Array.isArray(d.jobs) ? d.jobs : [] }
     },
 
-    /* 작업 조회. 반환: { status, task, data, artifact, error }. artifact 는 { stage, ver, data, ... } 봉투 */
-    async getJob(jobId) {
-      const d = await call('get', `/jobs/${jobId}`)
+    /* 작업 조회. 반환: { status, task, data, artifact, error }. artifact 는 { stage, ver, data, ... } 봉투.
+       waitMs 가 있으면 서버가 작업이 끝나거나 그 시간이 지날 때까지 응답을 미룬다(이 값을 모르는 서버는 바로 답한다) */
+    async getJob(jobId, { waitMs = 0 } = {}) {
+      const d = await call('get', waitMs > 0 ? `/jobs/${jobId}?waitMs=${Math.floor(waitMs)}` : `/jobs/${jobId}`)
       return {
         status: d.status,
         task: d.task || null,
@@ -206,18 +207,23 @@ export function createAiApi({ http } = {}) {
 }
 
 export const JOB_DEADLINE_MS = 10 * 60 * 1000
+// 작업 조회 한 번을 서버가 붙들고 있는 시간. 요청 시간 제한(15초)과 서버 상한(jobsPoll.maxWaitMs)보다 짧게 둔다
+export const JOB_WAIT_MS = 8000
 const POLL_SOFT_FAILS = 3
 
-/* 작업이 끝날 때까지 intervalMs 간격으로 조회한다. 반환: 끝난 작업(status done 또는 failed).
+/* 작업이 끝날 때까지 조회한다. 반환: 끝난 작업(status done 또는 failed).
+   조회마다 waitMs 를 보내 서버가 작업이 끝날 때 바로 답하게 하고, 조회가 intervalMs 보다 빨리 돌아왔을 때만 남은 시간을 쉰다
+   (waitMs 를 모르는 서버에는 intervalMs 간격의 조회가 된다).
    연결 실패, 5xx, 조회 한도(429)는 연속 POLL_SOFT_FAILS 회까지 다시 조회하고, deadlineMs 를 넘기면 JOB_TIMEOUT 으로 끝낸다 */
-export async function pollJob(api, jobId, { intervalMs = 1500, isCancelled = () => false, sleep = defaultSleep, deadlineMs = JOB_DEADLINE_MS, now = Date.now } = {}) {
+export async function pollJob(api, jobId, { intervalMs = 1500, waitMs = JOB_WAIT_MS, isCancelled = () => false, sleep = defaultSleep, deadlineMs = JOB_DEADLINE_MS, now = Date.now } = {}) {
   const until = now() + deadlineMs
   let soft = 0
   for (;;) {
     if (isCancelled()) throw new AiApiError(0, 'CANCELLED', 'cancelled')
     let job = null
+    const asked = now()
     try {
-      job = await api.getJob(jobId)
+      job = await api.getJob(jobId, { waitMs })
       soft = 0
     } catch (e) {
       const retryable = e instanceof AiApiError && (e.status === 0 || e.status >= 500 || e.status === 429)
@@ -226,7 +232,8 @@ export async function pollJob(api, jobId, { intervalMs = 1500, isCancelled = () 
     }
     if (job && (job.status === 'done' || job.status === 'failed')) return job
     if (now() > until) throw new AiApiError(0, 'JOB_TIMEOUT', 'job did not finish in time')
-    if (job) await sleep(intervalMs)
+    const rest = intervalMs - (now() - asked)
+    if (job && rest > 0) await sleep(rest)
   }
 }
 

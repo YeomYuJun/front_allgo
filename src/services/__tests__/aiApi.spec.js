@@ -33,7 +33,7 @@ describe('aiApi', () => {
     const { calls, http } = recorder({
       'post /problems': { status: 202, data: { problemHash: H, cache: 'miss', artifacts: {}, jobId: 'j1', runId: 'r1' } },
       [`post /problems/${H}/stages/solve`]: { status: 202, data: { runId: 'r1', jobs: [{ jobId: 'j2', task: 'solution', model: 'm' }] } },
-      'get /jobs/j2': () => ({ status: 200, data: n++ ? { jobId: 'j2', task: 'solution', status: 'done', result: { data: null, artifact: { stage: 'solution', ver: 2, data: { code: 'x' } } }, error: null } : { jobId: 'j2', status: 'running', result: null, error: null } }),
+      'get /jobs/j2?waitMs=8000': () => ({ status: 200, data: n++ ? { jobId: 'j2', task: 'solution', status: 'done', result: { data: null, artifact: { stage: 'solution', ver: 2, data: { code: 'x' } } }, error: null } : { jobId: 'j2', status: 'running', result: null, error: null } }),
     })
     const api = createAiApi({ http })
     const r = await api.intake({ statement: 's', samples: [{ input: '1', output: '2' }] })
@@ -44,6 +44,22 @@ describe('aiApi', () => {
     expect(await api.requestStage(H, 'solve', { runId: 'r1', mode: 'first' })).toEqual({ runId: 'r1', jobs: [{ jobId: 'j2', task: 'solution', model: 'm' }] })
     const job = await pollJob(api, 'j2', { sleep: () => Promise.resolve() })
     expect(job).toEqual({ status: 'done', task: 'solution', data: null, artifact: { stage: 'solution', ver: 2, data: { code: 'x' } }, error: null })
+  })
+
+  it('polls with waitMs and sleeps only the part of the interval the request did not use', async () => {
+    const seen = []
+    const slept = []
+    let t = 0
+    let n = 0
+    const api = { getJob: async (id, o) => { seen.push(o); t += n === 0 ? 100 : 2000; return { status: n++ < 2 ? 'running' : 'done' } } }
+    const job = await pollJob(api, 'j', { intervalMs: 700, now: () => t, sleep: async (ms) => { slept.push(ms) } })
+    expect(job.status).toBe('done')
+    expect(seen).toEqual([{ waitMs: 8000 }, { waitMs: 8000 }, { waitMs: 8000 }])
+    // first poll returned after 100ms (a server that ignores waitMs), the second was held 2000ms
+    expect(slept).toEqual([600])
+    const { calls, http } = recorder({ 'get /jobs/j9?waitMs=8000': { status: 200, data: { status: 'done', result: null } } })
+    await pollJob(createAiApi({ http }), 'j9')
+    expect(calls[0].url).toBe('/jobs/j9?waitMs=8000')
   })
 
   it('sends custom only on kit instrument requests when the custom setting is on', async () => {

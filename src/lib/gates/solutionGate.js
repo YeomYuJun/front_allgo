@@ -333,11 +333,14 @@ export async function runSolutionGate({
                 return { rung, message: e instanceof IrError ? e.message : String(e && e.message) }
               }
             }
-            const b = await run('js', { code: brute.code, stdin: input, timeoutMs: STRESS_TIMEOUT_MS, seed })
+            // 완전탐색과 풀이를 서로 다른 sandbox(lane)에서 동시에 돌린다. 완전탐색이 시간 초과나 출력 상한이면 풀이 결과는 쓰지 않는다
+            const [b, s] = await Promise.all([
+              run('js', { code: brute.code, stdin: input, timeoutMs: STRESS_TIMEOUT_MS, seed }),
+              run('js', { code: solution.code, stdin: input, timeoutMs: STRESS_TIMEOUT_MS, seed, lane: 1 }),
+            ])
             if (b.status === 'timeout') { stats.stressSkippedRungs.push({ rung, scale, at: k, values }); break }
             // 기대 출력이 sandbox 출력 상한을 넘는 입력은 대조할 수 없으므로 빼고 수만 센다
             if (b.status === 'output-limit') { stats.stressOutputLimited = (stats.stressOutputLimited || 0) + 1; continue }
-            const s = await run('js', { code: solution.code, stdin: input, timeoutMs: STRESS_TIMEOUT_MS, seed })
             stats.stressExecuted++
             if (values === 'scaled') stats.stressScaledValues = (stats.stressScaledValues || 0) + 1
             if (b.status !== 'ok') { mismatches.push({ input, who: 'brute', status: b.status, error: b.error, brute: b.stdout, solution: s.stdout }); continue }

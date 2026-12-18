@@ -58,7 +58,7 @@ export async function observeSamples({ solutionCode, examples, run, seed = 'obse
 export const INSERT_CHECK = {
   BAD_CALL: 'callForm', BAD_PLAN: 'callForm', BAD_NOTE: 'callForm',
   IMPURE_ARG: 'argPurity',
-  BAD_POSITION: 'position', BAD_LINE: 'position', PARSE_ERROR: 'position', CALL_BEFORE_VIEW: 'position',
+  BAD_POSITION: 'position', BAD_LINE: 'position', PARSE_ERROR: 'position', CALL_BEFORE_VIEW: 'position', UNREACHABLE: 'position',
   UNKNOWN_VIEW: 'recordSchema', UNKNOWN_TYPE: 'recordSchema', BAD_VERB: 'recordSchema', BAD_ARGS: 'recordSchema',
   BAD_SHAPE: 'recordSchema', BAD_TAG: 'recordSchema', VIEW_TYPE_MISMATCH: 'recordSchema',
   VIEW_UNUSED: 'coverage',

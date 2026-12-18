@@ -206,12 +206,14 @@ export function createSandboxHost({ lang = 'js', pyodideVersion = PYODIDE_VERSIO
 }
 
 // 게이트가 쓰는 실행 함수. 언어별 host 를 처음 쓸 때 만든다. run(lang, req) -> 실행 결과
+// req.lane(JS 만, 1 이상의 정수)이 있으면 그 번호의 host(iframe)를 따로 써서 기본 host 의 실행과 동시에 돈다
 export function createSandboxRunner(opts = {}) {
   const hosts = {}
   return {
     run(lang, req) {
-      if (!hosts[lang]) hosts[lang] = createSandboxHost({ ...opts, lang })
-      return hosts[lang].run(req)
+      const key = lang === 'js' && req && req.lane ? `${lang}:${req.lane}` : lang
+      if (!hosts[key]) hosts[key] = createSandboxHost({ ...opts, lang })
+      return hosts[key].run(req)
     },
     dispose() {
       for (const h of Object.values(hosts)) h.dispose()

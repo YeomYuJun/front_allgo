@@ -327,9 +327,12 @@ export function createFakeAiHttp({ scenario = 'ok', delayMs = 900, legacy = fals
 
   async function get(url) {
     if (/^\/quota(\?|$)/.test(url)) return { status: 200, data: { newProblem: { remaining: quotaLeft, limit: FAKE_QUOTA, resetInSec: 3600 } } }
-    const m = /^\/jobs\/(.+)$/.exec(url)
+    const m = /^\/jobs\/([^?]+)(?:\?waitMs=(\d+))?$/.exec(url)
     const j = m && jobs.get(m[1])
     if (!j) throw reject(404, 'JOB_NOT_FOUND')
+    // waitMs 가 있으면 실제 서버처럼 작업이 끝나거나 그 시간이 지날 때까지 응답을 미룬다
+    const hold = Math.min(Number(m[2] || 0), j.doneAt - Date.now())
+    if (hold > 0) await new Promise((r) => setTimeout(r, hold))
     const base = { jobId: j.id, runId, problemHash: hash, stage: j.stage, task: j.task, model: 'fake', error: null }
     if (Date.now() < j.doneAt) return { status: 200, data: { ...base, status: 'running', result: null } }
     return { status: 200, data: { ...base, status: 'done', result: { artifact: j.artifact, data: j.data } } }
