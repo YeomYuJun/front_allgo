@@ -248,7 +248,7 @@ async function render(o, rec, envs, outDir) {
     await page.exposeFunction('agmShot', async (id) => `data:image/png;base64,${(await page.locator(`#${id}`).screenshot()).toString('base64')}`)
     page.on('pageerror', (e) => console.error(`[page] ${e.message}`))
     const open = async () => {
-      await page.goto(`http://localhost:${o.port}/eval/replay.html`)
+      await page.goto(`http://localhost:${o.port}/eval/replay.html`, { timeout: 180000 })
       await page.waitForFunction(() => window.__agmReplay && window.__agmReplay.drawRecord, null, { timeout: 60000 })
     }
     await open()

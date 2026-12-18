@@ -17,7 +17,7 @@ import { createStage } from './stage.js'
 import { signature } from './plateGeometry.js'
 import { createPlateView } from './plateView.js'
 import { createLook } from './look.js'
-import { probeScene, frameBoxes, centerOf, boundsCenter, arrangePlates, stackPlates, framePoints, VIEW_DEEP, VIEW_FLAT, VIEW_FLOOR, readableOrbit, liftScale, gapScale, tiltOf, flatPose, createCameraMotion } from './motion.js'
+import { probeScene, frameBoxes, centerOf, boundsCenter, arrangePlates, stackPlates, framePoints, viewOf, readableOrbit, liftScale, gapScale, tiltOf, flatPose, createCameraMotion } from './motion.js'
 import { createSolids } from './solids.js'
 import { screenItems, screenOcclusion } from './screenText.js'
 import { createLabelLayer, viewProjection } from '../../gfx/labelLayer.js'
@@ -577,7 +577,7 @@ export function createStageRenderer(opts = {}) {
         const padded = lineBoxes.map((b) => (b ? { x: b.x - PLATE_PAD, y: b.y - PLATE_PAD, w: b.w + 2 * PLATE_PAD, h: b.h + 2 * PLATE_PAD } : null))
         const moves = arrangePlates(padded, probe.upLines, at, UNIT, (line) => (probe.lineLift.get(line) || 0) * UNIT * hi)
         // 위아래로 붙은 선 줄은 위 줄의 판 여백과 떠오른 칸에 가리지 않게 아래 줄을 내린다
-        const pitch = (probe.floor ? VIEW_FLOOR : probe.deep ? VIEW_DEEP : VIEW_FLAT).pitch
+        const pitch = viewOf(probe).pitch
         for (const [line, m] of stackPlates(padded, probe.upLines, moves, at, UNIT, (l) => (probe.lineLift.get(l) || 0) * hi, pitch)) moves.set(line, m)
         const points = framePoints(padded, probe.upLines, moves, at, UNIT, probe.lifted, hi)
         arrange = { upLines: probe.upLines, moves }

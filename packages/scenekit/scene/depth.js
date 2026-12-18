@@ -97,6 +97,14 @@ export function splitPlates(nodes) {
 }
 
 /* 장면에 깊이가 있는지: sheet 가 있거나 liftMin 보다 높이 떠오른 노드가 있으면 true */
+/*
+ * 깊이가 값의 공간 축인지: 세 축 표의 층(sheet), 세 번째 좌표가 있는 그래프의 공과 카메라를 향하는 글자(billboard),
+ * 평면 구성 요소의 z 축. 칸 값을 막대 높이로 띄운 것(배열, 격자, 트리의 높이)은 칸의 글자와 같은 값이라 공간 축이 아니다
+ */
+export function hasSpace(nodes) {
+  return nodes.some((n) => Number.isInteger(n.sheet) || n.billboard === true || n.kind === 'ball' || (typeof n.key === 'string' && n.key.endsWith(':axis:z')))
+}
+
 export function hasDepth(nodes, liftMin = 12) {
   return nodes.some((n) => Number.isInteger(n.sheet) || liftOf(n) > liftMin)
 }

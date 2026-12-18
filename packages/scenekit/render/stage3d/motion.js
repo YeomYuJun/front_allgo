@@ -1,10 +1,10 @@
 // 무대의 카메라: 장면의 깊이 판정, 줄 상자들의 범위에 맞춘 카메라 방향과 거리, 평면과 입체 사이의 사상과 카메라 연출.
 
-import { hasDepth, liftOf, lineOfKey } from '../../scene/depth.js'
+import { hasDepth, hasSpace, liftOf, lineOfKey } from '../../scene/depth.js'
 
-// 처음 보는 방향(라디안): 깊이가 있는 장면과 평면에 가까운 장면
+// 처음 보는 방향(라디안): 값이 공간 축을 가진 장면(hasSpace)은 비스듬히, 그 밖의 장면은 정면에서 본다
 export const VIEW_DEEP = { yaw: -0.4, pitch: 0.26 }
-export const VIEW_FLAT = { yaw: -0.14, pitch: 0.08 }
+export const VIEW_FLAT = { yaw: 0, pitch: 0 }
 // 바닥에 눕힌 판이 있는 장면: 위에서 내려다본다
 export const VIEW_FLOOR = { yaw: -0.5, pitch: 0.74 }
 // 카메라가 담는 범위의 하한(화면 크기에 대한 비율). 작은 장면이 지나치게 커지지 않게 한다
@@ -14,11 +14,12 @@ const LIFT_MARGIN_MAX = 0.4
 
 /*
  * 처음, 가운데, 마지막 프레임의 장면을 보고 판정한다.
- * 반환 { deep: 깊이가 있는 장면, floor: 바닥에 눕힌 판이 있는 장면, maxLift: 가장 큰 높이(px) }
+ * 반환 { deep: 깊이가 있는 장면, space: 깊이가 값의 공간 축인 장면(처음 방향을 비스듬히), floor: 바닥에 눕힌 판이 있는 장면, maxLift: 가장 큰 높이(px) }
  */
 export function probeScene(model, total, W, H, depth) {
   const probes = [0, Math.round(total / 2), total].map((k) => model.sceneAt(k, W, H))
   const deep = depth > 0.05 && probes.some((s) => hasDepth(s))
+  const space = deep && probes.some((s) => hasSpace(s))
   const maxLift = Math.max(0, ...probes.map((s) => s.reduce((m, n) => Math.max(m, liftOf(n)), 0)))
   const floor = probes.some((s) => s.some((n) => n.face === 'up'))
   // 줄 단위: 눕는 줄(노드 하나라도 face 'up'), 줄마다 가장 큰 높이(px), 떠오른 노드의 자리와 높이 [x, y, lift] 목록
@@ -30,7 +31,7 @@ export function probeScene(model, total, W, H, depth) {
     const pts = liftedPoints(n)
     if (pts.length) { if (!lifted.has(line)) lifted.set(line, []); lifted.get(line).push(...pts) }
   }
-  return { deep, floor, maxLift, upLines, lineLift, lifted }
+  return { deep, space, floor, maxLift, upLines, lineLift, lifted }
 }
 
 /* 떠오른 노드가 차지하는 자리 [x, y, lift](장면 px). 떠오르지 않았으면 빈 배열 */
@@ -131,11 +132,11 @@ export function framePoints(boxes, upLines, moves, origin, unit, lifted, depth) 
  * 줄 상자들의 합친 범위에 맞춰 카메라 범위를 정하고(stage.setFrame) 범위의 가운데(장면 px)를 돌려준다.
  * opts: { deep, floor, maxLift, depth, pad(판 여백 px), unit(장면 1px 의 세계 길이), points(다 담을 세계 좌표 꼭짓점), target(바라볼 세계 점) }
  */
-export function frameBoxes(stage, boxes, W, H, { deep, floor, maxLift = 0, depth, pad, unit, points = null, target = null }) {
+export function frameBoxes(stage, boxes, W, H, { deep, space = deep, floor, maxLift = 0, depth, pad, unit, points = null, target = null }) {
   const { x0, y0, x1, y1 } = unionOf(boxes, W, H)
   const origin = { x: (x0 + x1) / 2, y: (y0 + y1) / 2 }
   const bw = Math.max(x1 - x0 + 2 * pad, W / FIT_MAX), bh = Math.max(y1 - y0 + 2 * pad, H / FIT_MAX)
-  const dir = floor ? VIEW_FLOOR : deep ? VIEW_DEEP : VIEW_FLAT
+  const dir = viewOf({ floor, space })
   // 높이 떠오른 노드가 화면 밖으로 나가지 않게 가장 큰 높이만큼 여백을 넓힌다
   const rise = (maxLift * depth) / Math.max(bw, bh)
   const lift = floor ? 0 : Math.min(LIFT_MARGIN_MAX, rise)
@@ -145,6 +146,11 @@ export function frameBoxes(stage, boxes, W, H, { deep, floor, maxLift = 0, depth
   const use = reframe || !!target
   stage.setFrame({ width: bw * unit, height: bh * unit, depth: deep || floor ? 0.5 : 0.1, yaw: dir.yaw, pitch: dir.pitch, margin: (floor ? 1.24 : deep ? 1.14 : 1.08) + lift, points: use ? points : null, target, reframe })
   return origin
+}
+
+/* 처음 보는 방향. 눕힌 판이 있으면 내려다보고, 공간 축이 있으면 비스듬히, 아니면 정면 */
+export function viewOf({ floor, space }) {
+  return floor ? VIEW_FLOOR : space ? VIEW_DEEP : VIEW_FLAT
 }
 
 /* 상자들의 합친 범위(장면 px). 상자가 없으면 화면 전체 */
