@@ -1,17 +1,19 @@
 // 재생 품질 판정 도구. 평가 결과 폴더(results.json)와 그 폴더를 ai-replay.mjs 로 다시 돌린 출력(<문제>/envelope.json, summary.json)을 읽어
 // 문제마다 ai-record.mjs 의 점검(analyse)을 돌리고, 기존 통과 기준과 재생 품질 기준을 나란히 유형별로 집계한다. Claude API 를 부르지 않는다.
-// 사용법과 기준은 eval/README.md 의 "재생 품질 판정".
+// 사용법과 기준은 eval/README.md 의 "재생 품질 판정". 판정 함수(replayQuality)는 ai-eval.mjs 도 쓴다.
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { judgeRow } from './ai-eval.mjs'
-import { replayInputOf, kitCompositionOf } from './ai-replay.mjs'
+import { replayInputOf } from './ai-replay.mjs'
 import { analyse } from './ai-record.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-// 재생 품질 실패로 보는 점검. line(재생 화면이 값을 쓴 줄을 보인다)과 same(값이 그대로라 빠진 단계)은 정보로만 센다
-const FAILING = ['dead', 'skip', 'pointer', 'invisible']
+// 재생 품질 실패로 보는 점검
+export const FAILING = ['dead', 'invisible', 'answer', 'stale', 'active', 'cramped']
+// 세기만 하는 점검. skip, pointer 는 눈 검토에서 볼 만하다고 본 문제에도 나와 실패에서 뺐다(eval/README.md 의 "재생 품질 판정")
+export const COUNTED = ['skip', 'pointer', 'lag', 'same', 'line']
 // 보이지 않는 단계가 이 비율을 넘으면 실패
 export const INVISIBLE_MAX = 0.1
 
@@ -57,6 +59,27 @@ export function qualityFails(findings, total) {
   return out
 }
 
+/*
+ * 결과 행 하나의 재생 품질. env 는 그 행의 재생 봉투(프레임이 있는 예제 하나), used 는 verbs 기록에서 그 봉투를 만든 삽입 목록의 버전(없으면 첫 번째).
+ * 반환: { pass, why, steps, kinds, findings, rec }. pass 는 true, false, 또는 판정하지 못하면 null(봉투 없음 no-envelope, 입력을 꺼내지 못함 extract:<사유>).
+ * rec 은 점검에 쓴 기록(저장 기록과 같은 모양의 일부)이고 판정하지 못하면 없다
+ */
+export function replayQuality(row, problem, env, used) {
+  if (!env || !Array.isArray(env.frames) || !env.frames.length) return { pass: null, why: ['no-envelope'] }
+  const input = replayInputOf(row, problem || { samples: [{ input: '', output: '' }] })
+  if (input.skip) return { pass: null, why: [`extract:${input.skip}`] }
+  const base = { problem: { samples: (problem && problem.samples) || [] }, plan: input.plan, solution: { code: input.solutionCode } }
+  let rec
+  if (input.record === 'kit') rec = { ...base, record: 'kit', composition: input.composition, insertions: [], notes: [] }
+  else {
+    const ins = input.insertionsList.find((x) => x.ver === used) || input.insertionsList[0]
+    rec = { ...base, record: 'verbs', composition: null, insertions: ins.data.insertions, notes: ins.data.notes || [] }
+  }
+  const r = analyse(rec, env, 0)
+  const why = qualityFails(r.findings, r.rows.length)
+  return { pass: !why.length, why, steps: r.rows.length, kinds: [...new Set(r.findings.map((f) => f.kind))], findings: r.findings.map((f) => `[${f.kind}] ${f.msg}`), rec }
+}
+
 function main() {
   const o = parseArgs(process.argv.slice(2))
   if (o.help || !o.results || !o.replay) {
@@ -77,31 +100,22 @@ function main() {
     const base = { id: row.id, category, pass, record: (row.result && row.result.record) || 'verbs' }
     if (!pass) { rows.push({ ...base, quality: false, why: ['not-pass'] }); continue }
     if (!existsSync(envFile)) { rows.push({ ...base, quality: false, why: ['no-replay'] }); continue }
-    const input = replayInputOf(row, problem || { samples: [{ input: '', output: '' }] })
-    if (input.skip) { rows.push({ ...base, quality: false, why: [`extract:${input.skip}`] }); continue }
     const env = readJson(envFile)
-    let rec
-    if (base.record === 'kit') rec = { record: 'kit', composition: kitCompositionOf(row.result), solution: { code: input.solutionCode }, insertions: [], notes: [] }
-    else {
-      const used = usedOf.get(row.id)
-      const ins = input.insertionsList.find((x) => x.ver === used) || input.insertionsList[0]
-      rec = { record: 'verbs', composition: null, solution: { code: input.solutionCode }, insertions: ins.data.insertions, notes: ins.data.notes || [] }
-    }
-    const r = analyse(rec, env, 0)
+    const q = replayQuality(row, problem, env, usedOf.get(row.id))
+    if (q.pass === null) { rows.push({ ...base, quality: false, why: q.why }); continue }
     if (o.exportDir) {
       mkdirSync(o.exportDir, { recursive: true })
       const p = problem || {}
       const out = {
         kind: 'allgomath-ai-record', version: 1, savedAt: new Date().toISOString(), page: `eval:${path.basename(o.results)}`,
-        problem: { site: p.site || null, number: p.number || null, title: p.title || row.id, statement: p.statement || null, samples: p.samples || [] },
         hash: row.result.hash || row.id, runId: null, cache: null, versions: row.result.versions || {}, grade: row.result.grade || null,
-        reasons: [], notShown: row.result.notShown || [], warnings: [], unverifiedViews: [], plan: input.plan, ...rec,
+        reasons: [], notShown: row.result.notShown || [], warnings: [], unverifiedViews: [], ...q.rec,
+        problem: { site: p.site || null, number: p.number || null, title: p.title || row.id, statement: p.statement || null, samples: p.samples || [] },
         envelopes: [env], custom: null, view: { sample: 0, frame: 0 },
       }
       writeFileSync(path.join(o.exportDir, `${row.id}.json`), JSON.stringify(out), 'utf8')
     }
-    const why = qualityFails(r.findings, r.rows.length)
-    rows.push({ ...base, quality: !why.length, why, steps: r.rows.length, kinds: [...new Set(r.findings.map((f) => f.kind))], findings: r.findings.map((f) => `[${f.kind}] ${f.msg}`) })
+    rows.push({ ...base, quality: q.pass, why: q.why, steps: q.steps, kinds: q.kinds, findings: q.findings })
   }
 
   const cats = new Map()
@@ -111,27 +125,29 @@ function main() {
   }
   const count = (list, f) => list.filter(f).length
   const has = (list, k) => count(list, (r) => r.why.includes(k))
-  const line = (name, list) => `| ${name} | ${list.length} | ${count(list, (r) => r.pass)} | ${count(list, (r) => r.quality)} | ${has(list, 'dead')} | ${has(list, 'skip')} | ${has(list, 'pointer')} | ${has(list, 'invisible')} | ${count(list, (r) => (r.kinds || []).includes('same'))} | ${count(list, (r) => (r.kinds || []).includes('line'))} |`
+  const seen = (list, k) => count(list, (r) => (r.kinds || []).includes(k))
+  const line = (name, list) => `| ${name} | ${list.length} | ${count(list, (r) => r.pass)} | ${count(list, (r) => r.quality)} | ${FAILING.map((k) => has(list, k)).join(' | ')} | ${COUNTED.map((k) => seen(list, k)).join(' | ')} |`
   const md = [
     '# 재생 품질 판정',
     '',
     `- 결과 폴더: ${o.results}`,
     `- 재생 출력: ${o.replay}`,
-    `- 기존 통과: 평가 도구의 통과 기준. 재생 품질 통과: 기존 통과이면서 실행되지 않는 기록(dead), 반복 한 바퀴의 시작 단계 누락(skip), 읽는 칸 표시 없음(pointer), 보이지 않는 단계 비율 ${INVISIBLE_MAX * 100}% 초과(invisible)가 없다. same(값이 그대로라 빠진 단계)과 line(기록 줄과 값을 쓴 줄이 다름, 재생 화면이 고쳐 보인다)은 세기만 한다.`,
+    `- 기존 통과: 평가 도구의 통과 기준. 재생 품질 통과: 기존 통과이면서 실행되지 않는 기록(dead), 보이지 않는 단계 비율 ${INVISIBLE_MAX * 100}% 초과(invisible), 마지막 장면에 기대 출력 없음(answer), 포인터 잔류(stale), 현재 표시 누적(active), 읽을 수 없이 좁은 칸(cramped)이 없다.`,
+    `- 세기만 하는 점검: 반복 한 바퀴의 시작 단계 누락(skip), 읽는 칸 표시 없음(pointer), 길이가 바뀐 배열의 포인터 미갱신(lag), 값이 그대로라 빠진 단계(same), 기록 줄과 값을 쓴 줄이 다름(line). 이 칸의 수는 그 점검이 나온 문제 수다.`,
     '',
-    '| 유형 | 문제 | 기존 통과 | 재생 품질 통과 | dead | skip | pointer | invisible | same | line |',
-    '|---|---|---|---|---|---|---|---|---|---|',
+    `| 유형 | 문제 | 기존 통과 | 재생 품질 통과 | ${FAILING.join(' | ')} | ${COUNTED.join(' | ')} |`,
+    `|---|---|---|---|${[...FAILING, ...COUNTED].map(() => '---').join('|')}|`,
     line('전체', rows),
     ...[...cats.keys()].sort().map((c) => line(c, cats.get(c))),
     '',
     '## 문제별',
     '',
-    ...rows.filter((r) => r.pass && !r.quality).map((r) => `- ${r.id} (${r.category}, ${r.record}, ${r.steps}단계): ${r.why.join(', ')}\n${r.findings.filter((f) => r.why.some((k) => f.startsWith(`[${k}]`))).map((f) => `  - ${f}`).join('\n')}`),
+    ...rows.filter((r) => r.pass && !r.quality).map((r) => `- ${r.id} (${r.category}, ${r.record}, ${r.steps ?? '-'}단계): ${r.why.join(', ')}\n${(r.findings || []).filter((f) => r.why.some((k) => f.startsWith(`[${k}]`))).map((f) => `  - ${f}`).join('\n')}`),
   ].join('\n')
   const out = o.out || path.join(o.replay, 'quality.md')
   writeFileSync(out, `${md}\n`, 'utf8')
   writeFileSync(out.replace(/\.md$/, '.json'), JSON.stringify(rows, null, 1), 'utf8')
-  console.log(`rows ${rows.length}, pass ${count(rows, (r) => r.pass)}, quality pass ${count(rows, (r) => r.quality)} (dead ${has(rows, 'dead')}, skip ${has(rows, 'skip')}, pointer ${has(rows, 'pointer')}, invisible ${has(rows, 'invisible')})`)
+  console.log(`rows ${rows.length}, pass ${count(rows, (r) => r.pass)}, quality pass ${count(rows, (r) => r.quality)} (${FAILING.map((k) => `${k} ${has(rows, k)}`).join(', ')})`)
   console.log(`report: ${out}`)
 }
 

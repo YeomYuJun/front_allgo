@@ -70,7 +70,8 @@ node scripts/ai-eval.mjs --dry-run
 | `--category <id,...>` | 전부 | 지정한 분류(`category`)의 문제만 |
 | `--tier <easy,medium,hard>` | 전부(`hard` 제외) | 지정한 난이도(`tier`)의 문제만. `hard` 문제는 `--tier hard` 나 `--only` 로 고를 때만 돈다 |
 | `--baseline <폴더>` | 없음 | 이전 실행 결과 폴더. 보고서 끝에 문제별 통과 비교와 통과에서 실패로 바뀐 문제를 적는다 |
-| `--rescore <폴더>` | 없음 | 실행하지 않고 그 폴더의 `results.json` 을 지금의 통과 기준과 실패 분류("실패 분류" 절)로 다시 판정해 `rescore.md`, `rescored.json` 을 쓴다. 키트 기록으로 끝까지 간 행은 등급도 지금 규칙("실패 분류" 절의 키트 등급)으로 다시 계산한다. 분류·난이도는 `--problems` 의 문제 파일에서 채운다 |
+| `--rescore <폴더>` | 없음 | 실행하지 않고 그 폴더의 `results.json` 을 지금의 통과 기준과 실패 분류("실패 분류" 절)로 다시 판정해 `rescore.md`, `rescored.json` 을 쓴다. 키트 기록으로 끝까지 간 행은 등급도 지금 규칙("실패 분류" 절의 키트 등급)으로 다시 계산한다. 분류·난이도는 `--problems` 의 문제 파일에서 채운다. 재생 품질("통과 기준" 절)도 다시 계산한다 |
+| `--quality-replay <폴더,...>` | 없음 | `--rescore` 가 재생 봉투를 더 찾아볼 `ai-replay.mjs` 출력 폴더(`<id>/envelope.json`). 봉투는 `<결과 폴더>/<설정>/envelopes/<id>.json`, 이 폴더들, `<결과 폴더>/replay` 순으로 찾고, 없는 행의 재생 품질은 판정하지 않는다(`?`) |
 | `--fe-root <폴더>` | 이 저장소 | Vite 루트로 쓸 FE 폴더. 이 도구의 하네스를 그 폴더의 `eval/` 에 복사한다 |
 | `--env-file <파일>` | `<--ai-dir>/.env` | 평가 서버에 넘길 키 파일(실제 실행만) |
 | `--concurrency <N>` | 1 | 헤드리스 페이지 N 개(1~16)가 공유 대기열에서 문제를 하나씩 가져가 동시에 돌린다. 결과 행은 문제 순서대로 둔다. 진행 중인 문제가 지금까지의 문제당 평균만큼 더 쓴다고 보고 `--max-usd` 를 넘으면 더 꺼내지 않는다. 서버가 `RUN_ACTIVE`, `RATE_LIMITED`, `QUEUE_FULL` 로 거절하거나 작업이 `Retry-After` 와 함께 실패하면 그 시간(없으면 10초, 최대 120초) 뒤 같은 문제를 4번까지 다시 돌린다. 평가 서버의 같은 IP 동시 실행 수는 `allgomath-ai/config/eval/guard.yml` 의 `limits.concurrency.runsPerIp` 다 |
@@ -89,10 +90,10 @@ node scripts/ai-eval.mjs --dry-run
 | `--problems <폴더>` | `eval/problems` | 평가 세트 폴더 |
 | `--ai-dir <폴더>` | `../allgomath-ai` 또는 `ALLGOMATH_AI_DIR` | `allgomath-ai` 저장소 |
 | `--out <폴더>` | `eval/out/<시각>` | 결과 폴더 |
-| `--port`, `--ai-port`, `--admin-port` | 5175, 8091, 9191 | Vite, 평가 서버 HTTP, 평가 서버 관리 포트 |
+| `--port`, `--ai-port`, `--admin-port` | 5175, 8091, 9191 | Vite, 평가 서버 HTTP, 평가 서버 관리 포트. `allgomath-ai` 커밋 `2946659` 부터 평가 진입점(`src/eval/main.ts`)이 `localhost`, `127.0.0.1` 의 5170-5299 포트 출처를 받으므로 `--port` 는 이 범위에서 고른다 |
 | `--chromium <경로>` | Playwright 기본 | chromium 실행 파일 |
 
-결과 폴더에는 `report.md`(첫머리의 실패 분류, 표, 통과 기준 집계, 금액, 실패 상세), `results.json`, 설정별 `logs/`(감사 로그), `*.metrics.prom`(종료 직전 `/metrics`)이 생긴다. `eval/out/` 은 git 에 올리지 않는다. Vite 의 HMR 은 끈 채로 띄우므로, 실행 중 다른 작업이 `src/` 를 고쳐도 페이지가 다시 불러와지지 않는다(이미 불러온 코드로 끝까지 돈다).
+결과 폴더에는 `report.md`(첫머리의 실패 분류, 표, 통과 기준 집계, 금액, 실패 상세), `results.json`, 설정별 `logs/`(감사 로그), 설정별 `envelopes/<id>.json`(문제마다 프레임이 있는 첫 예제의 재생 봉투. 재생 품질 판정에 쓰고 `--rescore` 가 다시 읽는다), `*.metrics.prom`(종료 직전 `/metrics`)이 생긴다. `eval/out/` 은 git 에 올리지 않는다. Vite 의 HMR 은 끈 채로 띄우므로, 실행 중 다른 작업이 `src/` 를 고쳐도 페이지가 다시 불러와지지 않는다(이미 불러온 코드로 끝까지 돈다).
 
 ## 저장 결과 재실행
 
@@ -157,9 +158,15 @@ node scripts/ai-record.mjs "$env:USERPROFILE\Downloads\allgomath-record-<문제>
 `ai-record.mjs` 는 회차 폴더의 `record/` 에 `steps.md` 를 쓴다. 예제마다 단계, 기록 줄(기록 호출을 넣은 줄), 보일 줄(재생 화면이 강조하는 줄, `packages/scenekit/trace/stepLine.js`), 코드, 바뀐 이름과 값, 설명을 표로 두고 아래 점검 결과를 붙인다.
 
 - `line`: 기록 줄과 그 단계가 기록한 값을 쓴 줄이 다르다. 재생 화면은 쓴 줄을 보이므로 정보로만 본다.
-- `pointer`: 단계의 코드 줄이 배열 칸을 읽는데(`a[k]`) 그 배열의 구성 줄에 `pointers`, `cuts`, `marks` 가 없다.
-- `dead`, `skip`, `same`: 반복문 안에서 조건문 밖에 있는 `__t.rec` 호출이 같은 반복문의 다른 `__t.rec` 호출보다 프레임을 적게 냈다. `rec` 은 바뀐 값이 없으면 프레임을 내지 않는다. `dead` 는 한 번도 프레임을 내지 않음(기록 자리가 `break`, `continue`, `return` 뒤인 경우 등), `skip` 은 그 호출이 반복 본문의 첫 기록이라 값이 직전 바퀴와 같으면 바퀴의 시작 단계가 빠짐, `same` 은 그 밖이다.
+- `pointer`: 단계의 코드 줄이 배열 칸을 읽는데(`a[k]`, 대입의 왼쪽은 뺀다) 그 배열의 구성 줄에 `pointers`, `cuts`, `marks` 가 없다. verbs 기록은 그 배열의 뷰에 `pointer`, `mark`, `swap` 기록이 한 번도 없으면 건다. 코드의 배열 이름과 뷰는 뷰 id, 계획의 `bind`, `sync`·`set` 호출이 넘기는 배열 이름으로 잇는다.
+- `dead`, `skip`, `same`: 반복문 안에서 조건문 밖에 있는 `__t.rec` 호출이 같은 반복문의 다른 `__t.rec` 호출보다 프레임을 적게 냈다. `rec` 은 바뀐 값이 없으면 프레임을 내지 않는다. `dead` 는 한 번도 프레임을 내지 않음, `skip` 은 그 호출이 반복 본문의 첫 기록이라 값이 직전 바퀴와 같으면 바퀴의 시작 단계가 빠짐, `same` 은 그 밖이다.
+  - `dead` 는 두 경우에도 건다. 기록 자리가 같은 블록의 `break`, `continue`, `return`, `throw` 뒤다(삽입 검사 `packages/scenekit/trace/insert.js` 의 `UNREACHABLE` 과 같은 판정, 두 기록 방식 공통). verbs 기록에서 반복문 안 조건문 밖의 기록 자리(줄)가 프레임을 한 번도 내지 않았는데 같은 반복문의 다른 자리는 냈다(뷰 선언, `begin`·`end`, 달라진 칸만 프레임을 내는 `sync` 는 세지 않는다).
 - `invisible`: 단계의 장면(`packages/scenekit/render/model.js` 의 `sceneAt`)이 직전 단계와 같다. 그려지지 않은 이름만 바꾼 단계다.
+- `answer`: 마지막 단계의 장면에 그 예제(봉투의 `meta.sample`)의 기대 출력의 마지막 토큰이 없다. 장면의 값 글자(출처가 있는 노드: 칸, 변수 값, 글 줄)에서 찾고, 그래프 노드 번호·간선 가중치·포인터 이름과 풀이의 반복 변수(`for` 의 초기식·증감식이 바꾸는 이름) 값은 뺀다. 수는 값으로, 영문 낱말은 대소문자 없이 비교하고, 글자 배열로 그린 낱말은 같은 줄의 칸을 이어 붙여 찾는다. 마지막 토큰이 수나 영문 낱말이 아니면(격자 출력 등) 판정하지 않는다. 테스트가 여럿인 출력은 마지막 테스트의 답만 본다.
+- `stale`: 포인터의 자리는 그대로인데 같은 이름의 변수 값(화면의 변수 줄)이 두 번 이상 바뀌었다. 자리와 값의 차이(`i - 1` 같은 보정)는 보지 않고 바뀐 횟수만 센다. verbs 기록에서 같은 자리에 다시 찍은 `pointer` 호출은 갱신으로 센다.
+- `lag`: 키트 기록에서 배열의 길이가 바뀐 단계인데, 그 단계를 만든 `__t.rec` 호출이 그 배열의 포인터가 읽는 이름을 기록하지 않았다. 포인터가 바뀌기 전 배열의 자리를 가리킨다.
+- `active`: 한 줄에서 `active` 표시가 붙은 칸이 3칸 이상으로 늘었고, 표시됐던 칸 중 표시가 풀린 칸이 20% 이하다. 지나간 칸에 현재 표시가 남아 지금 칸을 구별할 수 없다.
+- `cramped`: 마지막 장면에서 값 칸의 폭(맞춤 배율을 곱한 값, 기준 캔버스 800x480)이 12px 보다 좁다.
 
 `--render` 면 Vite 개발 서버(기본 포트 5177)의 `eval/replay.html` 에서 게이트 없이 저장된 봉투를 그대로 그린다(`drawRecord`). 모든 단계(0부터 프레임 수까지)를 렌더러마다 `sample-<예제>/<렌더러>-NNN.png` 로 쓰고, ffmpeg 가 있으면 `<렌더러>-sheet.jpg`(4열, 칸마다 단계 번호)를 만든다. 3차원 무대는 8단계마다 페이지를 다시 연다. 페이지 배율은 1.5 다.
 
@@ -197,9 +204,11 @@ node scripts/ai-replay.mjs eval/out/<실행 폴더> --all --renderers kit --out 
 node scripts/ai-quality.mjs eval/out/<실행 폴더> --replay eval/out/review/quality/<이름>
 ```
 
-- 재생 품질 통과: 기존 통과이면서 `ai-record.mjs` 의 점검 중 `dead`, `skip`, `pointer` 가 없고 `invisible` 단계가 전체 단계의 10%(`INVISIBLE_MAX`) 이하다. `same`, `line` 은 세기만 한다.
-- 출력: `<--replay>/quality.md`(유형별 문제 수, 기존 통과, 재생 품질 통과, 점검별 문제 수, 실패한 문제의 점검 문장), `quality.json`(문제별 행). `--out <파일.md>` 로 위치를 바꾼다. 분류는 `--problems`(없으면 `results.json` 의 `meta.problemsDir`, 그것도 없으면 `eval/problems`)의 문제 파일에서 읽는다.
-- verbs 기록은 `ai-replay.mjs` 가 고른 삽입 목록(`summary.json` 의 `items[].used`)으로 점검한다. `pointer` 와 `dead`, `skip`, `same` 은 키트 기록(`__t.rec`)에만 적용되므로, verbs 기록의 재생 품질은 단계 그림과 재생 녹화로 따로 본다.
+- 재생 품질 통과: "통과 기준" 절의 정의다(`ai-quality.mjs` 의 `FAILING`, `COUNTED`, `replayQuality`). `ai-eval.mjs` 의 보고서와 `--rescore` 도 같은 함수를 쓴다.
+- 출력: `<--replay>/quality.md`(유형별 문제 수, 기존 통과, 재생 품질 통과, 점검별 문제 수, 실패한 문제의 점검 문장), `quality.json`(문제별 행). `--out <파일.md>` 로 위치를 바꾼다. 분류와 예제의 기대 출력은 `--problems`(없으면 `results.json` 의 `meta.problemsDir`, 그것도 없으면 `eval/problems`)의 문제 파일에서 읽는다. 문제 파일이 없으면 `answer` 는 판정하지 않는다.
+- verbs 기록은 `ai-replay.mjs` 가 고른 삽입 목록(`summary.json` 의 `items[].used`)으로 점검한다. `skip`, `same`, `lag` 은 키트 기록(`__t.rec`)에만 적용된다.
+- 재생 출력에 봉투가 없는 통과 행은 `no-replay` 로 실패에 센다. 삽입 검사가 `UNREACHABLE` 을 거절한 뒤로는 그런 기록이 든 옛 결과를 `ai-replay.mjs` 가 게이트에서 떨어뜨려 봉투를 만들지 않는다.
+- 보정(2026-12-18): 눈으로 검토한 10문제(결함 7, 볼 만함 3)에서 실패 판정 7문제 중 결함 6(정밀도 6/7), 결함 7문제 중 실패 판정 6(재현율 6/7)이다. 잘못 떨어뜨린 1문제는 테스트가 둘인 YES/NO 출력이 화면에 없는 것(`answer`)이고, 놓친 1문제는 기록에는 있는 갱신 간선을 렌더러가 강조하지 않은 것이라 기록 점검으로는 잡히지 않는다. `skip`, `pointer` 는 볼 만하다고 본 문제에서만 나와 실패에서 세기만 하는 쪽으로 옮겼다.
 - `--only <id,...>` 로 문제를 고르고, `--export-records <폴더>` 를 주면 문제마다 저장 기록 형식의 `<id>.json`(재생 출력의 봉투 하나)을 쓴다. `ai-record.mjs --render`, `ai-playback.mjs` 가 이 파일을 받는다. 지문과 예제가 들어 있으므로 git 밖(`eval/out`)에 둔다.
 
 ## 실패 분류
@@ -242,6 +251,14 @@ node scripts/kit-promote.mjs eval/out/<실행 폴더> <문제 id> <name>
    - `results.json` 의 `result.viewStats` 에 기록마다 뷰별 `changes`(화면 상태)와 `valueChanges`(tag, mark, pointer, `current` 를 뺀 값만)가 있다.
    - 키트 경로로 만든 결과(`result.record` 가 `kit`)는 키트 게이트가 센 통계를 쓴다. 뷰 하나가 구성 줄 하나이고(id `line<줄 번호>`), 유형은 구성 요소의 대응 뷰 유형(없으면 구성 요소 이름)이며, `changes` 는 그 줄이 참조한 기록 이름이 바뀐 프레임 수다. `result.viewTypes` 도 이 유형 목록이다.
 
+재생 품질 통과는 위 통과와 따로 적는 둘째 판정이고 통과 판정을 바꾸지 않는다. 통과한 문제의 재생 봉투(프레임이 있는 첫 예제)에 `ai-record.mjs` 의 점검("화면 녹화 검토" 절)을 돌려 다음이 모두 없으면 재생 품질 통과다.
+
+- `dead`(실행되지 않는 기록), `answer`(마지막 장면에 기대 출력 없음), `stale`(포인터 잔류), `active`(현재 표시 누적), `cramped`(읽을 수 없이 좁은 칸), 그리고 `invisible` 단계가 전체 단계의 10%(`INVISIBLE_MAX`) 초과.
+- `skip`, `pointer`, `lag`, `same`, `line` 은 세기만 한다.
+- `report.md`·`rescore.md` 의 "통과 기준" 절에 재생 품질 통과 수(분모는 통과와 같은 전체 문제 수), 판정하지 못한 문제 수, 실패 사유별 문제 수를 적고, 분류 표와 문제 표에 칸을 둔다. 문제 표의 값은 `O`, `X(사유)`, `X`(통과하지 못한 문제), `?`(재생 봉투가 없어 판정하지 못함), `-`(negative)다.
+- `results.json` 의 행에 `quality: { pass, why, kinds, steps }` 로 남는다. `pass` 는 판정하지 못하면 null, `why` 는 실패 사유(통과하지 못한 행은 `not-pass`, 봉투가 없으면 `no-envelope`), `kinds` 는 나온 점검 전부다. `configs[].pass.quality` 는 `{ pass, judged, unknown, why }` 다.
+- 재생 봉투를 남기지 않은 옛 결과 폴더는 `ai-replay.mjs` 로 봉투를 만든 뒤 `--rescore <폴더> --quality-replay <재생 출력 폴더>` 로 판정한다.
+
 `category` 가 `negative` 인 문제와, `category` 가 없고 기대 등급이 NONE 인 문제는 끝까지 돌고 판정 등급이 기대 등급과 같으면 통과로 따로 센다. 이 문제들은 전체 통과율의 분모에 넣지 않는다.
 
 목표선: 전체 통과가 95% 이상, 분류마다 75% 이상(4문제 중 3). `report.md` 의 "통과 기준" 절에 분류별 통과 수, 전체 통과 수, 실패 사유(`게이트.검사`, 등급, 뷰) 분포, 실패한 문제의 마지막 위반 코드 분포, 수정 요청에 보낸 위반 코드 분포, 무작위 대조를 실제로 한 문제 수, 문제별 금액과 시간, 제공 단계별 문제 수와 문제별 제공 단계를 적는다. 하네스가 뷰 통계를 돌려주지 않은 옛 결과는 4번을 "판정 불가"(`views.undetermined`)로 적는다.
@@ -276,10 +293,10 @@ node scripts/ai-eval.mjs --import-boj 1003,9095 --category dp-1d --tier easy
 - `eval/out/catalog.json`: `eval/problems/` 의 문제마다 실행별 결과를 누적한다. 실행에 들어가지 않은 문제는 이전 결과를 둔다.
   - 최상위: `updatedAt`, `categories[]`, `negative`, `problems[]`, `runs[]`, `trend[]`.
   - `trend[]`: 실행마다 runId, at, set, baseline, pass, judged, prevRunId(같은 세트의 바로 앞 실행), regressed, fixed, fresh, common(두 실행에 모두 있는 문제 수), passSame(그중 통과 여부가 같은 수), comboPairs(두 실행 모두 계획이 있는 문제 수), comboSame(그중 뷰 조합이 같은 수). 코드가 같은 두 실행이면 passSame, comboSame 이 측정 잡음의 크기다.
-  - `categories[]`: id, content, topFailure, 그리고 세트별 `main`·`aux` 에 pass, total, run, prev(이번 갱신 직전의 통과 수), first(`{ runId, at, pass, n }`, 그 유형·세트 문제가 처음 들어간 실행), planned(최근 결과에 계획이 있는 문제 수), comboTop(가장 흔한 뷰 조합), comboSame(그 조합과 같은 문제 수), freeform(계획이 `freeform` 을 쓴 문제 수).
-  - `problems[]`: id, set, url, title, tier, category, summary, expectedViews, expectedGrade, last, history. `history` 는 그 문제를 포함한 실행마다의 `{ runId, at, pass, stage, code, combo, freeform }` 를 시각 순으로 담고, `last` 는 그 마지막 항목이다. `combo` 는 계획의 뷰 유형에서 scalars, log 를 뺀 것을 정렬해 `+` 로 이은 값이다.
-  - `runs[]`: runId, at, outDir, set, problems, pass, judged, usd, tiers(제공 단계 집계 `{ n, counts, upTo2, upTo3 }`, 위 "제공 단계"), baseline(개선 전 코드 실행이면 true, `--code` 참고), ids(그 실행에 들어간 문제 id), feHead·aiHead(시작할 때 `--fe-root`, `--ai-dir` 의 git 커밋, 바뀐 파일이 있으면 `+dirty`).
-- `--catalog` 문서의 `<!-- generated:start -->` 와 `<!-- generated:end -->` 사이: 개선 추이(실행마다 통과율과, 같은 문제 묶음을 돌린 직전 실행 대비 통과에서 실패·실패에서 통과로 바뀐 수), 유형별 결과(처음 실행 대비 포함), 주 세트(백준)·보조 세트(직접 쓴 문제)의 문제별 결과, 실행 기록.
+  - `categories[]`: id, content, topFailure, 그리고 세트별 `main`·`aux` 에 pass, total, run, quality(통과한 문제 중 재생 품질 통과 수), qualityJudged(그중 판정한 수), prev(이번 갱신 직전의 통과 수), first(`{ runId, at, pass, n }`, 그 유형·세트 문제가 처음 들어간 실행), planned(최근 결과에 계획이 있는 문제 수), comboTop(가장 흔한 뷰 조합), comboSame(그 조합과 같은 문제 수), freeform(계획이 `freeform` 을 쓴 문제 수).
+  - `problems[]`: id, set, url, title, tier, category, summary, expectedViews, expectedGrade, last, history. `history` 는 그 문제를 포함한 실행마다의 `{ runId, at, pass, stage, code, combo, freeform, quality, qualityWhy }` 를 시각 순으로 담고(`quality` 는 재생 품질 통과 여부, 판정하지 못했으면 null), `last` 는 그 마지막 항목이다. `combo` 는 계획의 뷰 유형에서 scalars, log 를 뺀 것을 정렬해 `+` 로 이은 값이다.
+  - `runs[]`: runId, at, outDir, set, problems, pass, judged, usd, tiers(제공 단계 집계 `{ n, counts, upTo2, upTo3 }`, 위 "제공 단계"), quality(재생 품질 집계 `{ pass, judged, unknown, why }`), baseline(개선 전 코드 실행이면 true, `--code` 참고), ids(그 실행에 들어간 문제 id), feHead·aiHead(시작할 때 `--fe-root`, `--ai-dir` 의 git 커밋, 바뀐 파일이 있으면 `+dirty`).
+- `--catalog` 문서의 `<!-- generated:start -->` 와 `<!-- generated:end -->` 사이: 개선 추이(실행마다 통과율과, 같은 문제 묶음을 돌린 직전 실행 대비 통과에서 실패·실패에서 통과로 바뀐 수), 유형별 결과(처음 실행 대비, 주 세트의 재생 품질 통과 수 포함), 주 세트(백준)·보조 세트(직접 쓴 문제)의 문제별 결과(재생 품질 칸 포함), 실행 기록(재생 품질 통과 수 포함).
 - `--rebuild-catalog [폴더,...]`: 실행하지 않고, `catalog.json` 의 `runs[].outDir` 과 인자로 준 결과 폴더를 시각 순으로 다시 읽어 카탈로그를 처음부터 만든다. 판정은 지금의 통과 기준으로 한다.
 
 세트는 `source` 로 나눈다. `boj` 는 주 세트, `category` 가 `negative` 인 문제는 negative, 나머지는 보조 세트다. `summary` 가 비어 있으면 카탈로그 문서의 기존 표에 있던 "묻는 것" 칸을 쓴다.

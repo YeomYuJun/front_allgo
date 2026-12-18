@@ -116,6 +116,26 @@ describe('tracer insert', () => {
     expect(one('if (x) { a(); }\nelse b();', { afterLine: 1, call })).toEqual(['BAD_POSITION'])
   })
 
+  it('rejects a position after break, continue, return or throw in the same block', () => {
+    const call = '__t.begin()'
+    const loop = ['for (const x of xs) {', '  if (x < 0) {', '    n++;', '    continue;', '  }', '  if (x > 9) {', '    break;', '  }', '  sum += x;', '}'].join('\n')
+    expect(one(loop, { afterLine: 4, call })).toEqual(['UNREACHABLE'])
+    expect(one(loop, { afterLine: 7, call })).toEqual(['UNREACHABLE'])
+    // break 앞 문장 뒤, break 를 품은 if 문 뒤, 블록을 여는 줄 뒤는 실행된다
+    expect(one(loop, { afterLine: 3, call })).toEqual([])
+    expect(one(loop, { afterLine: 5, call })).toEqual([])
+    expect(one(loop, { afterLine: 8, call })).toEqual([])
+    expect(one(loop, { afterLine: 6, call })).toEqual([])
+    const fn = ['function f(a) {', '  if (!a) {', "    throw new Error('x');", '  }', '  return a;', '}'].join('\n')
+    expect(one(fn, { afterLine: 3, call })).toEqual(['UNREACHABLE'])
+    expect(one(fn, { afterLine: 5, call })).toEqual(['UNREACHABLE'])
+    expect(one(fn, { afterLine: 4, call })).toEqual([])
+    // switch 의 case 안에서 break 뒤
+    const sw = ['switch (k) {', '  case 1:', '    a();', '    break;', '  default:', '    b();', '}'].join('\n')
+    expect(one(sw, { afterLine: 4, call })).toEqual(['UNREACHABLE'])
+    expect(one(sw, { afterLine: 3, call })).toEqual([])
+  })
+
   it('rejects a line number outside the source', () => {
     expect(one(SOLUTION, { afterLine: 99, call: "__t.begin()" })).toEqual(['BAD_LINE'])
   })

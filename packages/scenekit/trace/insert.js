@@ -1,4 +1,4 @@
-// 삽입 목록 검사(호출 형식, 인자 순수성, 위치)와 삽입.
+// 삽입 목록 검사(호출 형식, 인자 순수성, 위치, 실행되지 않는 자리)와 삽입.
 // 풀이 코드의 afterLine 줄 뒤에 `__t.__l(afterLine); <call>;` 한 줄을 끼워 계측 코드를 만든다.
 // 계측 코드에서 삽입한 줄을 빼면 풀이 코드와 같다.
 
@@ -219,6 +219,8 @@ export function analyzeSource(source) {
   const endsByLine = new Map()
   // 블록을 여는 { 의 줄과 그 { 바로 뒤 위치. 그 줄 뒤에 넣으면 블록 맨 앞에서 실행된다
   const opensByLine = new Map()
+  // 줄 -> 그 줄에서 끝나는 가장 바깥 문장이 같은 블록의 break, continue, return, throw 이거나 그 뒤에 있으면 그 키워드, 아니면 null
+  const jumpByLine = new Map()
   const topNames = new Set()
   const fnRanges = []
   const fnBodyClose = new Map()
@@ -227,9 +229,14 @@ export function analyzeSource(source) {
       ? node.body
       : node.type === 'SwitchCase' ? node.consequent : null
     if (list) {
+      let jump = null
       for (const s of list) {
         const line = s.loc.end.line
-        endsByLine.set(line, Math.max(endsByLine.get(line) ?? -1, s.end))
+        if (!jump && JUMPS[s.type]) jump = JUMPS[s.type]
+        if (s.end > (endsByLine.get(line) ?? -1)) {
+          endsByLine.set(line, s.end)
+          jumpByLine.set(line, jump)
+        }
       }
     }
     if (node.type === 'BlockStatement') opensByLine.set(node.loc.start.line, node.start + 1)
@@ -255,10 +262,12 @@ export function analyzeSource(source) {
   const topStarts = prog.body.map((s) => s.loc.start.line)
   const topEnds = prog.body.map((s) => s.loc.end.line)
   const starts = lineStarts(source)
-  return { source, starts, lineCount: starts.length, endsByLine, opensByLine, comments, topNames, topVars, topStarts, topEnds, fnRanges, fnBodyClose, hashBang: source.startsWith('#!') }
+  return { source, starts, lineCount: starts.length, endsByLine, opensByLine, jumpByLine, comments, topNames, topVars, topStarts, topEnds, fnRanges, fnBodyClose, hashBang: source.startsWith('#!') }
 }
 
 const FUNCTIONS = new Set(['FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression'])
+// 같은 블록의 뒤 문장을 실행되지 않게 하는 문장
+const JUMPS = { BreakStatement: 'break', ContinueStatement: 'continue', ReturnStatement: 'return', ThrowStatement: 'throw' }
 
 function collectNames(pattern, out) {
   if (!pattern) return
@@ -269,7 +278,10 @@ function collectNames(pattern, out) {
   else if (pattern.type === 'AssignmentPattern') collectNames(pattern.left, out)
 }
 
-/* afterLine 이 블록이나 프로그램 바로 아래 문장의 마지막 줄, 블록을 여는 { 로 끝나는 줄, 또는 0 인지 검사한다 */
+/*
+ * afterLine 이 블록이나 프로그램 바로 아래 문장의 마지막 줄, 블록을 여는 { 로 끝나는 줄, 또는 0 인지 검사한다.
+ * 문장 뒤 자리가 같은 블록의 break, continue, return, throw 뒤면 넣은 호출이 실행되지 않으므로 UNREACHABLE 로 거절한다
+ */
 function checkPosition(info, afterLine) {
   try {
     checkLineEnd(info, afterLine, info.endsByLine.get(afterLine))
@@ -277,7 +289,10 @@ function checkPosition(info, afterLine) {
     const open = info.opensByLine.get(afterLine)
     if (open === undefined || !(e instanceof InsertViolation) || e.code !== 'BAD_POSITION') throw e
     checkLineEnd(info, afterLine, open)
+    return
   }
+  const jump = afterLine > 0 ? info.jumpByLine.get(afterLine) : null
+  if (jump) fail('UNREACHABLE', `line ${afterLine} is after a ${jump} in the same block, so a call inserted there never runs. Insert it after the last statement before the ${jump} (or before the loop or branch ends another way)`)
 }
 
 /* end 위치 뒤로 그 줄에 공백과 주석만 남았는지 검사한다. end 가 없으면 위치 위반 */
