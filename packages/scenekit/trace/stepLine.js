@@ -8,6 +8,8 @@ const PARSE_OPTS = { ecmaVersion: 'latest', sourceType: 'script', allowHashBang:
 const MUTATORS = new Set(['push', 'pop', 'shift', 'unshift', 'splice', 'sort', 'reverse', 'fill', 'set', 'add', 'delete', 'clear', 'copyWithin'])
 const BLOCK_TYPES = new Set(['Program', 'BlockStatement', 'StaticBlock'])
 const FN_TYPES = new Set(['FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression'])
+// 안의 문장이 실행될지 기록만으로는 알 수 없는 분기
+const COND_TYPES = new Set(['IfStatement', 'SwitchStatement', 'ConditionalExpression', 'LogicalExpression'])
 
 function children(node) {
   const out = []
@@ -56,24 +58,26 @@ function writesOf(node) {
 
 /*
  * code 에서 쓰기 자리 목록과 블록 목록을 만든다.
- * 쓰기: { name, line, block, fn }(block 은 그 자리를 품은 가장 안쪽 블록 노드, fn 은 가장 안쪽 함수 노드나 null),
+ * 쓰기: { name, line, block, fn, conds }(block 은 그 자리를 품은 가장 안쪽 블록 노드, fn 은 가장 안쪽 함수 노드나 null,
+ * conds 는 그 자리를 품은 분기 노드들의 { start, end } 줄, 바깥 것부터),
  * 블록: { node, start, end, fn }(줄)
  */
 function indexCode(code) {
   const ast = parse(code, PARSE_OPTS)
   const writes = []
   const blocks = []
-  const walk = (node, block, fn) => {
+  const walk = (node, block, fn, conds) => {
     let inner = block
     const f = FN_TYPES.has(node.type) ? node : fn
+    const cs = COND_TYPES.has(node.type) ? [...conds, { start: node.loc.start.line, end: node.loc.end.line }] : conds
     if (BLOCK_TYPES.has(node.type)) {
       inner = node
       blocks.push({ node, start: node.loc.start.line, end: node.loc.end.line, fn: f })
     }
-    for (const name of writesOf(node)) writes.push({ name, line: node.loc.start.line, block: inner, fn: f })
-    for (const c of children(node)) walk(c, inner, f)
+    for (const name of writesOf(node)) writes.push({ name, line: node.loc.start.line, block: inner, fn: f, conds })
+    for (const c of children(node)) walk(c, inner, f, cs)
   }
-  walk(ast, ast, null)
+  walk(ast, ast, null, [])
   return { ast, writes, blocks }
 }
 
@@ -112,6 +116,7 @@ function callNames(call) {
  * 반환: lineOf(line, names). line 은 프레임의 줄, names 는 그 프레임이 바꾼 rec 이름이나 뷰 id.
  * 그 줄에 넣은 기록 호출 중 names 를 기록한 것의 이름과 값 식의 이름을 모아, 그 줄을 품은 가장 안쪽 블록에서
  * 바로 앞 기록 자리(line 보다 작은 afterLine 중 가장 큰 것) 뒤, line 이하에 있는 가장 아래 쓰기 자리의 줄을 돌려준다.
+ * 쓰기 자리가 그 블록 안의 분기(if, switch, 삼항, &&, ||) 안이면 어느 갈래가 실행됐는지 알 수 없으므로 가장 바깥 분기의 첫 줄을 쓴다.
  * 찾지 못하거나 코드를 읽지 못하면 line 그대로다.
  */
 export function createStepLines(code, insertions) {
@@ -147,7 +152,9 @@ export function createStepLines(code, insertions) {
       if (!look.has(w.name) || w.line > line || w.line <= prev || !home) continue
       const wb = idx.blocks.find((b) => b.node === w.block)
       if (!wb || w.fn !== home.fn || !within(wb, home.node) || w.line < home.start) continue
-      if (best === null || w.line > best) best = w.line
+      const branch = w.conds.find((c) => c.start >= home.start && c.end <= home.end && !(c.start <= line && c.end > line))
+      const at = branch ? branch.start : w.line
+      if (best === null || at > best) best = at
     }
     const out = best ?? line
     cache.set(key, out)

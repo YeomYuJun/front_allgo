@@ -10,7 +10,8 @@ const MAX_BANDS = 2
 
 const isValueNode = (n) => !!n.src && (n.kind === 'rect' || n.kind === 'circle' || n.kind === 'text')
 
-/* 직전 장면에 없었거나 글자가 달라진 값 노드의 key 집합. 일괄 변경이면 빈 집합 */
+/* 직전 장면에 없었거나 글자가 달라졌거나 새 표시(tag)가 붙은 값 노드의 key 집합. 일괄 변경이면 빈 집합.
+   같은 값을 다시 쓴 칸(0 위에 0)도 그 단계에 표시를 받으면 바뀐 칸으로 본다 */
 export function changedKeys(prev, cur) {
   const before = new Map(prev.map((n) => [n.key, n]))
   const values = cur.filter(isValueNode)
@@ -18,7 +19,7 @@ export function changedKeys(prev, cur) {
   for (const n of values) {
     const a = before.get(n.key)
     const text = n.text ?? ''
-    if (!a ? text !== '' : (a.text ?? '') !== text) out.add(n.key)
+    if (!a ? text !== '' : (a.text ?? '') !== text || (!!n.tag && a.tag !== n.tag)) out.add(n.key)
   }
   if (out.size > Math.max(MAX_RECENT, values.length * MAX_RECENT_RATIO)) return new Set()
   return out

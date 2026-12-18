@@ -184,6 +184,7 @@ node scripts/ai-playback.mjs eval/out/review/<회차>/records/boj-1915.json --ca
 | `--case <이름>`, `--out <폴더>` | 오늘 날짜, `eval/out/review/<--case>/playback` | 출력 위치 |
 | `--speed <초당 단계 수>` | 2 | 재생 속도(속도 막대 `.rate`) |
 | `--size <WxH>` | `2538x1306` | 화면 크기(CSS px) |
+| `--query <주소 값>` | `renderer=kit&direct=on` | 페이지 주소에 붙이는 값. 기본값은 운영 빌드의 `VITE_AI_RENDERER`, `VITE_AI_DIRECT`(`.github/workflows/deploy-frontend.yml`)와 같은 설정이다. 개발 서버에는 이 환경 변수가 없어, 주소로 주지 않으면 verbs 기록을 운영과 다른 렌더러로 그린다 |
 | `--no-sheet` | 끔 | 시트를 만들지 않는다 |
 | `--port` | 5180 | Vite 포트 |
 

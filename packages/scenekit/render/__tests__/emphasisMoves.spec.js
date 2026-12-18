@@ -19,6 +19,12 @@ describe('frame emphasis', () => {
     expect(bands.map((n) => [n.x, n.y, n.w, n.h])).toEqual([[0, 40, 80, 40], [40, 0, 40, 80]])
   })
 
+  it('marks a cell that gets a new tag even when its value is written again unchanged', () => {
+    const prev = [cell(0, 0, '0', 0, 0, { tag: 'active' }), cell(0, 1, '0', 40), cell(0, 2, '0', 80)]
+    const cur = [cell(0, 0, '0', 0, 0, { tag: 'active' }), cell(0, 1, '0', 40, 0, { tag: 'active' }), cell(0, 2, '0', 80)]
+    expect([...changedKeys(prev, cur)]).toEqual(['0:cell:1'])
+  })
+
   it('marks nothing when most values change at once', () => {
     const prev = Array.from({ length: 10 }, (_, i) => cell(0, i, '', i * 40))
     const cur = Array.from({ length: 10 }, (_, i) => cell(0, i, '0', i * 40))

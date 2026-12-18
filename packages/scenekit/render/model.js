@@ -45,9 +45,11 @@ const ROW_COL_NAMES = [['r', 'c'], ['row', 'col'], ['i', 'j'], ['y', 'x'], ['cr'
 /*
  * 격자 구성 줄에 pointers 옵션이 없으면, 기록된 scalar 중 행·열 이름 쌍을 찾아 그 칸을 가리키는 포인터를 더한 옵션을 돌려준다.
  * 쌍이 없으면 옵션 그대로. 칸 밖의 값이면 격자가 포인터를 그리지 않는다.
+ * 한 칸을 가리키는 marks(at)가 있으면 그 표시가 지금 칸이므로 더하지 않는다(dp[i + 1][j] 처럼 이름과 칸이 어긋난 포인터를 막는다).
  */
 function withAutoPointer(name, opts, read) {
   if (name !== 'grid' || (Array.isArray(opts.pointers) && opts.pointers.length)) return opts
+  if (Array.isArray(opts.marks) && opts.marks.some((m) => m && 'at' in m)) return opts
   const isInt = (p) => { const g = read(p); return !!g && g.kind === 'scalar' && Number.isInteger(g.value) }
   const pair = ROW_COL_NAMES.find(([a, b]) => isInt(a) && isInt(b))
   return pair ? { ...opts, pointers: [{ name: `${pair[0]},${pair[1]}`, at: pair }] } : opts
@@ -135,8 +137,9 @@ export function linesOf(meta, input, history = null) {
         const s = st.views.get(d.id)
         if (!s) return null
         const p = comp.fromLegacy(d, s, recent)
-        // 격자에 포인터가 없으면 scalars 뷰의 행·열 이름 쌍이 가리키는 칸에 포인터를 둔다
-        if (comp.name === 'grid' && p && Array.isArray(p.pointers) && !p.pointers.length) {
+        // 격자에 포인터도 현재 칸 표시(active, compare)도 없으면 scalars 뷰의 행·열 이름 쌍이 가리키는 칸에 포인터를 둔다
+        const marked = p && Array.isArray(p.tags) && p.tags.some((t) => t === 'active' || t === 'compare')
+        if (comp.name === 'grid' && p && Array.isArray(p.pointers) && !p.pointers.length && !marked) {
           const vars = new Map()
           for (const sd of scalarDecls) for (const v of (st.views.get(sd.id)?.vars?.values() || [])) vars.set(String(v.name), v.value)
           const pair = ROW_COL_NAMES.find(([a, b]) => Number.isInteger(vars.get(a)) && Number.isInteger(vars.get(b)))

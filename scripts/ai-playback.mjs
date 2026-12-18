@@ -1,5 +1,6 @@
 // 재생 녹화 도구. 저장한 실행 기록(JSON)을 개발 서버의 AI Problem Lab 화면에 열고(window.__agmOpenRecord),
 // 재생 버튼으로 처음부터 끝까지 재생하는 동안 화면을 녹화한다. 녹화는 ai-video-sheet.mjs 로 시트와 전환 프레임을 만든다.
+// 페이지 주소에 운영 빌드의 설정(deploy-frontend.yml 의 VITE_AI_RENDERER=kit, VITE_AI_DIRECT=on)을 붙여 운영과 같은 렌더러로 그린다.
 // Claude API 를 부르지 않는다. 사용법과 옵션은 eval/README.md 의 "화면 녹화 검토".
 
 import { spawnSync } from 'node:child_process'
@@ -9,9 +10,11 @@ import { fileURLToPath } from 'node:url'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const PLAY_LIMIT_MS = 180000
+// 운영 빌드와 같은 재생 설정(개발 서버는 주소의 값을 읽는다)
+const PROD_QUERY = 'renderer=kit&direct=on'
 
 function parseArgs(argv) {
-  const o = { files: [], caseName: null, out: null, port: 5180, W: 2538, H: 1306, scale: 1.5, speed: 2, sheet: true, help: false }
+  const o = { files: [], caseName: null, out: null, port: 5180, W: 2538, H: 1306, scale: 1.5, speed: 2, sheet: true, query: PROD_QUERY, help: false }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     const need = () => { if (argv[i + 1] == null) throw new Error(`${a} needs a value`); return argv[++i] }
@@ -21,6 +24,7 @@ function parseArgs(argv) {
     else if (a === '--port') o.port = Number(need())
     else if (a === '--speed') o.speed = Number(need())
     else if (a === '--no-sheet') o.sheet = false
+    else if (a === '--query') o.query = need()
     else if (a === '--size') {
       const m = /^(\d+)x(\d+)$/.exec(need())
       if (!m) throw new Error('--size needs WxH')
@@ -63,7 +67,7 @@ function findFfmpeg() {
 async function main() {
   const o = parseArgs(process.argv.slice(2))
   if (o.help || !o.files.length) {
-    console.log('usage: node scripts/ai-playback.mjs <record.json...> [--case name] [--out dir] [--speed 2] [--size 2538x1306] [--no-sheet] [--port 5180]')
+    console.log('usage: node scripts/ai-playback.mjs <record.json...> [--case name] [--out dir] [--speed 2] [--size 2538x1306] [--query renderer=kit&direct=on] [--no-sheet] [--port 5180]')
     return
   }
   const outDir = o.out || path.join(ROOT, 'eval', 'out', 'review', o.caseName || new Date().toISOString().slice(0, 10), 'playback')
@@ -87,7 +91,7 @@ async function main() {
       const t0 = Date.now()
       const page = await ctx.newPage()
       page.on('pageerror', (e) => console.error(`[page] ${e.message}`))
-      await page.goto(`http://localhost:${o.port}/ai-problem-lab`, { timeout: 180000 })
+      await page.goto(`http://localhost:${o.port}/ai-problem-lab?${o.query}`, { timeout: 180000 })
       await page.waitForFunction(() => typeof window.__agmOpenRecord === 'function', null, { timeout: 60000 })
       const ok = await page.evaluate((r) => window.__agmOpenRecord(r), rec)
       if (!ok) { console.log(`${name}: not a saved record`); await ctx.close(); continue }

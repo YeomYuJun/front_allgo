@@ -52,6 +52,24 @@ describe('createStepLines', () => {
     expect(createStepLines(CODE, [{ afterLine: 11, call: '__t.rec({ res: sb })' }])(11, ['res'])).toBe(11)
   })
 
+  it('shows the branch head when the value was written in one of two branches', () => {
+    const code = [
+      'for (let i = 1; i <= n; i++) {', // 1
+      '  if (top > 0) {', // 2
+      '    ans[i - 1] = st[top - 1];', // 3
+      '  } else {', // 4
+      '    ans[i - 1] = 0;', // 5
+      '  }', // 6
+      '  st[top++] = i;', // 7
+      '}', // 8
+    ].join('\n')
+    const ins = [{ afterLine: 6, call: '__t.rec({ ans })' }, { afterLine: 3, call: '__t.rec({ hit: ans[i - 1] })' }]
+    const lineOf = createStepLines(code, ins)
+    expect(lineOf(6, ['ans'])).toBe(2)
+    // 같은 갈래 안의 기록은 그 갈래의 쓰기 줄이다
+    expect(lineOf(3, ['hit'])).toBe(3)
+  })
+
   it('reads verb calls by view id and falls back to the line', () => {
     expect(lineOf(16, ['outs'])).toBe(16)
     expect(lineOf(99, ['x'])).toBe(99)
