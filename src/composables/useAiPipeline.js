@@ -1167,6 +1167,19 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
     return true
   }
 
+  /* 저장한 실행 기록(AiProblemLab 의 "실행 기록 파일로 저장")을 서버 호출과 재검사 없이 완료 상태로 연다 */
+  function openRecord(rec) {
+    if (!rec || rec.kind !== 'allgomath-ai-record' || !Array.isArray(rec.envelopes)) return false
+    gen++
+    cached = {}
+    replayReported = true
+    const pick = ['hash', 'runId', 'cache', 'versions', 'grade', 'reasons', 'notShown', 'warnings', 'unverifiedViews', 'plan', 'record', 'composition', 'insertions', 'notes', 'solution', 'vizSolution', 'envelopes']
+    const from = {}
+    for (const k of pick) if (rec[k] !== undefined && rec[k] !== null) from[k] = rec[k]
+    Object.assign(state, initial(), from, { problem: rec.problem || null, phase: 'done', stage: 'visualize', notice: state.notice })
+    return true
+  }
+
   /* 직접 실행할 풀이. 완료한 실행은 검증된 제출용 풀이, 검증 실패로 끝난 실행은 검사를 통과하지 못한 마지막 풀이. 없으면 null */
   function customTarget() {
     if (state.phase === 'done' && state.solution) return { code: state.solution.code, brute: state.brute }
@@ -1351,5 +1364,5 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
     sandbox = null
   }
 
-  return { state, quota, kept, scene: sceneMode, refreshQuota, start, correct, cancel, leave, reopen, runCustom, canRunCustom: () => !!customTarget(), requestPython, requestMistake: () => requestMistake(), reportReplay, sendFeedback, detach, dispose }
+  return { state, quota, kept, scene: sceneMode, refreshQuota, start, correct, cancel, leave, reopen, openRecord, runCustom, canRunCustom: () => !!customTarget(), requestPython, requestMistake: () => requestMistake(), reportReplay, sendFeedback, detach, dispose }
 }

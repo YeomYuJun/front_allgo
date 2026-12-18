@@ -22,6 +22,8 @@ function create() {
   const saved = { get: store.get, put: synced(store.put), update: synced(store.update), remove: synced(store.remove), clear: synced(store.clear) }
   // 흔한 실수는 버튼을 눌렀을 때만 요청한다(pipe.requestMistake)
   const pipe = useAiPipeline({ api, mistake: 'off', recent: saved })
+  // 개발 서버에서만: 저장한 실행 기록을 열어 재생 화면을 재현한다(scripts/ai-playback.mjs)
+  if (import.meta.env.DEV && typeof window !== 'undefined') window.__agmOpenRecord = (rec) => pipe.openRecord(rec)
   return { api, demo, pipe, recent, saved }
 }
 

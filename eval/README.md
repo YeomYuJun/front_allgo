@@ -158,7 +158,8 @@ node scripts/ai-record.mjs "$env:USERPROFILE\Downloads\allgomath-record-<문제>
 
 - `line`: 기록 줄과 그 단계가 기록한 값을 쓴 줄이 다르다. 재생 화면은 쓴 줄을 보이므로 정보로만 본다.
 - `pointer`: 단계의 코드 줄이 배열 칸을 읽는데(`a[k]`) 그 배열의 구성 줄에 `pointers`, `cuts`, `marks` 가 없다.
-- `skip`: 반복문 안에서 조건문 밖에 있는 `__t.rec` 호출이 같은 반복문의 다른 `__t.rec` 호출보다 프레임을 적게 냈다. `rec` 은 바뀐 값이 없으면 프레임을 내지 않으므로, 반복에서 같은 값이 다시 나오면 그 단계가 빠진다.
+- `dead`, `skip`, `same`: 반복문 안에서 조건문 밖에 있는 `__t.rec` 호출이 같은 반복문의 다른 `__t.rec` 호출보다 프레임을 적게 냈다. `rec` 은 바뀐 값이 없으면 프레임을 내지 않는다. `dead` 는 한 번도 프레임을 내지 않음(기록 자리가 `break`, `continue`, `return` 뒤인 경우 등), `skip` 은 그 호출이 반복 본문의 첫 기록이라 값이 직전 바퀴와 같으면 바퀴의 시작 단계가 빠짐, `same` 은 그 밖이다.
+- `invisible`: 단계의 장면(`packages/scenekit/render/model.js` 의 `sceneAt`)이 직전 단계와 같다. 그려지지 않은 이름만 바꾼 단계다.
 
 `--render` 면 Vite 개발 서버(기본 포트 5177)의 `eval/replay.html` 에서 게이트 없이 저장된 봉투를 그대로 그린다(`drawRecord`). 모든 단계(0부터 프레임 수까지)를 렌더러마다 `sample-<예제>/<렌더러>-NNN.png` 로 쓰고, ffmpeg 가 있으면 `<렌더러>-sheet.jpg`(4열, 칸마다 단계 번호)를 만든다. 3차원 무대는 8단계마다 페이지를 다시 연다. 페이지 배율은 1.5 다.
 
@@ -171,6 +172,34 @@ node scripts/ai-record.mjs "$env:USERPROFILE\Downloads\allgomath-record-<문제>
 | `--size <WxH>` | `1280x720` | 그림 크기(CSS px) |
 | `--gpu` | 끔 | 시스템 Chrome 을 GPU 인자로 띄운다(`ai-replay.mjs` 와 같다) |
 | `--port` | 5177 | Vite 포트 |
+
+`ai-playback.mjs` 는 저장 기록을 개발 서버(기본 포트 5180)의 실제 AI Problem Lab 화면에 열고(개발 빌드에서만 있는 `window.__agmOpenRecord`, `useAiPipeline` 의 `openRecord`) 재생 버튼으로 끝까지 재생하는 동안 녹화한다. 시스템 Chrome 을 GPU 인자로 띄우고, 화면은 2538x1306 CSS px, 배율 1.5 다. 녹화 전에 페이지를 한 번 열어 첫 번들링을 끝내고, 녹화는 재생을 누르기 1초 전부터 무대 상자(`.pic`)만 잘라 `<이름>.mp4` 로 쓴다(자르기 전 원본은 `<이름>.webm`). 이어서 `ai-video-sheet.mjs` 로 시트와 바뀐 구간 프레임을 만든다. 사용자가 녹화하는 것과 같은 화면을 사람 없이 얻는 데 쓴다.
+
+```powershell
+node scripts/ai-playback.mjs eval/out/review/<회차>/records/boj-1915.json --case <회차> --speed 2
+```
+
+| 옵션 | 기본값 | 뜻 |
+| --- | --- | --- |
+| `--case <이름>`, `--out <폴더>` | 오늘 날짜, `eval/out/review/<--case>/playback` | 출력 위치 |
+| `--speed <초당 단계 수>` | 2 | 재생 속도(속도 막대 `.rate`) |
+| `--size <WxH>` | `2538x1306` | 화면 크기(CSS px) |
+| `--no-sheet` | 끔 | 시트를 만들지 않는다 |
+| `--port` | 5180 | Vite 포트 |
+
+## 재생 품질 판정
+
+통과 기준("통과 기준" 절)은 재생이 만들어졌는지를 본다. `scripts/ai-quality.mjs` 는 통과한 문제의 재생이 알고리즘의 단계를 제대로 보이는지를 저장된 결과로 다시 판정한다. Claude API 를 부르지 않는다. 결과 폴더를 `ai-replay.mjs` 로 먼저 다시 돌려 문제마다 `envelope.json`(프레임이 있는 첫 예제)을 만든다.
+
+```powershell
+node scripts/ai-replay.mjs eval/out/<실행 폴더> --all --renderers kit --out eval/out/review/quality/<이름>
+node scripts/ai-quality.mjs eval/out/<실행 폴더> --replay eval/out/review/quality/<이름>
+```
+
+- 재생 품질 통과: 기존 통과이면서 `ai-record.mjs` 의 점검 중 `dead`, `skip`, `pointer` 가 없고 `invisible` 단계가 전체 단계의 10%(`INVISIBLE_MAX`) 이하다. `same`, `line` 은 세기만 한다.
+- 출력: `<--replay>/quality.md`(유형별 문제 수, 기존 통과, 재생 품질 통과, 점검별 문제 수, 실패한 문제의 점검 문장), `quality.json`(문제별 행). `--out <파일.md>` 로 위치를 바꾼다. 분류는 `--problems`(없으면 `results.json` 의 `meta.problemsDir`, 그것도 없으면 `eval/problems`)의 문제 파일에서 읽는다.
+- verbs 기록은 `ai-replay.mjs` 가 고른 삽입 목록(`summary.json` 의 `items[].used`)으로 점검한다. `pointer` 와 `dead`, `skip`, `same` 은 키트 기록(`__t.rec`)에만 적용되므로, verbs 기록의 재생 품질은 단계 그림과 재생 녹화로 따로 본다.
+- `--only <id,...>` 로 문제를 고르고, `--export-records <폴더>` 를 주면 문제마다 저장 기록 형식의 `<id>.json`(재생 출력의 봉투 하나)을 쓴다. `ai-record.mjs --render`, `ai-playback.mjs` 가 이 파일을 받는다. 지문과 예제가 들어 있으므로 git 밖(`eval/out`)에 둔다.
 
 ## 실패 분류
 

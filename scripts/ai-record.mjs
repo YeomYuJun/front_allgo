@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url'
 import { parse } from 'acorn'
 import { createReplay } from '../packages/scenekit/trace/replay.js'
 import { createStepLines } from '../packages/scenekit/trace/stepLine.js'
+import { createSceneModel } from '../packages/scenekit/render/model.js'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const FONT = 'C\\:/Windows/Fonts/consola.ttf'
@@ -120,11 +121,33 @@ function insertionOf(insertions, line, names) {
   return first
 }
 
+/* 장면이 직전 단계와 같은 단계 번호들. 노드의 key, 글자, 색, 자리, 높이로 비교한다 */
+function invisibleSteps(rec, env) {
+  const model = createSceneModel()
+  const input = rec.record === 'kit' ? { record: 'kit', composition: rec.composition } : null
+  try { model.prepare({ meta: env.meta || {}, frames: env.frames || [], input }) } catch { return [] }
+  const sig = (k) => {
+    try {
+      return JSON.stringify(model.sceneAt(k).map((n) => [n.key, n.text, n.fill, n.stroke, n.tag, n.x, n.y, n.cx, n.cy, n.x1, n.y1, n.x2, n.y2, n.lift, n.points]))
+    } catch { return null }
+  }
+  const out = []
+  let prev = sig(0)
+  for (let k = 1; k <= (env.frames || []).length; k++) {
+    const cur = sig(k)
+    if (cur !== null && cur === prev) out.push(k)
+    prev = cur
+  }
+  return out
+}
+
 /*
  * 예제 하나의 단계 표와 점검 결과.
  * 점검:
  * - line: 기록 자리와 그 단계가 기록한 값을 쓴 줄이 다르다(화면은 쓴 줄을 보인다)
- * - skip: 같은 반복문 안의 다른 기록 호출보다 프레임이 적게 나온 기록 호출. 반복에서 값이 직전과 같아 기록(단계)이 생략됐을 수 있다
+ * - dead, skip, same: 같은 반복문 안의 다른 기록 호출보다 프레임이 적게 나온 조건문 밖의 rec 호출. dead 는 한 번도 프레임을 내지 않음,
+ *   skip 은 반복 본문의 첫 기록이라 바퀴의 시작 단계가 빠짐, same 은 그 밖(값이 직전과 같았음)
+ * - invisible: 그 단계의 장면이 직전 단계와 같다(단계 번호만 넘어가고 그려진 것은 바뀌지 않는다)
  * - pointer: 단계의 코드 줄이 배열 칸을 읽는데(a[k]) 그 배열 줄에 포인터·경계·표시가 없다
  */
 export function analyse(rec, env, sampleNo) {
@@ -170,15 +193,20 @@ export function analyse(rec, env, sampleNo) {
     })
     for (const [loop, list] of groups) {
       const top = Math.max(...list.map((i) => perIns.get(i) || 0))
+      // 반복 본문에서 가장 앞에 있는 기록 호출: 이것이 빠지면 바퀴의 시작 단계가 없다
+      const first = list.reduce((a, b) => (insertions[b].afterLine < insertions[a].afterLine ? b : a), list[0])
       for (const i of list) {
         const c = perIns.get(i) || 0
-        const why = c === 0
-          ? '한 번도 프레임을 내지 않았다. 기록 자리가 break, continue, return 뒤라 실행되지 않거나 값이 처음부터 같다'
-          : '반복에서 값이 직전과 같아 단계가 생략됐을 수 있다(조건문 안의 기록이면 정상)'
-        if (c < top) findings.push({ kind: 'skip', k: null, msg: `${insertions[i].afterLine}번 줄 뒤의 \`${insertions[i].call}\` 는 ${c}번 기록됐지만 같은 반복문(${loop}번 줄)의 다른 기록은 ${top}번 나왔다. ${why}` })
+        if (c >= top) continue
+        const head = `${insertions[i].afterLine}번 줄 뒤의 \`${insertions[i].call}\` 는 ${c}번 기록됐지만 같은 반복문(${loop}번 줄)의 다른 기록은 ${top}번 나왔다.`
+        if (c === 0) findings.push({ kind: 'dead', k: null, msg: `${head} 한 번도 프레임을 내지 않았다. 기록 자리가 break, continue, return 뒤라 실행되지 않거나 값이 처음부터 같다` })
+        else if (i === first) findings.push({ kind: 'skip', k: null, msg: `${head} 반복 한 바퀴의 첫 기록이라, 값이 직전 바퀴와 같으면 그 바퀴의 시작 단계가 없다(질의 번호처럼 바퀴마다 바뀌는 값을 함께 기록해야 한다)` })
+        else findings.push({ kind: 'same', k: null, msg: `${head} 값이 직전과 같아 프레임을 내지 않은 것으로 보인다(조건문 안의 기록이면 정상)` })
       }
     }
   }
+  const still = invisibleSteps(rec, env)
+  if (still.length) findings.push({ kind: 'invisible', k: still[0], msg: `${replay.total}단계 중 ${still.length}단계는 장면이 직전 단계와 같다(${still.slice(0, 12).join(', ')}${still.length > 12 ? ', ...' : ''}단계)` })
   // 같은 점검이 여러 단계에서 나오면 첫 단계만 남긴다
   const seen = new Set()
   const uniq = findings.filter((x) => {

@@ -242,6 +242,16 @@ describe('useAiPipeline with the fake server', () => {
     expect(p.state.gates.C.ok).toBe(true)
   }, 30000)
 
+  it('opens a saved record as a finished run without a server call', async () => {
+    const p = pipelineFor('ok')
+    await p.start(problem)
+    const saved = JSON.parse(JSON.stringify({ kind: 'allgomath-ai-record', version: 1, problem: p.state.problem, hash: p.state.hash, plan: p.state.plan, record: p.state.record, insertions: p.state.insertions, notes: p.state.notes, solution: p.state.solution, envelopes: p.state.envelopes }))
+    p.leave()
+    expect(p.openRecord({ kind: 'other' })).toBe(false)
+    expect(p.openRecord(saved)).toBe(true)
+    expect([p.state.phase, p.state.hash, p.state.envelopes.length, p.state.insertions.length > 0]).toEqual(['done', saved.hash, 3, true])
+  }, 30000)
+
   it('records an accepted problem and continues an unfinished run with its run id, or the new one if the server forgot it', async () => {
     for (const forgotten of [false, true]) {
       const http = createFakeAiHttp({ scenario: 'ok', delayMs: 0 })
