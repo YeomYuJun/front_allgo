@@ -56,15 +56,19 @@ describe('springs', () => {
     expect(peak[1]).toBeGreaterThan(peak[0])
   })
 
-  it('counts numeric text and delays changes by distance from the active cell', () => {
+  it('replaces numeric text without intermediate values and delays changes by distance from the active cell', () => {
     const s = createSprings()
     const id = {}
     const scene = (a, b, c) => [cell(0, { text: a, tag: 'active' }), cell(1, { text: b }), cell(5, { text: c })]
     for (let t = 0; t <= 2000; t += 16) s.frame({ id, head: 0, scene: scene('0', '10', '10'), now: t })
     let out = s.frame({ id, head: 1, scene: scene('0', '20', '30'), now: 2016 })
-    // 가까운 칸이 먼저 바뀌고 먼 칸은 아직 옛 값이다
-    for (let t = 2032; t <= 2160; t += 16) out = s.frame({ id, head: 1, scene: scene('0', '20', '30'), now: t })
-    expect(Number(out[1].text)).toBeGreaterThan(10)
+    // 가까운 칸이 먼저 바뀌고 먼 칸은 아직 옛 값이다. 어느 때든 글자는 옛 값이나 새 값 중 하나다
+    for (let t = 2032; t <= 2160; t += 16) {
+      out = s.frame({ id, head: 1, scene: scene('0', '20', '30'), now: t })
+      expect(['10', '20']).toContain(out[1].text)
+      expect(['10', '30']).toContain(out[2].text)
+    }
+    expect(out[1].text).toBe('20')
     expect(out[2].text).toBe('10')
     for (let t = 2176; t <= 3500; t += 16) out = s.frame({ id, head: 1, scene: scene('0', '20', '30'), now: t })
     expect(out[1].text).toBe('20')

@@ -1,5 +1,6 @@
 // array: 가로 칸 배열. 위에 색인, 아래에 포인터. 기존 뷰 array1d 에 대응한다.
-// props: { title, values, tags, pointers, labels, ramp, links, markers, chars, src, heights(0..1 배열 또는 null) }
+// props: { title, values, tags, pointers, cuts, labels, ramp, links, markers, chars, src, heights(0..1 배열 또는 null) }
+// cuts: 칸 사이 경계. at 이 k 이면 k-1 번 칸과 k 번 칸 사이(0 이면 왼쪽 끝, n 이면 오른쪽 끝)에 세로선과 이름을 그린다.
 // 깊이: 값이 모두 수이면 칸이 값에 비례해 떠오른다(막대). height 옵션으로 다른 값을 높이로 쓸 수 있다.
 
 import { fmt, TITLE_H } from '../text.js'
@@ -19,12 +20,12 @@ export default {
   legacyType: 'array1d',
   area: 'main',
   weight: 1,
-  options: { ...COMMON_OPTIONS, chars: 'boolean', ...DEPTH_OPTIONS },
+  options: { ...COMMON_OPTIONS, cuts: 'pointers', chars: 'boolean', ...DEPTH_OPTIONS },
 
   // 제목, 색인 줄, 칸(최대 52), 포인터 두 줄까지의 높이
   cap() { return TITLE_H + 16 + 52 + 2 * PTR_H + 8 },
 
-  fromValues(ref, opts, read) {
+  fromValues(ref, opts, read, ctx) {
     return asBindResult(() => {
       const values = need(read, ref, ['list'])
       const n = values.length
@@ -38,10 +39,19 @@ export default {
       const flatten = (v) => (Array.isArray(v) && v.length === n && !v.some(Array.isArray) ? v : null)
       const chars = !!(opts && opts.chars)
       const heights = n <= DEPTH_CELLS ? resolveHeight(read, opts, flatten, () => (!chars && allNumeric(values) ? heightsOf(values) : null)) : null
+      const cuts = []
+      for (const c of Array.isArray(opts && opts.cuts) ? opts.cuts : []) {
+        if (!c || typeof c.name !== 'string' || typeof c.at !== 'string') continue
+        // 재생 화면(lenient)에서는 아직 기록되지 않은 경계를 건너뛴다
+        if (ctx && ctx.lenient && !read(c.at)) continue
+        const k = need(read, c.at, ['scalar'])
+        if (Number.isInteger(k) && k >= 0 && k <= n) cuts.push({ name: c.name, at: k, src: srcOf(c.at) })
+      }
       return {
         ...common,
         title: common.title ?? ref,
         values: values.slice(),
+        cuts,
         heights,
         chars,
         src: { ...common.src, values: srcOf(ref) },
@@ -57,6 +67,7 @@ export default {
       values: state.values.slice(0, n),
       tags: state.tags.slice(0, n),
       pointers: names.map((name) => ({ name, at: state.pointers[name], src: { view: decl.id } })),
+      cuts: [],
       labels: null, ramp: null, links: [], markers: [], chars: false, heights: null,
       src: { values: { view: decl.id }, labels: null, ramp: null },
     }
@@ -74,7 +85,8 @@ export default {
       if (!byAt.has(p.at)) byAt.set(p.at, [])
       byAt.get(p.at).push(p)
     }
-    const ptrRows = Math.max(0, ...[...byAt.values()].map((l) => l.length))
+    const cuts = Array.isArray(props.cuts) ? props.cuts : []
+    const ptrRows = Math.max(cuts.length ? 1 : 0, ...[...byAt.values()].map((l) => l.length))
     const cw = Math.min(60, area.w / n)
     const idxH = cw >= 18 ? 16 : 0
     const ch = Math.max(4, Math.min(52, Math.max(cw, 12), area.h - idxH - ptrRows * PTR_H))
@@ -97,6 +109,8 @@ export default {
         text: cellText(props.values[i], props.chars), font: 'mono',
       }
       if (tag) node.tag = tag
+      // 표시가 없는 칸을 포인터가 가리키면 비교 중 색으로 칠한다(떠오른 칸이 아래의 포인터 표시를 가려도 읽는 칸이 보이게)
+      if (byAt.has(i) && !tag) Object.assign(node, cellStyle('compare', null))
       if (at(i)) node.src = at(i)
       out.push(up(node, i))
       if (idxH && (cw >= 26 || i % Math.ceil(26 / cw) === 0)) {
@@ -127,6 +141,16 @@ export default {
         out.push(label)
       })
     }
+
+    // 경계선은 칸 줄 위아래로 조금 넘게 긋고, 이름은 선 아래 포인터 줄에 둔다
+    cuts.forEach((cut, r) => {
+      const x = x0 + cut.at * cw - gap / 2
+      const s = cut.src ? { ...cut.src, at: cut.at } : undefined
+      const bar = { key: env.key('cut', cut.name), kind: 'line', x1: x, y1: y0 - 4, x2: x, y2: y0 + ch + 4, stroke: 'st:compare', size: 2.5, z: 2 }
+      const label = { key: env.key('cutname', cut.name), kind: 'text', x, y: y0 + ch + 14 + r * PTR_H, text: cut.name, size: 11, align: 'center', fill: 'st:compare', z: 1 }
+      if (s) { bar.src = s; label.src = s }
+      out.push(bar, label)
+    })
 
     props.links.forEach((l, j) => {
       const [ax, ay] = center(l.from), [bx, by] = center(l.to)

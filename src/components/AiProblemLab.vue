@@ -15,6 +15,7 @@ import { aiSession } from '../composables/aiSession.js'
 import { useLabHotkeys } from '../composables/useLabHotkeys.js'
 import { RECENT_MAX } from '../lib/recentProblems.js'
 import { createFrameLab } from '../lib/frameLab.js'
+import { createStepLines } from '@allgomath/scenekit/trace/stepLine.js'
 import { createAutoRenderer, rendererSetting } from '@allgomath/scenekit/render/kitRenderer.js'
 import { supportsLiveDom } from '@allgomath/scenekit/render/stage3d/liveDom.js'
 import AiExtras from './ai/AiExtras.vue'
@@ -439,6 +440,37 @@ function seek(n) { if (lab) lab.seek(n) }
 function stepBack() { seek((stat.value.frame || 0) - 1) }
 function onSpeed(v) { speed.value = v; if (lab) lab.setSpeed(v) }
 
+// 지금 보는 문제의 산출물과 실행 기록을 JSON 파일로 내려받는다. 화면 녹화와 함께 넘기면 같은 기록을 다시 그려 단계별로 대조할 수 있다
+function saveRecord() {
+  const pick = (x) => (x == null ? null : JSON.parse(JSON.stringify(x)))
+  const p = S.problem || {}
+  const data = {
+    kind: 'allgomath-ai-record',
+    version: 1,
+    savedAt: new Date().toISOString(),
+    page: location.origin + location.pathname,
+    problem: pick({ site: p.site ?? null, number: p.number ?? null, title: p.title ?? null, statement: p.statement ?? null, samples: p.samples ?? [] }),
+    hash: S.hash, runId: S.runId, cache: S.cache, versions: pick(S.versions),
+    grade: S.grade, reasons: pick(S.reasons), notShown: pick(S.notShown), warnings: pick(S.warnings), unverifiedViews: pick(S.unverifiedViews),
+    plan: pick(S.plan), record: S.record, composition: pick(S.composition), insertions: pick(S.insertions), notes: pick(S.notes),
+    solution: S.solution ? { code: S.solution.code } : null,
+    vizSolution: S.vizSolution ? { code: S.vizSolution.code } : null,
+    envelopes: pick(S.envelopes),
+    custom: custom.envelope ? pick({ input: custom.input ?? null, envelope: custom.envelope }) : null,
+    view: { sample: sample.value, frame: stat.value.frame || 0, mode: viewMode.value, depth: viewDepth.value, renderer: viewKind.value },
+  }
+  const stamp = data.savedAt.replace(/[-:]/g, '').replace('T', '-').slice(0, 15)
+  const id = p.number ? `${p.site || 'p'}-${p.number}` : String(S.hash || 'problem').slice(0, 10)
+  const url = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: 'application/json' }))
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `allgomath-record-${id}-${stamp}.json`
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
 function onCanvasMove(e) {
   if (!renderer || !canvasRef.value) return
   const r = canvasRef.value.getBoundingClientRect()
@@ -497,7 +529,25 @@ const stageStatus = computed(() => {
   return lineNote.value || stat.value.log || ''
 })
 
-const highlightLine = computed(() => (Number.isInteger(stat.value.line) && stat.value.line > 0 ? stat.value.line : null))
+// 기록 줄을 단계가 기록한 값을 쓴 줄로 바꾼다(한 자리에서 두 값을 기록하면 앞 값의 단계에 뒤 줄이 보이는 것을 막는다)
+const stepLines = computed(() => createStepLines(liveCode.value, S.record === 'kit' && S.composition ? S.composition.insertions : S.insertions))
+// 지금 프레임이 바꾼 rec 이름과 뷰 id
+function frameNames(f) {
+  const ops = f && f.op === 'group' && f.args && Array.isArray(f.args.ops) ? f.args.ops : f ? [f] : []
+  const out = []
+  for (const o of ops) {
+    if (o.op === 'rec') out.push(...Object.keys((o.args && o.args.set) || {}))
+    else if (o.args && typeof o.args.v === 'string') out.push(o.args.v)
+  }
+  return out
+}
+const highlightLine = computed(() => {
+  const line = stat.value.line
+  if (!Number.isInteger(line) || line <= 0) return null
+  const env = replayList.value[sample.value]
+  const f = env && Array.isArray(env.frames) && stat.value.frame ? env.frames[stat.value.frame - 1] : null
+  return stepLines.value(line, frameNames(f))
+})
 // 지금 단계를 기록한 코드 한 줄. 줄 번호는 재생에 쓴 풀이 기준이다
 const nowLine = computed(() => {
   const l = highlightLine.value
@@ -897,6 +947,7 @@ onBeforeUnmount(() => {
                     <ToggleControl v-if="liveCode && canLiveCode" v-model="liveCodeOn" label="그림에 코드도 표시" />
                   </template>
                 </div>
+                <AppButton variant="plain" class="save" @click="saveRecord">실행 기록 파일로 저장</AppButton>
                 <div class="keys">
                   <p v-if="viewKind === 'stage'">끌면 돌아가고, 휠로 높이를 바꿉니다. Ctrl을 누르고 휠을 돌리면 확대됩니다. 오른쪽 버튼으로 끌면 옮겨지고, 층을 누르면 앞으로 나옵니다</p>
                   <p class="kbd">Space로 재생하거나 멈추고, 왼쪽과 오른쪽 방향키로 한 단계씩 넘깁니다. R은 처음으로, F는 크게 보기입니다</p>

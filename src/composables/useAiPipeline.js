@@ -267,6 +267,8 @@ function initial() {
     legacyServer: false,
     envelopes: [],
     notes: [],
+    // 기존 계측(verbs)이 통과한 삽입 목록 [{ afterLine, call }]. 키트 경로는 composition.insertions 에 있다
+    insertions: [],
     unverifiedViews: [],
     warnings: [],
     end: null,
@@ -849,6 +851,7 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
       if (g.ok) {
         state.envelopes = g.envelopes
         state.notes = Array.isArray(ins.notes) ? ins.notes : []
+        state.insertions = Array.isArray(ins.insertions) ? ins.insertions : []
         state.unverifiedViews = g.unverifiedViews
         for (const w of g.warnings) state.warnings.push(w)
         return true

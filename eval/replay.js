@@ -198,7 +198,29 @@ async function replayRow(job) {
       images[name] = { error: String(e && e.message) }
     }
   }
-  return { ok: true, used, attempts, claims, envelope, heads, images }
+  return { ok: true, used, attempts, claims, envelope, envelopes: gate.envelopes, scene: input ? input.composition.scene : null, heads, images }
 }
 
-window.__agmReplay = { ready: true, renderers: Object.keys(RENDERERS), replayRow }
+/*
+ * 저장한 실행 기록(AI Problem Lab 의 "실행 기록 파일로 저장")의 봉투 하나를 게이트 없이 그대로 그린다.
+ * job: { envelope, input: { record, composition } | null, renderers, heads, W, H }. 반환: { images: { 이름: [{ head, png } | { error }] } }
+ */
+async function drawRecord(job) {
+  await document.fonts.ready
+  const images = {}
+  for (const name of job.renderers) {
+    const make = RENDERERS[name]
+    if (!make) { images[name] = { error: `unknown renderer ${name}` }; continue }
+    if (job.input && job.input.record === 'kit' && !KIT_CAPABLE.has(name)) { images[name] = { na: true }; continue }
+    try {
+      images[name] = STAGE.has(name)
+        ? (await drawStageFrames(job.envelope, make, job.heads, job.W, job.H, job.input)).frames
+        : drawFrames(job.envelope, make, job.heads, job.W, job.H, job.input)
+    } catch (e) {
+      images[name] = { error: String(e && e.message) }
+    }
+  }
+  return { images }
+}
+
+window.__agmReplay = { ready: true, renderers: Object.keys(RENDERERS), replayRow, drawRecord }

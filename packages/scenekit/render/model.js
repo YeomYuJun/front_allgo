@@ -109,7 +109,17 @@ export function linesOf(meta, input, history = null) {
             const k = recent ? recent.k : 0
             const read = makeReader(st.values)
             // lenient: 아직 기록되지 않은 값이 있어도 그릴 수 있는 만큼 그린다(게이트의 바인딩 검사는 이 값을 주지 않는다)
-            return comp.fromValues(p.arg, withAutoPointer(p.name, p.opts || {}, read), read, { views: st.views, k, lenient: true, history: history ? (path) => history(path, k) : undefined })
+            const ctx = { views: st.views, k, lenient: true, history: history ? (path) => history(path, k) : undefined }
+            let opts = withAutoPointer(p.name, p.opts || {}, read)
+            let out = comp.fromValues(p.arg, opts, read, ctx)
+            // 옵션이 가리키는 값(포인터의 색인 등)이 아직 기록되지 않았으면 그 항목만 빼고 다시 그린다. 주 값이 없을 때는 그대로 둔다
+            for (let n = 0; n < MAX_DROPS && out && out.error && out.error.code === 'BIND_MISSING' && out.error.path !== p.arg; n++) {
+              const next = dropPath(opts, out.error.path)
+              if (next === opts) break
+              opts = next
+              out = comp.fromValues(p.arg, opts, read, ctx)
+            }
+            return out
           },
       }
     }).filter(Boolean)
@@ -143,6 +153,28 @@ export function linesOf(meta, input, history = null) {
 }
 
 const isProps = (p) => p && typeof p === 'object' && !p.error
+
+// 재생 화면에서 기록되지 않은 옵션 경로를 빼며 다시 그리는 횟수의 상한
+const MAX_DROPS = 8
+const POINT_KEYS = ['at', 'each', 'mask', 'from', 'to', 'rect']
+
+/* 옵션에서 path 를 쓰는 항목을 뺀 사본. 뺄 것이 없으면 opts 그대로 */
+export function dropPath(opts, path) {
+  if (typeof path !== 'string' || !opts || typeof opts !== 'object') return opts
+  const uses = (v) => v === path || (Array.isArray(v) && v.includes(path))
+  let changed = false
+  const out = {}
+  for (const [key, v] of Object.entries(opts)) {
+    if (Array.isArray(v) && v.length && v.every((it) => it && typeof it === 'object' && !Array.isArray(it))) {
+      const kept = v.filter((it) => !POINT_KEYS.some((k) => uses(it[k])))
+      if (kept.length !== v.length) changed = true
+      out[key] = kept
+    } else if (uses(v) && key !== 'title') {
+      changed = true
+    } else out[key] = v
+  }
+  return changed ? out : opts
+}
 
 /*
  * 봉투의 scalar 이력 읽기. 반환하는 history(path, k) 는 경로의 값이 바뀐 프레임만 [[프레임, 값]...] 으로 k 까지 준다.

@@ -124,6 +124,54 @@ node scripts/ai-replay.mjs eval/out/<실행 폴더> --all
 | `--chromium <경로>` | Playwright 기본 | chromium 실행 파일 |
 | `--gpu` | 끔 | 시스템 Chrome(`channel: 'chrome'`)을 GPU 인자(`--use-angle=d3d11 --enable-gpu --ignore-gpu-blocklist`)로 띄운다 |
 
+## 화면 녹화 검토
+
+운영 화면에서 본 재생 결함을 녹화와 저장 기록으로 확인하는 절차다. 두 스크립트 모두 Claude API 를 부르지 않는다. 결과는 `eval/out/review/<회차 이름>/` 에 모인다(git 밖).
+
+1. AI Problem Lab 에서 문제를 재생하며 녹화한다(Windows 캡처 도구의 녹화는 `%USERPROFILE%\Videos\화면 녹화` 에 저장된다).
+2. 같은 화면의 "보기 설정" 에서 "실행 기록 파일로 저장" 을 누른다. `allgomath-record-<문제>-<시각>.json` 이 내려받아진다. 지문, 예제, 계획, 풀이, 구성 또는 삽입 목록, 예제별 기록 봉투, 지금 보기 설정이 들어 있다.
+3. 녹화를 시트로 만든다.
+4. 저장 기록으로 단계 표와 점검 결과를 만들고, 필요하면 모든 단계를 그린다.
+
+```powershell
+node scripts/ai-video-sheet.mjs --latest 2 --case 2026-12-18-prefix-suffix
+node scripts/ai-video-sheet.mjs "C:\Users\<사용자>\Videos\화면 녹화\화면 녹화 중 2026-12-18 115657.mp4" --case 2026-12-18-prefix-suffix
+node scripts/ai-record.mjs "$env:USERPROFILE\Downloads\allgomath-record-<문제>-<시각>.json" --case 2026-12-18-prefix-suffix --render --gpu
+```
+
+`ai-video-sheet.mjs` 는 ffmpeg 와 ffprobe 를 환경 변수 `FFMPEG_DIR`, `PATH`, winget 설치 폴더(`%LOCALAPPDATA%\Microsoft\WinGet\Packages\Gyan.FFmpeg*`) 순으로 찾는다. 없으면 `winget install Gyan.FFmpeg` 로 설치한다. 녹화마다 `<녹화 이름>/` 에 다음을 쓴다.
+
+- `sheet-NN.jpg`: 초당 `--fps` 장을 `--cols` x `--rows` 로 이어 붙인 시트. 칸마다 녹화 시각을 적는다.
+- `changes/NNN-mid.png`, `changes/NNN-settled.png`: 화면이 바뀐 구간마다 전환 도중과 끝난 뒤의 원본 해상도 프레임. `mpdecimate` 로 거의 같은 프레임을 버리고 남은 프레임을 `--gap` 초보다 가깝게 이어지는 구간으로 묶는다. 재생 중에는 발광이 다음 단계까지 남아 구간이 이어지므로 `--split` 초마다 끊는다. 전환 도중 프레임으로 값이 잠깐 틀리게 보이는 결함을 찾는다.
+- 회차 폴더의 `video.md`: 녹화별 길이, 해상도, 구간 시각 표.
+
+| 옵션 | 기본값 | 뜻 |
+| --- | --- | --- |
+| `--latest <N>` | 없음 | 녹화 폴더에서 최근 N 개 |
+| `--case <이름>` | 오늘 날짜 | 회차 폴더 이름 |
+| `--out <폴더>` | `eval/out/review/<--case>` | 출력 폴더 |
+| `--fps`, `--cols`, `--rows`, `--width` | 1, 3, 6, 640 | 시트의 초당 칸 수, 열, 행, 칸 폭 |
+| `--gap`, `--split` | 0.25, 0.95 | 구간을 묶는 간격과 한 구간의 최대 길이(초) |
+| `--max-changes` | 80 | 뽑을 구간 수 상한 |
+
+`ai-record.mjs` 는 회차 폴더의 `record/` 에 `steps.md` 를 쓴다. 예제마다 단계, 기록 줄(기록 호출을 넣은 줄), 보일 줄(재생 화면이 강조하는 줄, `packages/scenekit/trace/stepLine.js`), 코드, 바뀐 이름과 값, 설명을 표로 두고 아래 점검 결과를 붙인다.
+
+- `line`: 기록 줄과 그 단계가 기록한 값을 쓴 줄이 다르다. 재생 화면은 쓴 줄을 보이므로 정보로만 본다.
+- `pointer`: 단계의 코드 줄이 배열 칸을 읽는데(`a[k]`) 그 배열의 구성 줄에 `pointers`, `cuts`, `marks` 가 없다.
+- `skip`: 반복문 안에서 조건문 밖에 있는 `__t.rec` 호출이 같은 반복문의 다른 `__t.rec` 호출보다 프레임을 적게 냈다. `rec` 은 바뀐 값이 없으면 프레임을 내지 않으므로, 반복에서 같은 값이 다시 나오면 그 단계가 빠진다.
+
+`--render` 면 Vite 개발 서버(기본 포트 5177)의 `eval/replay.html` 에서 게이트 없이 저장된 봉투를 그대로 그린다(`drawRecord`). 모든 단계(0부터 프레임 수까지)를 렌더러마다 `sample-<예제>/<렌더러>-NNN.png` 로 쓰고, ffmpeg 가 있으면 `<렌더러>-sheet.jpg`(4열, 칸마다 단계 번호)를 만든다. 3차원 무대는 8단계마다 페이지를 다시 연다. 페이지 배율은 1.5 다.
+
+| 옵션 | 기본값 | 뜻 |
+| --- | --- | --- |
+| `--case <이름>`, `--out <폴더>` | 오늘 날짜, `eval/out/review/<--case>/record` | 출력 위치 |
+| `--sample <번호,...>` | 전부 | 예제 번호(0부터) |
+| `--render` | 끔 | 단계별 그림을 만든다 |
+| `--renderers <이름,...>` | `kit,stage` | `eval/replay.js` 의 렌더러 |
+| `--size <WxH>` | `1280x720` | 그림 크기(CSS px) |
+| `--gpu` | 끔 | 시스템 Chrome 을 GPU 인자로 띄운다(`ai-replay.mjs` 와 같다) |
+| `--port` | 5177 | Vite 포트 |
+
 ## 실패 분류
 
 `report.md`(와 `--rescore` 의 `rescore.md`) 첫머리에 설정마다 행 분류 수 표와 통과하지 못한 문제 목록을 둔다. 결과 행에는 `classify` 로 남는다. 규칙은 `src/lib/evalClassify.js` 다.

@@ -15,8 +15,8 @@ export const FADE_RATE = 9
 export const HOP_GAIN = 0.07, HOP_MAX = 46, HOP_BACK = 0.3
 // 처음 나타날 때 자리에 따라 늦추는 시간의 상한(초)
 export const WAVE_SPAN = 0.55
-// 값이 바뀐 칸의 발광이 줄어드는 비율(1/초)과 수 값을 세는 시간(초)
-export const FLASH_RATE = 3.2, COUNT_SECS = 0.55
+// 값이 바뀐 칸의 발광이 줄어드는 비율(1/초)
+export const FLASH_RATE = 3.2
 // 한 프레임에 여러 칸이 바뀔 때: 기준 칸에서의 거리(px)를 이 속력(px/초)으로 나눈 만큼 늦춘다. 상한(초)
 export const SPREAD_SPEED = 950, SPREAD_MAX = 0.35
 const REST = 0.05
@@ -57,7 +57,6 @@ export function sameNode(a, b) {
 const isRound = (n) => n.kind === 'circle' || n.kind === 'ball'
 const anchor = (n) => (isRound(n) ? [n.cx, n.cy] : n.kind === 'line' || n.kind === 'arrow' ? [n.x1, n.y1] : n.kind === 'path' ? n.points[0] : [n.x, n.y])
 const placeOf = (n) => (isRound(n) ? { cx: n.cx, cy: n.cy } : { x: n.x, y: n.y })
-const NUM = /^-?\d+(\.\d+)?$/
 
 export { stepSpring, advanceSpring }
 
@@ -114,7 +113,7 @@ export function createSprings() {
     for (const f of PLACE) if (typeof n[f] === 'number') { val[f] = n[f]; vel[f] = 0 }
     for (const f of DEPTH) { val[f] = 0; vel[f] = 0 }
     const pts = Array.isArray(n.points) ? n.points.map((p) => p.slice()) : null
-    return { target: n, val, vel, pts, lifts: pts ? pts.map(() => 0) : null, liftsVel: pts ? pts.map(() => 0) : null, opacity: 0, flash: 0, hop: 0, wake: now + wave * 1000, gone: false, pending: null, count: null, outKey: null, sleep: false, busy: true, out: null }
+    return { target: n, val, vel, pts, lifts: pts ? pts.map(() => 0) : null, liftsVel: pts ? pts.map(() => 0) : null, opacity: 0, flash: 0, hop: 0, wake: now + wave * 1000, gone: false, pending: null, outKey: null, sleep: false, busy: true, out: null }
   }
 
   function rouse(it) { it.sleep = false; it.busy = true; it.springing = true; it.out = null }
@@ -122,12 +121,12 @@ export function createSprings() {
   /* 높이가 지금 목표에서 LIFT_NUDGE 안이고 높이 속력이 NEAR_REST_SPEED(px/초) 이하인지. 멈춘 노드는 늘 참이다 */
   function nearRest(it) {
     if (it.sleep) return true
-    if (it.pending || it.count || it.hop > REST) return false
+    if (it.pending || it.hop > REST) return false
     for (const f of DEPTH) if (Math.abs((it.val[f] || 0) - (it.target[f] || 0)) > LIFT_NUDGE || Math.abs(it.vel[f] || 0) > NEAR_REST_SPEED) return false
     return true
   }
 
-  /* 새 목표를 넣는다. 값이 같은 노드면 깨우지 않는다. 글자가 바뀌면 발광을 켜고, 두 값이 수이면 세기를 시작한다 */
+  /* 새 목표를 넣는다. 값이 같은 노드면 깨우지 않는다. 글자가 바뀌면 새 글자로 바로 바꾸고 발광을 켠다(중간 값을 그리지 않는다) */
   function retarget(it, n, now, quiet, reduced) {
     if (it.target === n && !it.gone) return
     if (!it.gone && sameNode(it.target, n)) { it.target = n; return }
@@ -139,11 +138,7 @@ export function createSprings() {
       return
     }
     const a = it.target.text ?? '', b = n.text ?? ''
-    if (a !== b && !quiet) {
-      it.flash = reduced ? 0 : 1
-      if (!reduced && NUM.test(a) && NUM.test(b)) it.count = { from: Number(a), to: Number(b), dec: (b.split('.')[1] || '').length, t0: now }
-      else it.count = null
-    }
+    if (a !== b && !quiet) it.flash = reduced ? 0 : 1
     it.target = n
     it.gone = false
     rouse(it)
@@ -223,7 +218,7 @@ export function createSprings() {
     for (const f of DEPTH) { it.val[f] = t[f] || 0; it.vel[f] = 0 }
     if (Array.isArray(t.points)) { it.pts = t.points.map((p) => p.slice()); it.lifts = t.points.map((_, i) => (t.lifts && t.lifts[i]) || 0); it.liftsVel = t.points.map(() => 0) }
     it.opacity = it.gone ? 0 : t.opacity ?? 1
-    it.hop = 0; it.flash = 0; it.count = null; it.wake = 0
+    it.hop = 0; it.flash = 0; it.wake = 0
   }
 
   function output(it, now) {
@@ -240,11 +235,6 @@ export function createSprings() {
       delete n.lift1; delete n.lift2
     }
     if (it.flash > 0) n.flash = it.flash
-    if (it.count) {
-      const p = Math.min(1, (now - it.count.t0) / (COUNT_SECS * 1000))
-      if (p >= 1) it.count = null
-      else { const e = 1 - Math.pow(1 - p, 3); n.text = (it.count.from + (it.count.to - it.count.from) * e).toFixed(it.count.dec) }
-    }
     return n
   }
 
@@ -312,7 +302,7 @@ export function createSprings() {
           if (it.pending) { it.target = it.pending.n; it.pending = null }
           for (const [f, v] of Object.entries(placeOf(src))) { it.val[f] = v; it.vel[f] = 0 }
           it.val.lift = src.lift || 0; it.vel.lift = 0
-          it.count = null; it.flash = 0
+          it.flash = 0
           retarget(it, n, now, true, reduced)
           continue
         }
@@ -364,7 +354,7 @@ export function createSprings() {
         // 다 다가온 노드는 재운다. 출력은 이번 프레임에 한 번 더 만든다
         for (const it of live) {
           it.out = null
-          if (it.pending || it.count || now < it.wake || it.busy) { moving = true; continue }
+          if (it.pending || now < it.wake || it.busy) { moving = true; continue }
           // 멈출 때 남은 떠오름과 발광을 지워 최종 자리에 붙인다
           it.hop = 0; it.flash = 0
           it.sleep = true

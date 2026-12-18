@@ -12,7 +12,7 @@ trace -> scene -> render -> gfx
 
 | 층 | 하는 일 |
 |---|---|
-| `trace/` | 풀이에 기록 호출을 넣어 실행하고, 기록된 값을 시간 순으로 재생한다 |
+| `trace/` | 풀이에 기록 호출을 넣어 실행하고, 기록된 값을 시간 순으로 재생한다. `trace/stepLine.js` 의 `createStepLines(code, insertions)` 는 프레임의 기록 줄을 그 단계가 기록한 값을 쓴 줄로 바꾸는 `lineOf(line, names)` 를 돌려준다(재생 화면의 코드 줄 강조) |
 | `scene/` | 구성 요소(`scene/components/*`, 목록은 `scene/registry.js`)가 기록 값을 장면 노드(`rect`, `circle`, `text`, `line`, `arrow`, `path`, `box`, `ball`)로 바꾼다. `scene/node.js` 가 노드 필드를 검사하고 `scene/compose.js` 가 구성 줄을 읽는다 |
 | `render/` | 장면 노드를 그린다. `render/kitRenderer.js` 가 2차원 렌더러와 3차원 무대(`render/stage3d/stageRenderer.js`) 중 하나를 고른다 |
 | `gfx/` | 장면 노드와 기록 값을 모르는 그래픽 기본 요소 |
@@ -197,7 +197,7 @@ import 규칙(`__tests__/boundary.spec.js` 가 검사한다):
 | `advanceSpring(s, goal, dt, w, zeta, rest = 1e-3)` | `dt` 초 동안 움직인다. 목표와 `rest` 안에서 멈추면 목표에 붙이고 false, 아직 움직이면 true |
 | `createVectorSpring(initial, { w, zeta, rest })` | 수 묶음 스프링 `{ value, set(goal), snap(goal), step(dt) }` |
 
-장면 노드 단위의 스프링(맞바꿈, 등장 파동, 값 세기)은 `render/spring.js` 에 있고 위 함수를 쓴다.
+장면 노드 단위의 스프링(맞바꿈, 등장 파동)은 `render/spring.js` 에 있고 위 함수를 쓴다. 노드의 글자가 바뀌면 중간 값 없이 새 글자로 바로 바꾸고 발광(`flash`)만 켠다.
 
 ### 광선 판정
 
