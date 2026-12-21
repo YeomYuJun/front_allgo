@@ -143,7 +143,7 @@ function parseArgs(argv) {
   if (o.code != null && o.code !== 'baseline' && o.code !== 'branch') throw new Error('--code must be baseline or branch')
   if (!SCENES.includes(o.scene)) throw new Error(`--scene must be ${SCENES.join(', ')}`)
   if (o.scale != null && !SCALES.includes(o.scale)) throw new Error(`--scale must be ${SCALES.join(', ')}`)
-  if (!/^(off|all|[a-z]+(,[a-z]+)*)$/.test(o.replayGates)) throw new Error('--replay-gates must be off, all or a comma list such as answer,dead,stale')
+  if (!/^(off|all|[a-z]+(,[a-z]+)*)$/.test(o.replayGates)) throw new Error('--replay-gates must be off, all or a comma list of answer, dead, stale, place')
   if (!(o.tolerance >= 0 && o.tolerance < 1)) throw new Error('--tolerance must be a ratio from 0 to less than 1')
   if (o.smokeResults.length && o.scale !== 'smoke') throw new Error('--smoke-results needs --scale smoke')
   for (const s of o.sets) if (!/^[a-z0-9][a-z0-9-]{0,40}$/.test(s)) throw new Error(`set name ${s} must match ^[a-z0-9][a-z0-9-]{0,40}$`)

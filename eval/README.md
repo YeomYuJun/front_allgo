@@ -75,7 +75,7 @@ node scripts/ai-eval.mjs --dry-run
 | `--smoke-results <폴더,...>` | 없음 | `--scale smoke` 에서 dry-run 뒤에 다시 판정할 저장 결과 폴더. 폴더마다 `rescore.md`, `rescored.json` 을 그 폴더에 쓰고(카탈로그는 고치지 않는다) 지표를 스모크 보고서에 붙인다 |
 | `--vision <폴더,...>` | 없음 | `scripts/ai-vision-judge.mjs` 출력 폴더. 그 `summary.json` 의 `results[]`(`{ id, verdict, fails }`)로 통과한 행에 `vision: { pass, verdict, fails }` 를 붙여 비전 판정 통과율("지표" 절)을 센다. API 를 부르지 않는다. 같은 id 는 뒤 폴더가 덮는다 |
 | `--no-render` | 그림 | 렌더링 판정("지표" 절)을 하지 않는다. 렌더링 성공률은 판정하지 못함으로 남는다 |
-| `--replay-gates <off,all,목록>` | off | 재생 품질 게이트 설정. 하네스가 파이프라인(`useAiPipeline` 의 `replayGates` 옵션)에 넘긴다. 목록은 `answer,dead,stale` 같은 쉼표 목록이다. 게이트가 받아들인 품질 점검 실패는 결과 행의 `result.replayGateChecks` 에 남는다. `off` 가 아니면 보고서 머리에 적는다 |
+| `--replay-gates <off,all,목록>` | off | 재생 품질 게이트 설정. 하네스가 파이프라인(`useAiPipeline` 의 `replayGates` 옵션)에 넘긴다. 목록은 `answer`, `dead`, `stale`, `place` 중 고른 쉼표 목록이고 `all` 은 넷 다 켠다. 게이트 C 의 검사 이름은 차례로 `answerShown`, `deadRecord`, `stalePointer`, `recordPlacement` 다. 품질 점검만 실패한 채 수정 한도를 다 써서 받아들인 검사 이름은 결과 행의 `result.replayGateChecks` 에 남는다. `off` 가 아니면 보고서 머리에 적는다 |
 | `--limit <N>` | 전부 | 앞에서부터 N문제만 |
 | `--only <id,...>` | 전부 | 지정한 id 만 |
 | `--category <id,...>` | 전부 | 지정한 분류(`category`)의 문제만 |
