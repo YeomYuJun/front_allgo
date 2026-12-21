@@ -108,6 +108,25 @@ describe('aiApi', () => {
       .toEqual([{ gate: 'B', check: 'sampleMatch', result: 'pass' }, { gate: 'B', check: 'form', result: 'fail' }])
   })
 
+  it('drops replay quality checks once a server rejects their names, keeping the other signal fields', async () => {
+    const rejectNew = (body) => {
+      if (body.gates.some((g) => g.check === 'stalePointer')) {
+        throw Object.assign(new Error('x'), { response: { status: 400, data: { error: 'INVALID_REQUEST', reason: 'body/gates/1/check must be equal to one of the allowed values' }, headers: {} } })
+      }
+      return { status: 204, data: '' }
+    }
+    const calls = []
+    const http = { get: () => Promise.resolve({}), post: (url, body) => { calls.push(body); return Promise.resolve(rejectNew(body)) } }
+    const api = createAiApi({ http })
+    const gates = gateSignals('C', [{ check: 'outputSame', ok: true }, { check: 'stalePointer', ok: false }], { attempt: 1, code: 'POINTER_STALE' })
+    expect(gates.map((g) => g.check)).toEqual(['outputSame', 'stalePointer'])
+    await api.sendSignals(H, { gates })
+    expect(calls.map((b) => b.gates.map((g) => g.check))).toEqual([['outputSame', 'stalePointer'], ['outputSame']])
+    expect(calls[1].gates[0]).toMatchObject({ attempt: 1 })
+    await api.sendSignals(H, { gates })
+    expect(calls[2].gates.map((g) => g.check)).toEqual(['outputSame'])
+  })
+
   it('adds the judged artifact stage and version to gate signals, stress for both solution and brute', () => {
     const subjects = [{ stage: 'solution', ver: 3 }, { stage: 'brute', ver: 2, checks: ['stress'] }]
     expect(gateSignals('B', [{ check: 'examples', ok: true }, { check: 'stress', ok: false }], { subjects })).toEqual([

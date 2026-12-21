@@ -9,9 +9,10 @@ import { validateTrace, LIMITS, FATAL_CODES } from '@allgomath/scenekit/trace/sc
 import { createReplay } from '@allgomath/scenekit/trace/replay.js'
 import { EXAMPLE_TIMEOUT_MS } from './solutionGate.js'
 import {
-  tracerPrelude, categoriesOf, clip, onlyShapeTooLarge,
+  tracerPrelude, categoriesOf, clip, onlyShapeTooLarge, replayResult,
   INSERT_CHECK, TARGET_FRAMES, REPAIR_VIOLATIONS,
 } from './traceGate.js'
+import { runReplayChecks } from './replayChecks.js'
 import { checkComposition, bindLines, recNamesOf, treeViewsOf } from '@allgomath/scenekit/scene/compose.js'
 import { checkClaims } from './claims.js'
 import { customLookup, buildCustomScenes } from '@allgomath/scenekit/scene/custom.js'
@@ -69,10 +70,11 @@ export function lineStatsOf(env, lines) {
  * claims 는 통과했고 composition.claims 가 있을 때만 { kept, dropped, inputs }(viz/claims.js 의 summarizeClaims), 그 밖에는 null 이다.
  * custom: 모델이 쓴 구성 요소(kit.custom)를 받을지. 기본은 설정(VITE_AI_CUSTOM, ?custom=). 거짓이면 kit.custom 줄은 SCENE_CALL 이다.
  * kit.custom 줄이 있으면 남은 봉투마다 그 줄의 노드를 sandbox 에서 미리 만들어 env.meta.custom 에 둔다(customBuild 검사).
+ * replayChecks: 켤 재생 품질 점검. 다른 검사가 모두 통과한 뒤에만 돌고, 그 점검만 실패하면 결과의 soft 가 참이다(runTraceGate 와 같다).
  */
 export async function runKitGate({
   solutionCode, plan, composition, required = [], examples, run, ir = null,
-  seed = 'gateK', maxFrames = LIMITS.maxFrames, onProgress = () => {}, custom = customEnabled(),
+  seed = 'gateK', maxFrames = LIMITS.maxFrames, onProgress = () => {}, custom = customEnabled(), replayChecks = [],
 }) {
   const checks = []
   const warnings = []
@@ -82,9 +84,9 @@ export async function runKitGate({
   let scene = null
   let viewStats = []
   let claims = null
-  const result = (failed, repair) => ({
+  const result = (failed, repair, soft = false) => ({
     ok: !failed, failed: failed || null, checks, warnings, envelopes, code,
-    unverifiedViews: [], repair: repair || null, excluded, scene, viewStats, claims,
+    unverifiedViews: [], repair: repair || null, excluded, scene, viewStats, claims, soft,
   })
   const fail = (check, detail) => { checks.push({ check, ok: false, detail }); return result(check, { check, detail }) }
   const pass = (check, detail = null) => checks.push({ check, ok: true, detail })
@@ -103,7 +105,9 @@ export async function runKitGate({
     return fail('sceneRole', { violations: emptyRoles.map((r) => ({ code: 'ROLE_MISSING', role: r.role, types: r.types, message: `no scene line draws role '${r.role}' (needs one of ${r.types.join(', ')})` })) })
   }
 
-  const ins = instrument(solutionCode, { insertions, notes: comp.notes, views: [], verify: [] }, { mode: 'kit' })
+  // binds: 기록 위치 검사(placement)가 반복문 안의 쓰기를 볼 변수. 키트 모드는 뷰가 없으므로 계획의 bind 를 넘긴다
+  const binds = (Array.isArray(plan && plan.views) ? plan.views : []).map((v) => v && v.bind).filter((b) => typeof b === 'string')
+  const ins = instrument(solutionCode, { insertions, notes: comp.notes, views: [], verify: [] }, { mode: 'kit', binds })
   if (ins.violations.length) {
     const checkOf = (v) => KIT_INSERT_CHECK[v.code] || 'position'
     for (const name of KIT_INSERT_ORDER) {
@@ -224,5 +228,9 @@ export async function runKitGate({
       claims = null
     }
   }
-  return result(null)
+  return replayResult(result, checks, runReplayChecks({
+    checks: replayChecks, code: solutionCode, insertions, envelopes, examples,
+    focusSample: focusEnv.meta.sample, composition: { ...comp, scene },
+    placement: ins.placement ? ins.placement.violations : null,
+  }))
 }
