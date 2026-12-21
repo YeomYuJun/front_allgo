@@ -1,5 +1,8 @@
 import { describe, it, expect } from 'vitest'
-import { judgeRow, passSummary, compareRuns, ledgerTotal, collectCodes, mergeCatalog, renderCatalog, trendRows, retryDelayOf, qualityOf, consistencyOf, replaySeeds, exemplarOf, loadSummary, tierOf, tierSummary, usedVizSolution, claimsText, regradeKit, metricsSummary, metricDrops, rowRender, parseSetFile } from '../../../scripts/ai-eval.mjs'
+import { mkdtempSync, writeFileSync, mkdirSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { judgeRow, passSummary, compareRuns, ledgerTotal, collectCodes, mergeCatalog, renderCatalog, trendRows, retryDelayOf, qualityOf, consistencyOf, replaySeeds, exemplarOf, loadSummary, tierOf, tierSummary, usedVizSolution, claimsText, regradeKit, metricsSummary, metricDrops, rowRender, parseSetFile, capReached, catalogProblems } from '../../../scripts/ai-eval.mjs'
 
 const NO_COST = { pipeline: { usd: 0, calls: [] }, audit: { usd: 0, calls: [] } }
 
@@ -286,5 +289,27 @@ describe('ai-eval metrics', () => {
   it('reads set files with ids, comments and a problem folder line', () => {
     expect(parseSetFile('# head\ndir: gold-upper\nboj-1000  # greedy\n\nboj-1001\nboj-1000\n', 'g')).toEqual({ name: 'g', ids: ['boj-1000', 'boj-1001'], dir: 'gold-upper' })
     expect(() => parseSetFile('BOJ 1000', 'g')).toThrow()
+  })
+})
+
+describe('ai-eval run limits and problem folders', () => {
+  it('averages the cost of the current routing config only', () => {
+    // --compare 둘째 설정: 첫 설정이 $8.80 을 썼고 이번 설정은 1문제에 $0.03 을 썼다. 5문제 진행 중, 상한 $34
+    expect(capReached({ spent: 8.83, spentAtStart: 8.8, finished: 1, inflight: 5, maxUsd: 34 })).toBe(false)
+    // 첫 설정은 시작 금액이 0 이라 예전과 같다
+    expect(capReached({ spent: 30, spentAtStart: 0, finished: 10, inflight: 2, maxUsd: 34 })).toBe(true)
+    expect(capReached({ spent: 20, finished: 10, inflight: 2, maxUsd: 34 })).toBe(false)
+    expect(capReached({ spent: 34, spentAtStart: 34, finished: 0, inflight: 0, maxUsd: 34 })).toBe(true)
+  })
+
+  it('reads catalog problems from --problems, not from the tool folder', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'agm-cat-'))
+    const p = { id: 'boj-1000', source: 'boj', url: 'https://www.acmicpc.net/problem/1000', statement: 's', samples: [{ input: '1\n', output: '1\n' }], expected: { grade: 'FULL', views: ['array1d'] }, category: 'greedy' }
+    writeFileSync(path.join(dir, 'boj-1000.json'), JSON.stringify(p))
+    mkdirSync(path.join(dir, 'gold-upper'))
+    writeFileSync(path.join(dir, 'gold-upper', 'boj-1001.json'), JSON.stringify({ ...p, id: 'boj-1001', url: 'https://www.acmicpc.net/problem/1001' }))
+    expect(catalogProblems({ problems: dir }).map((x) => x.id)).toEqual(['boj-1000'])
+    expect(catalogProblems({ problems: path.join(dir, 'none') }, dir).map((x) => x.id)).toEqual(['boj-1000'])
+    expect(() => catalogProblems({ problems: path.join(dir, 'none') })).toThrow(/problem folder not found/)
   })
 })

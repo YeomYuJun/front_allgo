@@ -85,13 +85,13 @@ node scripts/ai-eval.mjs --dry-run
 | `--quality-replay <폴더,...>` | 없음 | `--rescore` 가 재생 봉투를 더 찾아볼 `ai-replay.mjs` 출력 폴더(`<id>/envelope.json`). 봉투는 `<결과 폴더>/<설정>/envelopes/<id>.json`, 이 폴더들, `<결과 폴더>/replay` 순으로 찾고, 없는 행의 재생 품질은 판정하지 않는다(`?`) |
 | `--fe-root <폴더>` | 이 저장소 | Vite 루트로 쓸 FE 폴더. 이 도구의 하네스를 그 폴더의 `eval/` 에 복사한다 |
 | `--env-file <파일>` | `<--ai-dir>/.env` | 평가 서버에 넘길 키 파일(실제 실행만) |
-| `--concurrency <N>` | 1 | 헤드리스 페이지 N 개(1~16)가 공유 대기열에서 문제를 하나씩 가져가 동시에 돌린다. 결과 행은 문제 순서대로 둔다. 진행 중인 문제가 지금까지의 문제당 평균만큼 더 쓴다고 보고 `--max-usd` 를 넘으면 더 꺼내지 않는다. 서버가 `RUN_ACTIVE`, `RATE_LIMITED`, `QUEUE_FULL` 로 거절하거나 작업이 `Retry-After` 와 함께 실패하면 그 시간(없으면 10초, 최대 120초) 뒤 같은 문제를 4번까지 다시 돌린다. 평가 서버의 같은 IP 동시 실행 수는 `allgomath-ai/config/eval/guard.yml` 의 `limits.concurrency.runsPerIp` 다 |
+| `--concurrency <N>` | 1 | 헤드리스 페이지 N 개(1~16)가 공유 대기열에서 문제를 하나씩 가져가 동시에 돌린다. 결과 행은 문제 순서대로 둔다. 진행 중인 문제가 그 설정(`--compare` 의 설정마다)에서 지금까지 쓴 문제당 평균만큼 더 쓴다고 보고 누적이 `--max-usd` 를 넘으면 더 꺼내지 않는다. 서버가 `RUN_ACTIVE`, `RATE_LIMITED`, `QUEUE_FULL` 로 거절하거나 작업이 `Retry-After` 와 함께 실패하면 그 시간(없으면 10초, 최대 120초) 뒤 같은 문제를 4번까지 다시 돌린다. 평가 서버의 같은 IP 동시 실행 수는 `allgomath-ai/config/eval/guard.yml` 의 `limits.concurrency.runsPerIp` 다 |
 | `--scene <off,fallback,prefer>` | off | 키트 경로 설정. 하네스가 파이프라인(`useAiPipeline` 의 `scene` 옵션)에 넘긴다. `fallback` 은 기존 계측이 실패해 코드만 표시로 갈 때와 계획 등급이 NONE 이고 사유에 `VOCAB` 이 있을 때 `format: 'kit'` 계측을 한다. `prefer` 는 키트 계측을 먼저 하고 실패하면 기존 계측을 한다. 보고서 머리에 값을 적는다 |
 | `--mistake <off,on>` | off | 틀린 변형 설정. 하네스가 파이프라인(`useAiPipeline` 의 `mistake` 옵션)에 넘긴다. `on` 이면 시각화가 끝난 뒤 `mistake` 단계를 1회 요청하고, 브라우저가 예제와 생성 입력(작은 것부터 최대 200개)에서 정답 풀이와 출력이 다른 가장 작은 입력을 찾는다. 결과는 `result.mistake` 에 남고 판정에는 쓰지 않는다. `on` 이면 보고서 머리에 적는다 |
 | `--custom <off,on>` | off | 모델이 쓴 구성 요소(`kit.custom`)를 받는다. `on` 이면 하네스 페이지를 `?custom=on` 으로 열고(개발 서버에서만 주소 값을 읽는다), 키트 구성 요청에 `custom: true` 를 보낸다. AI 서버의 `kit.customComponents`(평가 덧씌우기 `config/eval/guard.yml` 은 켬)도 켜져 있어야 모델이 custom 을 쓴다. 키트 게이트는 `customBuild` 에서 custom 코드를 sandbox 로 실행해 남은 예제마다 노드를 미리 만든다. 보고서 머리에 켬을 적는다 |
 | `--code <baseline,branch>` | 자동 | 카탈로그에 적을 코드 구분. 없으면 `--fe-root` 가 이 저장소가 아닐 때 개선 전(baseline)으로 본다 |
 | `--replay <폴더>` | 없음 | 고정 재생. 그 결과 폴더에서 게이트 B 를 통과한 문제만 고르고, 그 IR·풀이·완전탐색을 `<결과>/replay-seed.json`(`[{ hash, stage, data, model }]`)으로 써서 평가 서버에 `ALLGOMATH_AI_EVAL_SEED_FILE` 로 넘긴다. 서버가 시작할 때 저장소에 넣으면 브라우저는 캐시에서 풀이를 받고 계획·계측만 새로 요청한다(계획이 `structureMissing` 을 알리면 시각화용 풀이 `vizSolve`·`vizRepair` 도 요청한다). 접수가 캐시에 맞지 않은 문제가 나오면 더 꺼내지 않고 멈춘다 |
-| `--extract-exemplars <폴더,...>` | 없음 | 실행하지 않고, 결과 폴더들에서 보조 세트(직접 쓴 문제) 통과 사례를 `eval/out/exemplars/<분류>/<id>.json`(`{ problem, solutionExcerpt, plan, insertions, source: "aux-pass", runId }`)으로 쓴다. 같은 문제는 나중 실행이 덮는다 |
+| `--extract-exemplars <폴더,...>` | 없음 | 실행하지 않고, 결과 폴더들에서 보조 세트(직접 쓴 문제) 통과 사례를 `eval/out/exemplars/<분류>/<id>.json`(문제 파일은 `--problems` 에서 읽는다)(`{ problem, solutionExcerpt, plan, insertions, source: "aux-pass", runId }`)으로 쓴다. 같은 문제는 나중 실행이 덮는다 |
 | `--import-boj <번호,...>` | 없음 | 실행하지 않고 백준 문제를 받아 `eval/problems/boj-<번호>.json` 을 만든다. `--category`(하나)와 `--tier`(하나)가 필요하다. 아래 "백준 문제 가져오기" |
 | `--catalog <파일>` | `../docs/ai-eval-catalog.md` | 실제 실행(과 실제 실행 결과의 `--rescore`)이 끝나면 생성 구간을 다시 쓸 카탈로그 문서 |
 | `--no-catalog` | 갱신함 | 카탈로그 문서와 `eval/out/catalog.json` 을 갱신하지 않는다 |
@@ -269,7 +269,7 @@ node scripts/ai-quality.mjs eval/out/<실행 폴더> --replay eval/out/review/qu
 | `sample` | `eval/sets/sample-main.txt`(주 세트 유형마다 1문제, 25), `eval/sets/sample-hard.txt`(고난도 세트 유형마다 1문제, 25). 눈 검토 2차(`eval/out/review/visual-round2`)의 25문제를 모두 포함한다 | 실제 API |
 | `full` | `source` 가 `boj` 인 문제 전부(주 세트와 고난도 세트, retired 제외) | 실제 API |
 
-- 세트 목록 파일 `eval/sets/<이름>.txt`: 줄마다 문제 id 하나, `#` 뒤는 주석. `dir: <폴더>` 줄이 있으면 그 세트의 문제 파일은 `--problems` 아래 그 하위 폴더에 있고 도구가 함께 읽는다. 하위 폴더 문제는 기본 실행, 주 세트 집계, 카탈로그(`eval/problems` 최상위 문제만 다룬다)에 들어가지 않고 `--set <이름>` 으로만 돈다. `--set` 으로 고른 문제는 `tier` 가 `hard` 여도 돈다.
+- 세트 목록 파일 `eval/sets/<이름>.txt`: 줄마다 문제 id 하나, `#` 뒤는 주석. `dir: <폴더>` 줄이 있으면 그 세트의 문제 파일은 `--problems` 아래 그 하위 폴더에 있고 도구가 함께 읽는다. 하위 폴더 문제는 기본 실행, 주 세트 집계, 카탈로그(`--problems` 최상위 문제만 다룬다)에 들어가지 않고 `--set <이름>` 으로만 돈다. `--set` 으로 고른 문제는 `tier` 가 `hard` 여도 돈다.
 - 비교: 결과 폴더의 `metrics.json` 을 `eval/out` 바로 아래 폴더에서 찾아, 규모와 dry-run 여부가 같은 가장 최근 실행을 기준으로 삼는다(`--baseline` 을 주면 그 폴더). 보고서의 "같은 규모 직전 실행과 비교" 절에 기준 폴더, 통과에서 실패로·실패에서 통과로 바뀐 문제, 지표 표를 적는다. 생성·렌더링·재생 품질·정답 표시 지표가 기준보다 `--tolerance` 보다 더 내려가면 종료 코드 2 로 끝난다. 렌더링·재생 품질·정답 표시는 두 실행 모두 판정한 문제가 있을 때만 비교한다. 같은 규모의 직전 실행이 없으면 비교하지 않고 0 으로 끝난다.
 
 ## 실패 분류
@@ -351,14 +351,14 @@ node scripts/ai-eval.mjs --import-boj 1003,9095 --category dp-1d --tier easy
 
 실제 실행이 끝나면 도구가 두 곳을 갱신한다.
 
-- `eval/out/catalog.json`: `eval/problems/` 의 문제마다 실행별 결과를 누적한다. 실행에 들어가지 않은 문제는 이전 결과를 둔다.
+- `eval/out/catalog.json`: `--problems` 폴더(기본 `eval/problems`, `--rescore` 는 그 재판정이 읽은 문제 폴더) 최상위의 문제마다 실행별 결과를 누적한다. 실행에 들어가지 않은 문제는 이전 결과를 둔다.
   - 최상위: `updatedAt`, `categories[]`, `negative`, `problems[]`, `runs[]`, `trend[]`.
   - `trend[]`: 실행마다 runId, at, set, baseline, pass, judged, prevRunId(같은 세트의 바로 앞 실행), regressed, fixed, fresh, common(두 실행에 모두 있는 문제 수), passSame(그중 통과 여부가 같은 수), comboPairs(두 실행 모두 계획이 있는 문제 수), comboSame(그중 뷰 조합이 같은 수). 코드가 같은 두 실행이면 passSame, comboSame 이 측정 잡음의 크기다.
   - `categories[]`: id, content, topFailure, 그리고 세트별 `main`·`aux` 에 pass, total, run, quality(통과한 문제 중 재생 품질 통과 수), qualityJudged(그중 판정한 수), prev(이번 갱신 직전의 통과 수), first(`{ runId, at, pass, n }`, 그 유형·세트 문제가 처음 들어간 실행), planned(최근 결과에 계획이 있는 문제 수), comboTop(가장 흔한 뷰 조합), comboSame(그 조합과 같은 문제 수), freeform(계획이 `freeform` 을 쓴 문제 수).
   - `problems[]`: id, set, url, title, tier, category, summary, expectedViews, expectedGrade, last, history. `history` 는 그 문제를 포함한 실행마다의 `{ runId, at, pass, stage, code, combo, freeform, quality, qualityWhy, render, answer, vision }` 를 시각 순으로 담고(`quality` 는 재생 품질 통과 여부, `render` 는 렌더링 성공 여부, `answer` 는 정답 표시 여부, `vision` 은 비전 판정 통과 여부, 판정하지 못했으면 null), `last` 는 그 마지막 항목이다. `combo` 는 계획의 뷰 유형에서 scalars, log 를 뺀 것을 정렬해 `+` 로 이은 값이다.
   - `runs[]`: runId, at, outDir, set, problems, pass, judged, usd, tiers(제공 단계 집계 `{ n, counts, upTo2, upTo3 }`, 위 "제공 단계"), quality(재생 품질 집계 `{ pass, judged, unknown, why }`), metrics("지표" 절의 지표 다섯 개와 문제당 금액·시간), scale(`--scale` 값, 없으면 null), baseline(개선 전 코드 실행이면 true, `--code` 참고), ids(그 실행에 들어간 문제 id), feHead·aiHead(시작할 때 `--fe-root`, `--ai-dir` 의 git 커밋, 바뀐 파일이 있으면 `+dirty`).
 - `--catalog` 문서의 `<!-- generated:start -->` 와 `<!-- generated:end -->` 사이: 개선 추이(실행마다 통과율과, 같은 문제 묶음을 돌린 직전 실행 대비 통과에서 실패·실패에서 통과로 바뀐 수), 유형별 결과(처음 실행 대비, 주 세트의 재생 품질 통과 수 포함), 주 세트(백준)·보조 세트(직접 쓴 문제)의 문제별 결과(재생 품질 칸 포함), 실행 기록(재생 품질 통과 수 포함).
-- `--rebuild-catalog [폴더,...]`: 실행하지 않고, `catalog.json` 의 `runs[].outDir` 과 인자로 준 결과 폴더를 시각 순으로 다시 읽어 카탈로그를 처음부터 만든다. 판정은 지금의 통과 기준으로 한다.
+- `--rebuild-catalog [폴더,...]`: 실행하지 않고, `catalog.json` 의 `runs[].outDir` 과 인자로 준 결과 폴더를 시각 순으로 다시 읽어 카탈로그를 처음부터 만든다. 문제 파일은 `--problems` 에서 읽는다. 판정은 지금의 통과 기준으로 한다.
 
 세트는 `source` 로 나눈다. `boj` 는 주 세트, `category` 가 `negative` 인 문제는 negative, 나머지는 보조 세트다. `summary` 가 비어 있으면 카탈로그 문서의 기존 표에 있던 "묻는 것" 칸을 쓴다.
 

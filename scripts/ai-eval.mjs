@@ -1358,7 +1358,7 @@ async function rescoreDir(o, dir, { catalog }) {
   writeFileSync(path.join(dir, 'rescore.md'), report, 'utf8')
   writeFileSync(path.join(dir, 'rescored.json'), JSON.stringify({ meta, configs: data.configs }, null, 2), 'utf8')
   // 실제 실행 결과만 카탈로그에 넣는다
-  if (catalog && !data.meta.dryRun) updateCatalog(o, { rows: data.configs[0].rows, meta: data.meta, outDir: dir, usdSpent: spentIn(dir) })
+  if (catalog && !data.meta.dryRun) updateCatalog(o, { rows: data.configs[0].rows, meta: data.meta, outDir: dir, usdSpent: spentIn(dir) }, probDir)
   for (const c of data.configs) {
     const m = c.pass.metrics
     console.log(`[${c.label}] pass ${c.pass.pass}/${c.pass.total}, replay quality ${c.pass.quality.pass}/${c.pass.total} (judged ${c.pass.quality.judged}, unknown ${c.pass.quality.unknown}), render ${m.render.pass}/${m.n} (unknown ${m.render.unknown}), answer ${m.answer.pass}/${m.n} (unknown ${m.answer.unknown}), negative ${c.pass.negative.pass}/${c.pass.negative.n}`)
@@ -1705,12 +1705,17 @@ function docSummaries(o) {
 }
 
 /* 실제 실행(또는 실제 실행 결과의 재판정) 뒤에 catalog.json 과 문서 생성 구간을 갱신한다 */
-function updateCatalog(o, input) {
+/* 카탈로그가 다루는 문제: 문제 폴더(기본 --problems) 최상위 문제 파일. 하위 폴더 세트는 들어가지 않는다 */
+export function catalogProblems(o, dir = null) {
+  return loadProblems(dir || o.problems)
+}
+
+function updateCatalog(o, input, problemsDir = null) {
   if (!o.catalog) return
-  const all = loadProblems(path.join(ROOT, 'eval', 'problems'))
+  const all = catalogProblems(o, problemsDir)
   const x = catalogRunOf(all, input)
   if (!x) {
-    console.log('catalog: no result for problems in eval/problems, not updated')
+    console.log(`catalog: no result for problems in ${problemsDir || o.problems}, not updated`)
     return
   }
   const jsonFile = catalogJsonPath()
@@ -1723,7 +1728,7 @@ function rebuildCatalog(o) {
   const jsonFile = catalogJsonPath()
   const prev = existsSync(jsonFile) ? JSON.parse(readFileSync(jsonFile, 'utf8').replace(/^﻿/, '')) : { runs: [] }
   const dirs = new Set([...prev.runs.map((r) => path.resolve(ROOT, r.outDir)), ...o.rebuildCatalog])
-  const all = loadProblems(path.join(ROOT, 'eval', 'problems'))
+  const all = catalogProblems(o)
   const items = []
   for (const dir of dirs) {
     const data = readResults(dir)
@@ -1789,7 +1794,7 @@ export function exemplarOf(row, problem, runId) {
 
 /* --extract-exemplars: 결과 폴더들에서 보조 세트 통과 사례를 eval/out/exemplars/<분류>/<id>.json 으로 쓴다. 나중 실행이 앞선 것을 덮는다 */
 function extractExemplars(o) {
-  const all = new Map(loadProblems(path.join(ROOT, 'eval', 'problems')).map((p) => [p.id, p]))
+  const all = new Map(catalogProblems(o).map((p) => [p.id, p]))
   const dir = path.join(ROOT, 'eval', 'out', 'exemplars')
   const dirs = o.extractExemplars.map((d) => ({ d, at: readResults(d).meta.startedAt })).sort((a, b) => (a.at < b.at ? -1 : 1))
   let written = 0
@@ -1931,6 +1936,15 @@ export function retryDelayOf(r) {
 }
 
 /* 문제 하나를 페이지 하나에서 끝까지 돌리고 판정한 행을 돌려준다 */
+/*
+ * 문제를 더 꺼내지 않을지. 진행 중인 문제(inflight)가 이 설정의 문제당 평균 금액만큼 더 쓴다고 보고 누적이 maxUsd 에 닿으면 true.
+ * spent 는 모든 설정의 누적, spentAtStart 는 이 설정을 시작할 때의 누적, finished 는 이 설정에서 끝난 문제 수
+ */
+export function capReached({ spent, spentAtStart = 0, finished, inflight, maxUsd }) {
+  const avg = finished ? (spent - spentAtStart) / finished : 0
+  return spent + inflight * avg >= maxUsd
+}
+
 // 실행 중 행의 재생 봉투(렌더링 판정에 쓴다. results.json 에는 넣지 않는다)
 const ENV_OF = new WeakMap()
 
@@ -2199,12 +2213,13 @@ async function main() {
       let next = 0
       let inflight = 0
       let finished = 0
-      const avgCost = () => (finished ? spent / finished : 0)
+      // 이 설정을 시작할 때의 누적 금액. 평균은 이 설정에서 쓴 금액으로 낸다(--compare 의 둘째 설정부터 앞 설정 금액이 섞이지 않게)
+      const spentAtStart = spent
       const worker = async (page) => {
         for (;;) {
           if (next >= problems.length || stoppedByCap) return
           // 진행 중인 문제가 평균 금액만큼 더 쓴다고 보고 상한을 넘으면 더 꺼내지 않는다
-          if (spent + inflight * avgCost() >= o.maxUsd) {
+          if (capReached({ spent, spentAtStart, finished, inflight, maxUsd: o.maxUsd })) {
             if (!stoppedByCap) console.log(`[${cfg.label}] stopped: spent ${usd(spent)} with ${inflight} running reached --max-usd ${o.maxUsd}`)
             stoppedByCap = true
             cfg.stoppedByCap = true
