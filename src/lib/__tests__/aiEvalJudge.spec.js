@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { judgeRow, passSummary, compareRuns, ledgerTotal, collectCodes, mergeCatalog, renderCatalog, trendRows, retryDelayOf, qualityOf, consistencyOf, replaySeeds, exemplarOf, loadSummary, tierOf, tierSummary, usedVizSolution, claimsText, regradeKit } from '../../../scripts/ai-eval.mjs'
+import { judgeRow, passSummary, compareRuns, ledgerTotal, collectCodes, mergeCatalog, renderCatalog, trendRows, retryDelayOf, qualityOf, consistencyOf, replaySeeds, exemplarOf, loadSummary, tierOf, tierSummary, usedVizSolution, claimsText, regradeKit, metricsSummary, metricDrops, rowRender, parseSetFile } from '../../../scripts/ai-eval.mjs'
 
 const NO_COST = { pipeline: { usd: 0, calls: [] }, audit: { usd: 0, calls: [] } }
 
@@ -252,5 +252,39 @@ describe('regradeKit', () => {
     const e = res(['입력 파싱 과정'], { phase: 'ended', grade: null })
     regradeKit(e)
     expect(e.grade).toBeNull()
+  })
+})
+
+describe('ai-eval metrics', () => {
+  const ok = () => result([{ id: 'a', type: 'array1d', changes: 3, valueChanges: 3 }], { ms: 4000 })
+  it('counts five metrics over the same denominator and keeps unjudged rows in it', () => {
+    const a = { ...row(ok(), { id: 'a' }), quality: { pass: true, why: [], kinds: [], answer: true } }
+    a.render = rowRender(a, a.quality, { error: null, outside: 0, overlaps: 0 })
+    const b = { ...row(ok(), { id: 'b' }), quality: { pass: false, why: ['stale'], kinds: ['stale', 'cramped'], answer: null } }
+    b.render = rowRender(b, b.quality, { error: null, outside: 0, overlaps: 1 })
+    const c = { ...row(result([], { phase: 'ended' }), { id: 'c' }), quality: { pass: false, why: ['not-pass'], kinds: [], answer: null } }
+    c.render = rowRender(c, c.quality, null)
+    const d = { ...row(ok(), { id: 'd' }), quality: { pass: true, why: [], kinds: [], answer: false } }
+    d.render = rowRender(d, d.quality, null)
+    const m = metricsSummary([a, b, c, d, row(ok(), { id: 'n', category: 'negative', grade: 'NONE', views: [] })])
+    expect(m.n).toBe(4)
+    expect(m.generation).toEqual({ pass: 3, rate: 0.75 })
+    expect(m.render).toMatchObject({ pass: 1, judged: 2, unknown: 1, rate: 0.25 })
+    expect(m.render.why).toEqual([['overlaps', 1], ['cramped', 1]])
+    expect(m.quality).toMatchObject({ pass: 2, judged: 3, unknown: 0 })
+    expect(m.answer).toMatchObject({ pass: 1, judged: 2, unknown: 1, rate: 0.25 })
+    expect(m.vision).toMatchObject({ pass: 0, judged: 0, unknown: 3 })
+    expect(m.secPerProblem).toBe(4)
+  })
+
+  it('reports drops beyond the tolerance and skips metrics one run did not judge', () => {
+    const base = { generation: { rate: 0.8 }, render: { rate: 0.6, judged: 5 }, quality: { rate: 0.5, judged: 5 }, answer: { rate: 0.4, judged: 5 } }
+    const cur = { generation: { rate: 0.79 }, render: { rate: 0, judged: 0 }, quality: { rate: 0.4, judged: 5 }, answer: { rate: 0.4, judged: 5 } }
+    expect(metricDrops(base, cur, 0.02)).toEqual([{ key: 'quality', before: 0.5, now: 0.4 }])
+  })
+
+  it('reads set files with ids, comments and a problem folder line', () => {
+    expect(parseSetFile('# head\ndir: gold-upper\nboj-1000  # greedy\n\nboj-1001\nboj-1000\n', 'g')).toEqual({ name: 'g', ids: ['boj-1000', 'boj-1001'], dir: 'gold-upper' })
+    expect(() => parseSetFile('BOJ 1000', 'g')).toThrow()
   })
 })

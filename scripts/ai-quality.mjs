@@ -11,9 +11,10 @@ import { analyse } from './ai-record.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 // 재생 품질 실패로 보는 점검
-export const FAILING = ['dead', 'invisible', 'answer', 'stale', 'active', 'cramped']
-// 세기만 하는 점검. skip, pointer 는 눈 검토에서 볼 만하다고 본 문제에도 나와 실패에서 뺐다(eval/README.md 의 "재생 품질 판정")
-export const COUNTED = ['skip', 'pointer', 'lag', 'same', 'line']
+export const FAILING = ['dead', 'invisible', 'stale', 'active', 'cramped']
+// 세기만 하는 점검. skip, pointer 는 눈 검토에서 볼 만하다고 본 문제에도 나와 실패에서 뺐다(eval/README.md 의 "재생 품질 판정").
+// answer 는 정답 표시율로 따로 집계한다(답이 화면에 없는 것만으로는 재생 품질 실패로 두지 않는다)
+export const COUNTED = ['answer', 'skip', 'pointer', 'lag', 'same', 'line']
 // 보이지 않는 단계가 이 비율을 넘으면 실패
 export const INVISIBLE_MAX = 0.1
 
@@ -61,7 +62,8 @@ export function qualityFails(findings, total) {
 
 /*
  * 결과 행 하나의 재생 품질. env 는 그 행의 재생 봉투(프레임이 있는 예제 하나), used 는 verbs 기록에서 그 봉투를 만든 삽입 목록의 버전(없으면 첫 번째).
- * 반환: { pass, why, steps, kinds, findings, rec }. pass 는 true, false, 또는 판정하지 못하면 null(봉투 없음 no-envelope, 입력을 꺼내지 못함 extract:<사유>).
+ * 반환: { pass, why, steps, kinds, findings, rec, answer }. pass 는 true, false, 또는 판정하지 못하면 null(봉투 없음 no-envelope, 입력을 꺼내지 못함 extract:<사유>).
+ * answer 는 마지막 장면에 기대 출력이 보이면 true, 없으면 false, 판정하지 않았으면 null 이다.
  * rec 은 점검에 쓴 기록(저장 기록과 같은 모양의 일부)이고 판정하지 못하면 없다
  */
 export function replayQuality(row, problem, env, used) {
@@ -77,7 +79,7 @@ export function replayQuality(row, problem, env, used) {
   }
   const r = analyse(rec, env, 0)
   const why = qualityFails(r.findings, r.rows.length)
-  return { pass: !why.length, why, steps: r.rows.length, kinds: [...new Set(r.findings.map((f) => f.kind))], findings: r.findings.map((f) => `[${f.kind}] ${f.msg}`), rec }
+  return { pass: !why.length, why, steps: r.rows.length, kinds: [...new Set(r.findings.map((f) => f.kind))], findings: r.findings.map((f) => `[${f.kind}] ${f.msg}`), rec, answer: r.answer ? r.answer.ok : null }
 }
 
 function main() {
@@ -115,7 +117,7 @@ function main() {
       }
       writeFileSync(path.join(o.exportDir, `${row.id}.json`), JSON.stringify(out), 'utf8')
     }
-    rows.push({ ...base, quality: q.pass, why: q.why, steps: q.steps, kinds: q.kinds, findings: q.findings })
+    rows.push({ ...base, quality: q.pass, why: q.why, steps: q.steps, kinds: q.kinds, findings: q.findings, answer: q.answer })
   }
 
   const cats = new Map()
@@ -132,8 +134,9 @@ function main() {
     '',
     `- 결과 폴더: ${o.results}`,
     `- 재생 출력: ${o.replay}`,
-    `- 기존 통과: 평가 도구의 통과 기준. 재생 품질 통과: 기존 통과이면서 실행되지 않는 기록(dead), 보이지 않는 단계 비율 ${INVISIBLE_MAX * 100}% 초과(invisible), 마지막 장면에 기대 출력 없음(answer), 포인터 잔류(stale), 현재 표시 누적(active), 읽을 수 없이 좁은 칸(cramped)이 없다.`,
-    `- 세기만 하는 점검: 반복 한 바퀴의 시작 단계 누락(skip), 읽는 칸 표시 없음(pointer), 길이가 바뀐 배열의 포인터 미갱신(lag), 값이 그대로라 빠진 단계(same), 기록 줄과 값을 쓴 줄이 다름(line). 이 칸의 수는 그 점검이 나온 문제 수다.`,
+    `- 기존 통과: 평가 도구의 통과 기준. 재생 품질 통과: 기존 통과이면서 실행되지 않는 기록(dead), 보이지 않는 단계 비율 ${INVISIBLE_MAX * 100}% 초과(invisible), 포인터 잔류(stale), 현재 표시 누적(active), 읽을 수 없이 좁은 칸(cramped)이 없다.`,
+    `- 정답 표시: 기존 통과이면서 마지막 장면에 기대 출력의 마지막 값이 보이는 문제 ${count(rows, (r) => r.answer === true)}, 보이지 않는 문제 ${count(rows, (r) => r.answer === false)}, 판정하지 않은 문제 ${count(rows, (r) => r.pass && r.answer !== true && r.answer !== false)}. 재생 품질 통과와 따로 센다.`,
+    `- 세기만 하는 점검: 마지막 장면에 기대 출력 없음(answer), 반복 한 바퀴의 시작 단계 누락(skip), 읽는 칸 표시 없음(pointer), 길이가 바뀐 배열의 포인터 미갱신(lag), 값이 그대로라 빠진 단계(same), 기록 줄과 값을 쓴 줄이 다름(line). 이 칸의 수는 그 점검이 나온 문제 수다.`,
     '',
     `| 유형 | 문제 | 기존 통과 | 재생 품질 통과 | ${FAILING.join(' | ')} | ${COUNTED.join(' | ')} |`,
     `|---|---|---|---|${[...FAILING, ...COUNTED].map(() => '---').join('|')}|`,
@@ -147,7 +150,7 @@ function main() {
   const out = o.out || path.join(o.replay, 'quality.md')
   writeFileSync(out, `${md}\n`, 'utf8')
   writeFileSync(out.replace(/\.md$/, '.json'), JSON.stringify(rows, null, 1), 'utf8')
-  console.log(`rows ${rows.length}, pass ${count(rows, (r) => r.pass)}, quality pass ${count(rows, (r) => r.quality)} (${FAILING.map((k) => `${k} ${has(rows, k)}`).join(', ')})`)
+  console.log(`rows ${rows.length}, pass ${count(rows, (r) => r.pass)}, quality pass ${count(rows, (r) => r.quality)}, answer shown ${count(rows, (r) => r.answer === true)} (${FAILING.map((k) => `${k} ${has(rows, k)}`).join(', ')})`)
   console.log(`report: ${out}`)
 }
 
