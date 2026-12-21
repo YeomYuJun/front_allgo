@@ -9,6 +9,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { classifyRow, classifySummary, classifyText, splitNotShown, kitGrade, CLASSES, ITEM_CLASSES } from '../src/lib/evalClassify.js'
 import { replayQuality } from './ai-quality.mjs'
+import { FRACS, kitCompositionOf } from './ai-replay.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const GRADES = ['FULL', 'PARTIAL', 'NONE']
@@ -29,8 +30,14 @@ const TIERS = ['easy', 'medium', 'hard']
 export const SCENES = ['off', 'fallback', 'prefer']
 // 틀린 변형 설정(--mistake). 하네스가 useAiPipeline 의 mistake 옵션으로 넘긴다
 export const MISTAKES = ['off', 'on']
+// 실행 규모(--scale). 기준은 eval/README.md 의 "실행 규모"
+export const SCALES = ['smoke', 'sample', 'full']
+// 표본 규모가 읽는 세트 목록 파일(eval/sets/<이름>.txt)
+const SAMPLE_SETS = ['sample-main', 'sample-hard']
+// 같은 규모 직전 실행보다 지표가 이 폭(비율)보다 더 내려가면 종료 코드 2
+const TOLERANCE = 0.02
 // 실제 API 총액 상한(금액 원장 eval/out/spend-YYYY-MM.md 의 누계 기준). --total-cap 으로 바꾼다
-const TOTAL_CAP_USD = 50
+const TOTAL_CAP_USD = 80
 // 통과 목표: 전체(negative 제외) 95%, 분류마다 75%(4문제 중 3)
 const TARGET_ALL = 0.95
 const TARGET_CATEGORY = 0.75
@@ -67,6 +74,13 @@ function parseArgs(argv) {
     mistake: 'off',
     custom: 'off',
     catalog: path.resolve(ROOT, '..', 'docs', 'ai-eval-catalog.md'),
+    scale: null,
+    sets: [],
+    tolerance: TOLERANCE,
+    smokeResults: [],
+    render: true,
+    replayGates: 'off',
+    problemsGiven: false,
   }
   const list = (s) => new Set(s.split(',').map((x) => x.trim()).filter(Boolean))
   const need = (i) => {
@@ -77,7 +91,13 @@ function parseArgs(argv) {
     const a = argv[i]
     if (a === '--dry-run') o.dryRun = true
     else if (a === '--no-audit') o.audit = false
-    else if (a === '--problems') o.problems = path.resolve(need(i++))
+    else if (a === '--problems') { o.problems = path.resolve(need(i++)); o.problemsGiven = true }
+    else if (a === '--scale') o.scale = need(i++)
+    else if (a === '--set') o.sets = need(i++).split(',').map((x) => x.trim()).filter(Boolean)
+    else if (a === '--tolerance') o.tolerance = Number(need(i++))
+    else if (a === '--smoke-results') o.smokeResults = need(i++).split(',').map((x) => path.resolve(x.trim())).filter(Boolean)
+    else if (a === '--no-render') o.render = false
+    else if (a === '--replay-gates') o.replayGates = need(i++)
     else if (a === '--ai-dir') o.aiDir = path.resolve(need(i++))
     else if (a === '--limit') o.limit = Number(need(i++))
     else if (a === '--max-usd') o.maxUsd = Number(need(i++))
@@ -120,6 +140,11 @@ function parseArgs(argv) {
   if (!(Number.isInteger(o.concurrency) && o.concurrency >= 1 && o.concurrency <= 16)) throw new Error('--concurrency must be an integer from 1 to 16')
   if (o.code != null && o.code !== 'baseline' && o.code !== 'branch') throw new Error('--code must be baseline or branch')
   if (!SCENES.includes(o.scene)) throw new Error(`--scene must be ${SCENES.join(', ')}`)
+  if (o.scale != null && !SCALES.includes(o.scale)) throw new Error(`--scale must be ${SCALES.join(', ')}`)
+  if (!/^(off|all|[a-z]+(,[a-z]+)*)$/.test(o.replayGates)) throw new Error('--replay-gates must be off, all or a comma list such as answer,dead,stale')
+  if (!(o.tolerance >= 0 && o.tolerance < 1)) throw new Error('--tolerance must be a ratio from 0 to less than 1')
+  if (o.smokeResults.length && o.scale !== 'smoke') throw new Error('--smoke-results needs --scale smoke')
+  for (const s of o.sets) if (!/^[a-z0-9][a-z0-9-]{0,40}$/.test(s)) throw new Error(`set name ${s} must match ^[a-z0-9][a-z0-9-]{0,40}$`)
   if (!MISTAKES.includes(o.mistake)) throw new Error(`--mistake must be ${MISTAKES.join(', ')}`)
   if (o.custom !== 'off' && o.custom !== 'on') throw new Error('--custom must be off or on')
   for (const c of o.category || []) if (c !== NEGATIVE && !CATEGORIES.includes(c)) throw new Error(`unknown category ${c}`)
@@ -296,6 +321,72 @@ async function startVite(o, secret) {
   })
   await server.listen()
   return server
+}
+
+// ---------- 렌더링 ----------
+
+// 렌더링 판정의 그림 크기(ai-replay.mjs 의 기본값과 같다)
+const RENDER_W = 960
+const RENDER_H = 540
+
+/*
+ * 이 Vite 서버의 eval/replay.html 을 연다. 열지 못하면(다른 FE 폴더에 재실행 페이지가 없는 경우 등) 사유를 찍고 null.
+ * 하네스와 같은 브라우저를 쓴다
+ */
+async function openReplayPage(o, browser) {
+  if (!existsSync(path.join(o.feRoot, 'eval', 'replay.html'))) {
+    console.log(`render: ${path.join(o.feRoot, 'eval', 'replay.html')} not found, rendering is not judged`)
+    return null
+  }
+  const page = await browser.newPage()
+  page.on('pageerror', (e) => console.error(`[replay page] ${e.message}`))
+  try {
+    await page.goto(`http://localhost:${o.port}/eval/replay.html`, { timeout: 180000 })
+    await page.waitForFunction(() => window.__agmReplay && window.__agmReplay.ready, null, { timeout: 60000 })
+    return page
+  } catch (e) {
+    console.log(`render: replay page did not load (${e.message}), rendering is not judged`)
+    await page.close().catch(() => {})
+    return null
+  }
+}
+
+/*
+ * 재생 봉투 하나를 kit 렌더러로 FRACS 위치마다 그려(replay.html 의 drawRecord) { error, outside, overlaps } 를 돌려준다.
+ * 지표는 위치 중 가장 큰 값, error 는 처음 난 예외. 키트 기록은 구성(kitCompositionOf)을 넘긴다
+ */
+export async function drawEnvelope(page, env, row) {
+  const total = env.frames.length
+  const heads = [...new Set(FRACS.map((f) => Math.max(1, Math.min(total, Math.round(f * total)))))]
+  const r = row.result || {}
+  const input = r.record === 'kit' ? { record: 'kit', composition: kitCompositionOf(r) } : null
+  if (input && !input.composition) return { error: 'no-composition', outside: null, overlaps: null }
+  try {
+    return await page.evaluate(async (job) => {
+      const res = await window.__agmReplay.drawRecord(job)
+      const list = res.images.kit
+      if (!Array.isArray(list)) return { error: (list && list.error) || 'no image', outside: null, overlaps: null }
+      const errs = list.filter((x) => x.error).map((x) => x.error)
+      const ms = list.map((x) => x.metrics).filter(Boolean)
+      return {
+        error: errs[0] || null,
+        outside: ms.length ? Math.max(...ms.map((m) => m.outside)) : null,
+        overlaps: ms.length ? Math.max(...ms.map((m) => m.overlaps)) : null,
+      }
+    }, { envelope: env, input, renderers: ['kit'], heads, W: RENDER_W, H: RENDER_H })
+  } catch (e) {
+    return { error: String(e && e.message).slice(0, 300), outside: null, overlaps: null }
+  }
+}
+
+/* 행마다 봉투를 그려 row.render 를 채운다. page 가 없으면 그리지 않은 것으로 둔다. envOf(행) 은 그 행의 봉투(없으면 null) */
+async function renderRows(page, rows, envOf) {
+  for (const row of rows) {
+    const j = row.judge || judgeRow(row)
+    const env = j.pass && page ? envOf(row) : null
+    const drawn = env && Array.isArray(env.frames) && env.frames.length ? await drawEnvelope(page, env, row) : null
+    row.render = rowRender(row, row.quality, drawn)
+  }
 }
 
 // ---------- 비용 ----------
@@ -572,9 +663,9 @@ export function judgeRow(row) {
 export function rowQuality(row, problem, env) {
   if (isNegative(row)) return null
   const j = row.judge || judgeRow(row)
-  if (!j.pass) return { pass: false, why: ['not-pass'], kinds: [], steps: null }
+  if (!j.pass) return { pass: false, why: ['not-pass'], kinds: [], steps: null, answer: null }
   const q = replayQuality(row, problem, env)
-  return { pass: q.pass, why: q.why, kinds: q.kinds || [], steps: q.steps ?? null }
+  return { pass: q.pass, why: q.why, kinds: q.kinds || [], steps: q.steps ?? null, answer: q.answer ?? null }
 }
 
 /* 재생 품질 칸의 글자: O, X(사유), 판정하지 못했으면 ?, 해당 없으면 - */
@@ -592,6 +683,98 @@ export function qualitySummary(rows) {
   const why = new Map()
   for (const r of known) if (!r.quality.pass) for (const k of r.quality.why) why.set(k, (why.get(k) || 0) + 1)
   return { pass: known.filter((r) => r.quality.pass).length, judged: known.length, unknown: passed.length - known.length, why: [...why.entries()].sort((a, b) => b[1] - a[1]) }
+}
+
+/*
+ * 행의 렌더링 결과 { pass, why, error, outside, overlaps }. 기준은 eval/README.md 의 "지표".
+ * drawn 은 재생 봉투를 kit 렌더러로 그린 결과({ error, outside, overlaps }, drawEnvelope). 그리지 않았으면 null.
+ * 통과하지 못한 행은 pass false(not-pass), 그리지 못한 행은 pass null(not-drawn), negative 문제는 null
+ */
+export function rowRender(row, quality, drawn) {
+  if (isNegative(row)) return null
+  const j = row.judge || judgeRow(row)
+  if (!j.pass) return { pass: false, why: ['not-pass'] }
+  if (!drawn) return { pass: null, why: ['not-drawn'] }
+  const why = []
+  if (drawn.error) why.push('error')
+  if (drawn.outside > 0) why.push('outside')
+  if (drawn.overlaps > 0) why.push('overlaps')
+  if (quality && (quality.kinds || []).includes('cramped')) why.push('cramped')
+  if (!why.length && (drawn.outside == null || drawn.overlaps == null)) return { pass: null, why: ['no-metrics'], error: null, outside: drawn.outside, overlaps: drawn.overlaps }
+  return { pass: !why.length, why, error: drawn.error || null, outside: drawn.outside, overlaps: drawn.overlaps }
+}
+
+/* 렌더링 칸의 글자: O, X(사유), 판정하지 못했으면 ?, 해당 없으면 - */
+export function renderText(x) {
+  if (!x) return '-'
+  if (x.pass === null) return '?'
+  if (x.pass) return 'O'
+  return x.why.includes('not-pass') ? 'X' : `X(${x.why.join(', ')})`
+}
+
+/* 정답 표시 칸의 글자: 보임 O, 없음 X, 판정하지 않음 ?, 해당 없으면 - */
+export function answerText(q) {
+  if (!q) return '-'
+  if (q.why && q.why.includes('not-pass')) return 'X'
+  return q.answer === true ? 'O' : q.answer === false ? 'X' : '?'
+}
+
+const rate4 = (a, n) => (n ? Math.round((10000 * a) / n) / 10000 : null)
+
+/*
+ * 지표 다섯 개와 문제당 금액·시간. 분모 n 은 통과 집계와 같다(negative, retired 제외). 기준은 eval/README.md 의 "지표".
+ * 통과하지 못한 문제는 렌더링·재생 품질·정답 표시·비전 판정에서도 실패로 센다. 판정하지 못한 문제는 unknown 으로 따로 세고 분모에는 남는다.
+ * 비전 판정은 행의 vision({ pass }) 이 있을 때만 센다(아직 채우는 경로 없음)
+ */
+export function metricsSummary(rows) {
+  const main = rows.filter((r) => r.category !== RETIRED && !isNegative(r))
+  const n = main.length
+  const passed = main.filter((r) => (r.judge || judgeRow(r)).pass)
+  const tri = (get, whyOf = null) => {
+    let pass = 0
+    let judged = 0
+    const why = new Map()
+    for (const r of passed) {
+      const v = get(r)
+      if (v === true) pass++
+      if (v === true || v === false) judged++
+      if (v === false && whyOf) for (const k of whyOf(r)) why.set(k, (why.get(k) || 0) + 1)
+    }
+    return { pass, judged, unknown: passed.length - judged, rate: rate4(pass, n), ...(whyOf ? { why: [...why.entries()].sort((a, b) => b[1] - a[1]) } : {}) }
+  }
+  const usdSum = main.reduce((t, r) => t + ((r.cost && r.cost.pipeline && r.cost.pipeline.usd) || 0), 0)
+  const timed = main.filter((r) => r.result && Number.isFinite(r.result.ms))
+  return {
+    n,
+    generation: { pass: passed.length, rate: rate4(passed.length, n) },
+    render: tri((r) => (r.render ? r.render.pass : null), (r) => r.render.why),
+    quality: tri((r) => (r.quality ? r.quality.pass : null), (r) => r.quality.why),
+    answer: tri((r) => (r.quality ? r.quality.answer ?? null : null)),
+    vision: tri((r) => (r.vision ? r.vision.pass ?? null : null)),
+    usdPerProblem: n ? Math.round((1e6 * usdSum) / n) / 1e6 : null,
+    secPerProblem: timed.length ? Math.round(timed.reduce((t, r) => t + r.result.ms, 0) / timed.length / 100) / 10 : null,
+  }
+}
+
+// 직전 실행과 비교하는 비율 지표. 비전 판정은 채워지기 전이라 비교하지 않는다
+export const METRIC_KEYS = ['generation', 'render', 'quality', 'answer']
+export const METRIC_LABEL = { generation: '생성 성공률', render: '렌더링 성공률', quality: '재생 품질 통과율', answer: '정답 표시율', vision: '비전 판정 통과율' }
+
+/*
+ * 기준(base) 대비 이번(cur) 지표가 tolerance 보다 더 내려간 것 [{ key, before, now }].
+ * 렌더링·재생 품질·정답 표시는 두 실행 모두 판정한 문제가 있을 때만 비교한다(--no-render 로 그리지 않은 실행을 퇴행으로 보지 않는다)
+ */
+export function metricDrops(base, cur, tolerance = TOLERANCE) {
+  const out = []
+  if (!base || !cur) return out
+  for (const k of METRIC_KEYS) {
+    const b = base[k]
+    const c = cur[k]
+    if (!b || !c || b.rate == null || c.rate == null) continue
+    if (k !== 'generation' && (!b.judged || !c.judged)) continue
+    if (c.rate < b.rate - tolerance - 1e-9) out.push({ key: k, before: b.rate, now: c.rate })
+  }
+  return out
 }
 
 /*
@@ -698,6 +881,7 @@ export function passSummary(rows) {
     negative: { n: neg.length, pass: neg.filter((x) => x.j.pass).length },
     tiers: tierSummary(main.map((x) => x.row)),
     quality: qualitySummary(main.map((x) => x.row)),
+    metrics: metricsSummary(live.map((x) => x.row)),
     undetermined: judged.filter((x) => x.j.undetermined).length,
     reasons: count(fails.map((x) => x.j.reason)),
     codes: count(fails.flatMap((x) => violationCodes(x.row.result).final)),
@@ -870,6 +1054,23 @@ function renderConfig(cfg) {
   return lines.join('\n')
 }
 
+/* 지표 표. m 은 metricsSummary 의 값 */
+export function renderMetrics(m, title = '지표') {
+  const lines = [`#### ${title}`, '', `분모는 negative·retired 를 뺀 ${m.n}문제다. 통과하지 못한 문제는 아래 모든 지표에서 실패로 센다. 판정하지 못한 문제는 분모에 남기고 따로 적는다.`, '']
+  lines.push('| 지표 | 값 | 판정하지 못함 | 실패 사유별 문제 수 |', '|---|---|---|---|')
+  lines.push(`| ${METRIC_LABEL.generation} | ${m.generation.pass}/${m.n} ${pct(m.generation.pass, m.n)} | - | - |`)
+  for (const k of ['render', 'quality', 'answer', 'vision']) {
+    const x = m[k]
+    if (k === 'vision' && !x.judged) { lines.push(`| ${METRIC_LABEL.vision} | 미측정 | - | - |`); continue }
+    const why = (x.why || []).filter(([w]) => w !== 'not-pass').map(([w, c]) => `${w} ${c}`).join(', ')
+    lines.push(`| ${METRIC_LABEL[k]} | ${x.pass}/${m.n} ${pct(x.pass, m.n)} | ${x.unknown} | ${why || '-'} |`)
+  }
+  lines.push(`| 문제당 금액(파이프라인) | ${m.usdPerProblem == null ? '-' : usd(m.usdPerProblem)} | - | - |`)
+  lines.push(`| 문제당 시간 | ${m.secPerProblem == null ? '-' : `${m.secPerProblem}s`} | - | - |`)
+  lines.push('')
+  return lines.join('\n')
+}
+
 function renderPass(cfg) {
   const p = cfg.pass
   const lines = [`### 통과 기준 (${cfg.label})`, '']
@@ -880,6 +1081,7 @@ function renderPass(cfg) {
     const q = p.quality
     lines.push(`- 재생 품질 통과(negative 제외): ${q.pass}/${p.total} ${pct(q.pass, p.total)} (기존 통과 ${p.pass} 중 판정 ${q.judged}${q.unknown ? `, 재생 봉투가 없어 판정하지 못한 문제 ${q.unknown}` : ''}${q.why.length ? ` / 실패 사유별 문제 수: ${q.why.map(([k, n]) => `${k} ${n}`).join(', ')}` : ''})`)
   }
+  if (p.metrics) lines.push('', renderMetrics(p.metrics))
   if (p.tiers) {
     const t = p.tiers
     lines.push(`- 제공 단계(negative 제외): 1단계 ${t.counts[1]}, 2단계 ${t.counts[2]}, 3단계 ${t.counts[3]}, 4단계 ${t.counts[4]}, 5단계 ${t.counts[5]} / 1~2단계 ${pct(t.counts[1] + t.counts[2], t.n)}, 1~3단계 ${pct(t.counts[1] + t.counts[2] + t.counts[3], t.n)}`)
@@ -892,11 +1094,11 @@ function renderPass(cfg) {
   lines.push('| 분류 | 통과 | 재생 품질 통과 | 문제 수 | 목표 |', '|---|---|---|---|---|')
   for (const c of p.categories) lines.push(`| ${c.category} | ${c.pass} | ${p.quality && p.quality.judged ? c.quality ?? 0 : '-'} | ${c.n} | ${c.targetMet ? 'O' : 'X'} |`)
   lines.push('')
-  lines.push('| 문제 | 분류 | 난이도 | 통과 | 재생 품질 | 제공 단계 | 실패 사유 | 위반 코드 | 무작위 대조 | 금액 | 시간(s) |', '|---|---|---|---|---|---|---|---|---|---|---|')
+  lines.push('| 문제 | 분류 | 난이도 | 통과 | 렌더링 | 재생 품질 | 정답 표시 | 제공 단계 | 실패 사유 | 위반 코드 | 무작위 대조 | 금액 | 시간(s) |', '|---|---|---|---|---|---|---|---|---|---|---|---|---|')
   for (const r of cfg.rows) {
     const j = r.judge || judgeRow(r)
     const codes = violationCodes(r.result).final
-    lines.push(`| ${r.id} | ${r.category || '-'} | ${r.tier || '-'} | ${j.pass ? 'O' : 'X'} | ${qualityText(r.quality)} | ${isNegative(r) ? '-' : tierOf(r, j)} | ${j.reason || '-'} | ${codes.join(', ') || '-'} | ${randomCompared(r.result) ? 'O' : '-'} | ${usd(r.cost.pipeline.usd + r.cost.audit.usd)} | ${r.result ? (r.result.ms / 1000).toFixed(1) : '-'} |`)
+    lines.push(`| ${r.id} | ${r.category || '-'} | ${r.tier || '-'} | ${j.pass ? 'O' : 'X'} | ${renderText(r.render)} | ${qualityText(r.quality)} | ${answerText(r.quality)} | ${isNegative(r) ? '-' : tierOf(r, j)} | ${j.reason || '-'} | ${codes.join(', ') || '-'} | ${randomCompared(r.result) ? 'O' : '-'} | ${usd(r.cost.pipeline.usd + r.cost.audit.usd)} | ${r.result ? (r.result.ms / 1000).toFixed(1) : '-'} |`)
   }
   lines.push('')
   if (p.reasons.length) {
@@ -983,6 +1185,9 @@ function renderReport(meta, configs) {
     meta.scene ? `- 키트 경로: ${meta.scene}` : '',
     meta.mistake === 'on' ? '- 틀린 변형: on' : '',
     meta.custom === 'on' ? '- 모델이 쓴 구성 요소(custom): 켬' : '',
+    meta.replayGates && meta.replayGates !== 'off' ? `- 재생 품질 게이트: ${meta.replayGates}` : '',
+    meta.scale ? `- 실행 규모: ${meta.scale}` : '',
+    meta.sets && meta.sets.length ? `- 세트 목록: ${meta.sets.join(', ')}` : '',
     `- FE 코드: ${meta.feRoot || ROOT} / AI 서버: ${meta.aiDir || '-'}`,
     meta.command ? `- 명령: \`${meta.command}\`` : '',
     '',
@@ -1014,6 +1219,7 @@ function annotate(rows, byId, envOf = null) {
     r.classify = classifyOf(r)
     if (envOf) r.quality = rowQuality(r, p, envOf(r))
     else if (r.quality && !r.judge.pass) r.quality = rowQuality(r, p, null)
+    if (r.render && !r.judge.pass) r.render = rowRender(r, r.quality, null)
   }
 }
 
@@ -1063,22 +1269,86 @@ function baselineOf(o, byId, curRows) {
   return { label: o.baseline, compare: compareRuns(rows, curRows) }
 }
 
-/* --rescore: 이전 결과 폴더를 지금의 통과 기준으로 다시 판정해 rescore.md 를 쓴다(API 호출 없음) */
-function rescore(o) {
-  const data = readResults(o.rescore)
-  const byId = problemIndex(o.problems)
-  for (const c of data.configs) {
-    annotate(c.rows, byId, envelopeFinder(o.rescore, c.label, o.qualityReplay))
-    c.pass = passSummary(c.rows)
+/*
+ * 재실행 페이지(eval/replay.html)를 띄워 fn(page) 를 부른다. Vite 와 chromium 을 이 함수가 띄우고 끈다(API 호출 없음).
+ * --no-render 이거나 띄우지 못하면 fn(null) 이다
+ */
+async function withReplayPage(o, fn) {
+  let vite = null
+  let browser = null
+  let page = null
+  if (o.render) {
+    try {
+      vite = await startVite(o, randomBytes(24).toString('hex'))
+      const { chromium } = await import('playwright')
+      browser = await chromium.launch({ headless: true, ...(o.chromium ? { executablePath: o.chromium } : {}) })
+      page = await openReplayPage(o, browser)
+    } catch (e) {
+      console.log(`render: ${e.message}, rendering is not judged`)
+    }
   }
+  try {
+    return await fn(page)
+  } finally {
+    if (browser) await browser.close().catch(() => {})
+    if (vite) await vite.close().catch(() => {})
+  }
+}
+
+/*
+ * 결과 폴더 하나를 지금의 통과 기준으로 다시 판정한다. 재생 봉투가 있으면 재생 품질·정답 표시·렌더링도 다시 판정한다.
+ * 문제 파일은 --problems 를 주었으면 그 폴더, 아니면 results.json 의 meta.problemsDir(없으면 --problems 기본값)와 그 실행 세트 목록의 dir 폴더에서 읽는다.
+ * rescore.md, rescored.json 을 그 폴더에 쓰고, catalog 가 true 이고 실제 실행 결과면 카탈로그를 갱신한다. 반환: 다시 판정한 데이터
+ */
+async function rescoreDir(o, dir, { catalog }) {
+  const data = readResults(dir)
+  const probDir = o.problemsGiven ? o.problems : (data.meta.problemsDir && existsSync(data.meta.problemsDir) ? data.meta.problemsDir : o.problems)
+  const byId = problemIndex(probDir)
+  for (const name of data.meta.sets || []) {
+    try {
+      const set = readSet(name)
+      if (set.dir) for (const [id, p] of problemIndex(path.resolve(probDir, set.dir))) if (!byId.has(id)) byId.set(id, p)
+    } catch (e) {
+      console.log(`rescore: ${e.message}`)
+    }
+  }
+  const finders = new Map()
+  for (const c of data.configs) {
+    finders.set(c, envelopeFinder(dir, c.label, o.qualityReplay))
+    annotate(c.rows, byId, finders.get(c))
+  }
+  await withReplayPage(o, async (page) => {
+    for (const c of data.configs) await renderRows(page, c.rows, finders.get(c))
+  })
+  for (const c of data.configs) c.pass = passSummary(c.rows)
   const meta = { ...data.meta, baseline: baselineOf(o, byId, data.configs[0].rows) }
-  const report = `> 지금의 통과 기준으로 다시 판정한 결과(${new Date().toISOString()}).\n\n${renderReport(meta, data.configs)}`
-  writeFileSync(path.join(o.rescore, 'rescore.md'), report, 'utf8')
-  writeFileSync(path.join(o.rescore, 'rescored.json'), JSON.stringify({ meta, configs: data.configs }, null, 2), 'utf8')
+  const report = `> 지금의 통과 기준으로 다시 판정한 결과(${new Date().toISOString()}). 문제 파일: ${probDir}\n\n${renderReport(meta, data.configs)}`
+  writeFileSync(path.join(dir, 'rescore.md'), report, 'utf8')
+  writeFileSync(path.join(dir, 'rescored.json'), JSON.stringify({ meta, configs: data.configs }, null, 2), 'utf8')
   // 실제 실행 결과만 카탈로그에 넣는다
-  if (!data.meta.dryRun) updateCatalog(o, { rows: data.configs[0].rows, meta: data.meta, outDir: o.rescore, usdSpent: spentIn(o.rescore) })
-  for (const c of data.configs) console.log(`[${c.label}] pass ${c.pass.pass}/${c.pass.total}, replay quality ${c.pass.quality.pass}/${c.pass.total} (judged ${c.pass.quality.judged}, unknown ${c.pass.quality.unknown}), negative ${c.pass.negative.pass}/${c.pass.negative.n}`)
-  console.log(`report: ${path.join(o.rescore, 'rescore.md')}`)
+  if (catalog && !data.meta.dryRun) updateCatalog(o, { rows: data.configs[0].rows, meta: data.meta, outDir: dir, usdSpent: spentIn(dir) })
+  for (const c of data.configs) {
+    const m = c.pass.metrics
+    console.log(`[${c.label}] pass ${c.pass.pass}/${c.pass.total}, replay quality ${c.pass.quality.pass}/${c.pass.total} (judged ${c.pass.quality.judged}, unknown ${c.pass.quality.unknown}), render ${m.render.pass}/${m.n} (unknown ${m.render.unknown}), answer ${m.answer.pass}/${m.n} (unknown ${m.answer.unknown}), negative ${c.pass.negative.pass}/${c.pass.negative.n}`)
+  }
+  console.log(`report: ${path.join(dir, 'rescore.md')}`)
+  return data
+}
+
+/* --rescore: 이전 결과 폴더를 지금의 통과 기준으로 다시 판정해 rescore.md 를 쓴다(API 호출 없음) */
+async function rescore(o) {
+  await rescoreDir(o, o.rescore, { catalog: true })
+}
+
+/* 스모크 규모의 저장 결과 재판정. --smoke-results 폴더마다 다시 판정하고(카탈로그는 고치지 않는다) 보고서에 붙일 절을 돌려준다 */
+async function smokeRescore(o) {
+  const lines = ['## 스모크: 저장 결과 재판정', '']
+  for (const dir of o.smokeResults) {
+    const data = await rescoreDir({ ...o, catalog: null, baseline: null, problemsGiven: false, problems: path.join(ROOT, 'eval', 'problems') }, dir, { catalog: false })
+    const c = data.configs[0]
+    lines.push(renderMetrics(c.pass.metrics, `${dir} (${c.label}, 보고서 ${path.join(dir, 'rescore.md')})`))
+  }
+  return lines.join('\n')
 }
 
 // ---------- 평가 카탈로그 ----------
@@ -1144,7 +1414,7 @@ export function mergeCatalog(prev, { problems, rows, run, docSummaries = new Map
     const history = (o.history || (o.last ? [o.last] : [])).filter((h) => h.runId !== run.runId)
     if (r) {
       const j = r.judge || judgeRow(r)
-      history.push({ runId: run.runId, at: run.at, pass: j.pass, stage: j.reason || null, code: violationCodes(r.result).final[0] || null, ...qualityOf(r.result), quality: r.quality ? r.quality.pass : null, qualityWhy: r.quality && r.quality.pass === false ? r.quality.why : [] })
+      history.push({ runId: run.runId, at: run.at, pass: j.pass, stage: j.reason || null, code: violationCodes(r.result).final[0] || null, ...qualityOf(r.result), quality: r.quality ? r.quality.pass : null, qualityWhy: r.quality && r.quality.pass === false ? r.quality.why : [], render: r.render ? r.render.pass : null, answer: r.quality ? r.quality.answer ?? null : null })
     }
     history.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))
     return {
@@ -1359,6 +1629,9 @@ function catalogRunOf(all, { rows, meta, outDir, usdSpent }) {
     pass: live.filter((r) => r.judge.pass).length, judged: live.length, usd: usdSpent,
     tiers: tierSummary(live.filter((r) => !isNegative(r))),
     quality: qualitySummary(live),
+    // 지표 다섯 개(metricsSummary)와 실행 규모(--scale, 없으면 null)
+    metrics: metricsSummary(live),
+    scale: meta.scale || null,
     // --code 로 정한 값이 우선이고, 없으면 다른 FE 폴더(예: origin/main 워크트리)로 돈 실행을 개선 전 코드로 본다
     baseline: meta.code ? meta.code === 'baseline' : path.resolve(meta.feRoot || ROOT) !== ROOT,
     feHead: meta.feHead || null,
@@ -1626,12 +1899,15 @@ export function retryDelayOf(r) {
 }
 
 /* 문제 하나를 페이지 하나에서 끝까지 돌리고 판정한 행을 돌려준다 */
+// 실행 중 행의 재생 봉투(렌더링 판정에 쓴다. results.json 에는 넣지 않는다)
+const ENV_OF = new WeakMap()
+
 async function runOne(o, page, p, server) {
   const problem = { statement: p.statement, samples: p.samples }
   const row = { id: p.id, category: p.category ?? null, tier: p.tier ?? null, expected: { grade: p.expected.grade, views: p.expected.views }, result: null, audit: { status: 'skipped' }, error: null, retries: 0 }
   try {
     for (;;) {
-      row.result = await page.evaluate(([pr, scene, mistake]) => window.__agmEval.runProblem(pr, { scene, mistake }), [problem, o.scene, o.mistake])
+      row.result = await page.evaluate(([pr, scene, mistake, replayGates]) => window.__agmEval.runProblem(pr, { scene, mistake, replayGates }), [problem, o.scene, o.mistake, o.replayGates])
       const wait = retryDelayOf(row.result)
       if (wait == null || row.retries >= MAX_RETRIES) break
       row.retries++
@@ -1653,6 +1929,7 @@ async function runOne(o, page, p, server) {
   // 하네스가 준 재생 봉투는 results.json 에 넣지 않고 설정 폴더의 envelopes/ 에 따로 둔다(--rescore 가 다시 읽는다)
   const env = r && r.replayEnvelope ? r.replayEnvelope : null
   if (r) delete r.replayEnvelope
+  if (env) ENV_OF.set(row, env)
   row.quality = rowQuality(row, p, env)
   if (env) {
     const dir = path.join(path.dirname(server.logDir), 'envelopes')
@@ -1660,6 +1937,130 @@ async function runOne(o, page, p, server) {
     writeFileSync(path.join(dir, `${p.id}.json`), JSON.stringify(env), 'utf8')
   }
   return row
+}
+
+// ---------- 실행 규모와 세트 ----------
+
+/*
+ * 세트 목록 파일 eval/sets/<이름>.txt. 줄마다 문제 id 하나, # 뒤는 주석, 빈 줄은 건너뛴다.
+ * "dir: <폴더>" 줄이 있으면 그 세트의 문제 파일은 --problems 아래 그 하위 폴더에 있다(기본 실행과 주 세트 집계에 섞이지 않는다).
+ * 반환: { name, ids, dir }
+ */
+export function parseSetFile(text, name) {
+  const ids = []
+  let dir = null
+  for (const raw of String(text).split(/\r?\n/)) {
+    const line = raw.replace(/#.*/, '').trim()
+    if (!line) continue
+    const m = /^dir:\s*(.+)$/.exec(line)
+    if (m) { dir = m[1].trim(); continue }
+    if (!/^[a-z0-9][a-z0-9-]{0,40}$/.test(line)) throw new Error(`set ${name}: "${line}" is not a problem id`)
+    if (!ids.includes(line)) ids.push(line)
+  }
+  return { name, ids, dir }
+}
+
+function readSet(name) {
+  const file = path.join(ROOT, 'eval', 'sets', `${name}.txt`)
+  if (!existsSync(file)) throw new Error(`set file not found: ${file}`)
+  return parseSetFile(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''), name)
+}
+
+/*
+ * dry-run 문제(dryRun 블록이 있는 문제) 폴더. --problems 가 없을 때 스모크 규모가 쓴다.
+ * 이 저장소 옆(또는 워크트리면 두 단계 위)의 eval-set/problems 중 처음 있는 것
+ */
+function dryProblemsDir() {
+  for (const d of [path.resolve(ROOT, '..', 'eval-set', 'problems'), path.resolve(ROOT, '..', '..', 'eval-set', 'problems')]) if (existsSync(d)) return d
+  return null
+}
+
+/* 실행 규모와 세트 목록으로 문제를 고른다. 반환: 고른 문제 목록. 세트의 dir 폴더 문제를 더 읽는다 */
+function selectProblems(o) {
+  let problems = loadProblems(o.problems)
+  const sets = [...o.sets]
+  if (o.scale === 'sample') for (const n of SAMPLE_SETS) if (!sets.includes(n)) sets.push(n)
+  if (sets.length) {
+    const want = new Set()
+    for (const name of sets) {
+      const set = readSet(name)
+      if (set.dir) {
+        const extra = loadProblems(path.resolve(o.problems, set.dir))
+        const have = new Set(problems.map((p) => p.id))
+        problems = problems.concat(extra.filter((p) => !have.has(p.id)))
+      }
+      for (const id of set.ids) want.add(id)
+    }
+    const have = new Set(problems.map((p) => p.id))
+    const missing = [...want].filter((id) => !have.has(id))
+    if (missing.length) throw new Error(`set ids not found in ${o.problems}: ${missing.join(', ')}`)
+    o.only = o.only ? new Set([...o.only].filter((id) => want.has(id))) : want
+  }
+  if (o.only) problems = problems.filter((p) => o.only.has(p.id))
+  if (o.category) problems = problems.filter((p) => o.category.has(p.category))
+  if (o.tier) problems = problems.filter((p) => o.tier.has(p.tier))
+  // 뺀 문제는 --only 로 직접 고른 경우에만 돌린다
+  if (!o.only) problems = problems.filter((p) => p.category !== RETIRED)
+  // 전체 규모: 주 세트와 고난도 세트(백준 문제 전부)
+  if (o.scale === 'full' && !o.only) problems = problems.filter((p) => p.source === 'boj')
+  // 고난도 세트(tier hard)는 --tier hard, --only, 세트 목록, 전체 규모로 고른 경우에만 돌린다
+  else if (!o.only && !o.tier) problems = problems.filter((p) => p.tier !== 'hard')
+  return problems
+}
+
+/* 결과 폴더의 metrics.json(실행 규모, 지표). 같은 규모의 직전 실행을 찾는 데 쓴다 */
+function writeMetricsFile(outDir, meta, cfg) {
+  writeFileSync(path.join(outDir, 'metrics.json'), JSON.stringify({
+    runId: path.basename(outDir), at: meta.startedAt, scale: meta.scale || null, dryRun: !!meta.dryRun, sets: meta.sets || [],
+    problems: cfg ? cfg.rows.length : 0, metrics: cfg && cfg.pass ? cfg.pass.metrics : null, ids: cfg ? cfg.rows.map((r) => r.id) : [],
+  }, null, 2), 'utf8')
+}
+
+/* eval/out 바로 아래 결과 폴더 중 metrics.json 의 규모와 dry-run 여부가 같은 가장 최근 실행(exclude 폴더 제외). 없으면 null */
+export function latestOfScale(outRoot, scale, dryRun, exclude) {
+  if (!existsSync(outRoot)) return null
+  let best = null
+  for (const name of readdirSync(outRoot)) {
+    const dir = path.join(outRoot, name)
+    if (exclude && path.resolve(dir) === path.resolve(exclude)) continue
+    const f = path.join(dir, 'metrics.json')
+    if (!existsSync(f)) continue
+    let m
+    try { m = JSON.parse(readFileSync(f, 'utf8').replace(/^\uFEFF/, '')) } catch { continue }
+    if (m.scale !== scale || !!m.dryRun !== !!dryRun || !m.metrics) continue
+    if (!best || m.at > best.m.at) best = { dir, m }
+  }
+  return best
+}
+
+/* 같은 규모 직전 실행과의 비교 절. 반환: { text, drops } */
+function scaleCompare(o, outDir, meta, cfg) {
+  const base = o.baseline ? { dir: o.baseline, m: existsSync(path.join(o.baseline, 'metrics.json')) ? JSON.parse(readFileSync(path.join(o.baseline, 'metrics.json'), 'utf8')) : null } : latestOfScale(path.join(ROOT, 'eval', 'out'), meta.scale, meta.dryRun, outDir)
+  const lines = [`## 같은 규모 직전 실행과 비교 (${meta.scale})`, '']
+  if (!base) {
+    lines.push('- 같은 규모로 돈 직전 실행이 없어 비교하지 않았다.', '')
+    return { text: lines.join('\n'), drops: [] }
+  }
+  const cur = cfg.pass.metrics
+  const bm = base.m && base.m.metrics
+  // 기준 폴더에 metrics.json 이 없으면(--baseline 으로 준 옛 결과) results.json 으로 지표를 다시 센다
+  let baseMetrics = bm
+  if (!baseMetrics) {
+    const rows = (readResults(base.dir).configs[0] || {}).rows || []
+    baseMetrics = metricsSummary(rows)
+  }
+  const drops = metricDrops(baseMetrics, cur, o.tolerance)
+  lines.push(`- 기준: ${base.dir}`)
+  lines.push(`- 허용 폭: ${(o.tolerance * 100).toFixed(1)}%p. 이보다 더 내려간 지표: ${drops.map((d) => `${METRIC_LABEL[d.key]} ${pct(d.before * 10000, 10000)} -> ${pct(d.now * 10000, 10000)}`).join(', ') || '없음'}`)
+  const baseRows = (readResults(base.dir).configs[0] || {}).rows || []
+  const cmp = compareRuns(baseRows, cfg.rows)
+  lines.push(`- 통과에서 실패로 바뀐 문제: ${cmp.filter((c) => c.regressed).map((c) => c.id).join(', ') || '없음'}`)
+  lines.push(`- 실패에서 통과로 바뀐 문제: ${cmp.filter((c) => c.before === false && c.now === true).map((c) => c.id).join(', ') || '없음'}`, '')
+  lines.push('| 지표 | 기준 | 이번 |', '|---|---|---|')
+  const r = (x) => (x == null || x.rate == null ? '-' : pct(x.rate * 10000, 10000))
+  for (const k of METRIC_KEYS) lines.push(`| ${METRIC_LABEL[k]} | ${r(baseMetrics[k])} | ${r(cur[k])} |`)
+  lines.push('')
+  return { text: lines.join('\n'), drops }
 }
 
 async function main() {
@@ -1672,14 +2073,17 @@ async function main() {
   if (o.rebuildCatalog) return rebuildCatalog(o)
   if (o.extractExemplars) return extractExemplars(o)
   if (o.rescore) return rescore(o)
-  let problems = loadProblems(o.problems)
-  if (o.only) problems = problems.filter((p) => o.only.has(p.id))
-  if (o.category) problems = problems.filter((p) => o.category.has(p.category))
-  if (o.tier) problems = problems.filter((p) => o.tier.has(p.tier))
-  // 뺀 문제는 --only 로 직접 고른 경우에만 돌린다
-  if (!o.only) problems = problems.filter((p) => p.category !== RETIRED)
-  // 고난도 세트(tier hard)는 --tier hard 나 --only 로 고른 경우에만 돌린다
-  if (!o.only && !o.tier) problems = problems.filter((p) => p.tier !== 'hard')
+  // 스모크 규모: dry-run(API 호출 없음), 카탈로그는 고치지 않는다. --problems 가 없으면 dry-run 문제 폴더(eval-set/problems)
+  if (o.scale === 'smoke') {
+    o.dryRun = true
+    o.catalog = null
+    if (!o.problemsGiven) {
+      const d = dryProblemsDir()
+      if (!d) throw new Error('--scale smoke needs --problems <folder with dryRun problems> (eval-set/problems not found)')
+      o.problems = d
+    }
+  }
+  let problems = selectProblems(o)
   if (o.dryRun) {
     const without = problems.filter((p) => !p.dryRun).map((p) => p.id)
     if (without.length) console.log(`dry-run: skipping ${without.length} problem(s) without a dryRun block: ${without.join(', ')}`)
@@ -1806,6 +2210,13 @@ async function main() {
       server = null
       results.push(cfg)
     }
+    // 렌더링 판정: 하네스가 준 재생 봉투를 같은 브라우저의 재실행 페이지에서 kit 렌더러로 그린다(API 호출 없음)
+    const rp = o.render ? await openReplayPage(o, browser) : null
+    for (const cfg of results) {
+      await renderRows(rp, cfg.rows, (row) => ENV_OF.get(row) || null)
+      cfg.pass = passSummary(cfg.rows)
+    }
+    if (rp) await rp.close().catch(() => {})
   } finally {
     await cleanup()
     // 실행이 중간에 죽어도 감사 로그에 남은 금액을 원장에 적는다
@@ -1822,16 +2233,29 @@ async function main() {
   const meta = {
     startedAt, dryRun: o.dryRun, problemsDir: o.problems, problemCount: problems.length, maxUsd: o.maxUsd, spentUsd: spent, stoppedByCap, audit: o.audit,
     feRoot: o.feRoot, aiDir: o.aiDir, command, spend, load, code: o.code || null, feHead: heads.fe, aiHead: heads.ai,
-    concurrency: o.concurrency, scene: o.scene, mistake: o.mistake, custom: o.custom, baseline: results.length ? baselineOf(o, byId, results[0].rows) : null,
+    concurrency: o.concurrency, scene: o.scene, mistake: o.mistake, custom: o.custom, replayGates: o.replayGates, scale: o.scale, sets: o.sets, baseline: results.length ? baselineOf(o, byId, results[0].rows) : null,
   }
   writeFileSync(path.join(outDir, 'results.json'), JSON.stringify({ meta, configs: results }, null, 2), 'utf8')
-  writeFileSync(path.join(outDir, 'report.md'), `${renderReport(meta, results)}\n${renderSpend(spend)}\n${renderLoad(load, o.concurrency)}`, 'utf8')
+  writeMetricsFile(outDir, meta, results[0])
+  // 규모 옵션으로 돌렸으면 같은 규모 직전 실행과 비교한다. 지표가 허용 폭보다 더 내려가면 종료 코드 2
+  const cmpScale = o.scale && results.length ? scaleCompare(o, outDir, meta, results[0]) : null
+  // 스모크 규모: 지정한 저장 결과를 지금 기준으로 다시 판정해 지표를 같은 보고서에 붙인다
+  const smoke = o.scale === 'smoke' && o.smokeResults.length ? await smokeRescore(o) : null
+  writeFileSync(path.join(outDir, 'report.md'), `${renderReport(meta, results)}\n${cmpScale ? `${cmpScale.text}\n` : ''}${smoke ? `${smoke}\n` : ''}${renderSpend(spend)}\n${renderLoad(load, o.concurrency)}`, 'utf8')
   if (!o.dryRun && results.length) updateCatalog(o, { rows: results[0].rows, meta, outDir, usdSpent: spend.usd })
   for (const c of results) {
     const s = c.summary
     console.log(`[${c.label}] pass ${c.pass.pass}/${c.pass.total}, replay quality ${c.pass.quality.pass}/${c.pass.total}${c.pass.negative.n ? `, negative ${c.pass.negative.pass}/${c.pass.negative.n}` : ''}, gates ${pct(s.gatesPassed, s.problems)}, avg ${s.avgPipelineUsd == null ? '-' : usd(s.avgPipelineUsd)}/problem`)
   }
   console.log(`spend: ${usd(spend.usd)} for ${spend.problems}, avg ${usd(spend.avg)}, max ${usd(spend.max)}, 100-problem run about ${usd(spend.fullRunEstimate)}${spend.remaining != null ? `, left ${usd(spend.remaining)}` : ''}`)
+  for (const c of results) {
+    const m = c.pass.metrics
+    console.log(`[${c.label}] metrics: generation ${m.generation.pass}/${m.n}, render ${m.render.pass}/${m.n} (unknown ${m.render.unknown}), quality ${m.quality.pass}/${m.n}, answer ${m.answer.pass}/${m.n} (unknown ${m.answer.unknown}), ${m.usdPerProblem == null ? '-' : usd(m.usdPerProblem)}/problem, ${m.secPerProblem ?? '-'}s/problem`)
+  }
+  if (cmpScale && cmpScale.drops.length) {
+    console.log(`metrics dropped below the previous ${o.scale} run: ${cmpScale.drops.map((d) => d.key).join(', ')}`)
+    process.exitCode = 2
+  }
   console.log(`report: ${path.join(outDir, 'report.md')}`)
 }
 

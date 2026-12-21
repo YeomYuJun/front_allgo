@@ -180,11 +180,12 @@ function errorOf(e) {
  * problem: { statement, samples: [{ input, output }] }. 반환: 파이프라인 최종 상태 요약과 산출물
  * opts.scene: 키트 경로 설정(off, fallback, prefer). 없으면 파이프라인의 기본값(주소의 ?scene=, VITE_AI_SCENE)
  * opts.mistake: 틀린 변형 설정(off, on). 없으면 파이프라인의 기본값(주소의 ?mistake=, VITE_AI_MISTAKE)
+ * opts.replayGates: 재생 품질 게이트 설정(off, all, 또는 answer,dead,stale 같은 쉼표 목록). 없으면 파이프라인의 기본값(주소의 ?gates=, VITE_AI_REPLAY_GATES)
  * opts.mistakeWaitMs: 틀린 변형이 끝나기를 기다리는 시간(기본 120초). 넘으면 result.mistake.reason 이 TIMEOUT
  */
 async function runProblem(problem, opts = {}) {
   const rec = recordingApi(api)
-  const p = useAiPipeline({ api: rec.api, runner, pollMs: opts.pollMs || 700, ...(opts.scene ? { scene: opts.scene } : {}), ...(opts.mistake ? { mistake: opts.mistake } : {}) })
+  const p = useAiPipeline({ api: rec.api, runner, pollMs: opts.pollMs || 700, ...(opts.scene ? { scene: opts.scene } : {}), ...(opts.mistake ? { mistake: opts.mistake } : {}), ...(opts.replayGates ? { replayGates: opts.replayGates } : {}) })
   const t0 = performance.now()
   await p.start({ statement: problem.statement, samples: problem.samples })
   const s = p.state
@@ -211,6 +212,8 @@ async function runProblem(problem, opts = {}) {
     end: s.end ? { kind: s.end.kind, title: s.end.title, message: s.end.message, gate: s.end.gate || null } : null,
     versions: { ...s.versions },
     warnings: (s.warnings || []).map((w) => w.kind),
+    // 재생 품질 점검만 실패한 채 수정 한도를 다 써서 받아들인 경우의 점검 목록(warnings 의 replay-quality). 없으면 빈 배열
+    replayGateChecks: (s.warnings || []).filter((w) => w.kind === 'replay-quality').flatMap((w) => plain(w.checks || [])),
     frames: (s.envelopes || []).map((e) => e.frames.length),
     // 키트 경로는 게이트가 구성 줄마다 센 통계를 쓴다(같은 겉 구조)
     viewStats: s.record === 'kit' && s.gates.C && Array.isArray(s.gates.C.viewStats) ? plain(s.gates.C.viewStats) : viewStatsOf(s.envelopes),

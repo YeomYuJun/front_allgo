@@ -29,8 +29,9 @@ describe('replay lint on a saved record', () => {
       group(4, [mark(2), scalar('i', 2), scalar('best', 3)]),
     ]
     const { rec, env } = record(frames, [{ afterLine: 1, call: "__t.sync('a', a)" }, { afterLine: 4, call: "__t.mark('a', i, 'active')" }])
-    const got = kinds(analyse(rec, env, 0))
-    expect(got).toEqual(expect.arrayContaining(['answer', 'active', 'stale']))
+    const r = analyse(rec, env, 0)
+    expect(kinds(r)).toEqual(expect.arrayContaining(['answer', 'active', 'stale']))
+    expect(r.answer.ok).toBe(false)
   })
 
   it('passes when the answer is shown, one cell is active and the pointer follows', () => {
@@ -42,8 +43,9 @@ describe('replay lint on a saved record', () => {
       group(6, [scalar('answer', 6)]),
     ]
     const { rec, env } = record(frames, [{ afterLine: 1, call: "__t.sync('a', a)" }, { afterLine: 4, call: "__t.mark('a', i, 'active')" }, { afterLine: 6, call: "__t.set('vars', 'answer', best * 2)" }])
-    const got = kinds(analyse(rec, env, 0))
-    for (const k of ['answer', 'active', 'stale', 'dead', 'cramped']) expect(got).not.toContain(k)
+    const r = analyse(rec, env, 0)
+    for (const k of ['answer', 'active', 'stale', 'dead', 'cramped']) expect(kinds(r)).not.toContain(k)
+    expect(r.answer.ok).toBe(true)
   })
 
   it('reports a record placed after break as dead', () => {
@@ -78,7 +80,8 @@ describe('qualityFails', () => {
     expect(FAILING.some((k) => COUNTED.includes(k))).toBe(false)
     const f = (kind, msg = '') => ({ kind, msg })
     expect(qualityFails([f('skip'), f('pointer'), f('lag'), f('line')], 10)).toEqual([])
-    expect(qualityFails([f('answer'), f('stale'), f('answer')], 10)).toEqual(['answer', 'stale'])
+    // 정답 표시(answer)는 재생 품질 실패가 아니라 정답 표시율로 따로 센다
+    expect(qualityFails([f('answer'), f('stale'), f('answer')], 10)).toEqual(['stale'])
     expect(qualityFails([f('invisible', '20단계 중 2단계는 장면이 직전 단계와 같다')], 20)).toEqual([])
     expect(qualityFails([f('invisible', '20단계 중 3단계는 장면이 직전 단계와 같다')], 20)).toEqual(['invisible'])
   })

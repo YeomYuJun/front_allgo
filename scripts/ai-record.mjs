@@ -353,6 +353,7 @@ function verbArrays(rec, env) {
  * - active: 현재 표시(active)가 풀리지 않고 3칸 이상으로 늘었다(activePiles)
  * - cramped: 마지막 장면에서 값 칸의 폭이 CRAMPED_W 보다 좁다
  * opts.samples: 문제의 예제 목록(없으면 rec.problem.samples). answer 가 쓴다
+ * 반환의 answer 는 answerShown 결과({ tokens, found, last, ok })이고, 판정하지 않았으면(장면 없음, 예제 없음, 마지막 토큰이 수·영문 낱말이 아님) null 이다
  */
 export function analyse(rec, env, sampleNo, opts = {}) {
   const code = rec.vizSolution ? rec.vizSolution.code : rec.solution ? rec.solution.code : ''
@@ -472,6 +473,7 @@ export function analyse(rec, env, sampleNo, opts = {}) {
     }
   }
   const drawn = scenesOf(rec, env)
+  let ans = null
   if (drawn) {
     const watch = { still: invisibleSteps(), stale: stalePointers(env.frames), piles: activePiles() }
     let last = null
@@ -484,7 +486,7 @@ export function analyse(rec, env, sampleNo, opts = {}) {
     const still = watch.still.done()
     if (still.length) findings.push({ kind: 'invisible', k: still[0], msg: `${replay.total}단계 중 ${still.length}단계는 장면이 직전 단계와 같다(${list(still)})` })
     const samples = opts.samples || (rec.problem && rec.problem.samples) || []
-    const ans = samples[sample] && replay.total ? answerShown(samples[sample].output, last, info ? info.counters : new Set()) : null
+    ans = samples[sample] && replay.total ? answerShown(samples[sample].output, last, info ? info.counters : new Set()) : null
     if (ans && !ans.ok) findings.push({ kind: 'answer', k: replay.total, msg: `마지막 단계의 장면에 기대 출력의 마지막 값 \`${ans.last}\` 가 없다(기대 출력의 값 ${ans.tokens}개 중 ${ans.found}개만 보인다. 반복 변수, 그래프 노드 번호, 가중치는 세지 않는다)` })
     for (const s of watch.stale.done()) findings.push({ kind: 'stale', k: s.steps[0], msg: `포인터 '${s.name}' 의 자리는 그대로인데 같은 이름의 변수 값은 두 번 이상 바뀐 단계가 ${s.steps.length}개다(${list(s.steps)}). 포인터가 지금 값이 아닌 자리를 가리킨다` })
     for (const a of watch.piles.done()) findings.push({ kind: 'active', k: a.first, msg: `${a.line + 1}번째 줄의 현재 표시(active)가 풀리지 않고 ${a.peak}칸까지 늘었다(${a.first}단계부터 2칸 이상). 지금 칸을 구별할 수 없다` })
@@ -498,7 +500,7 @@ export function analyse(rec, env, sampleNo, opts = {}) {
     seen.add(key)
     return true
   })
-  return { sample, rows, findings: uniq }
+  return { sample, rows, findings: uniq, answer: ans }
 }
 
 function stepsMd(rec, results) {

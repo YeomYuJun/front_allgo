@@ -1,0 +1,26 @@
+# 표본 규모(--scale sample)의 주 세트: 유형마다 1문제. 눈 검토 2차(eval/out/review/visual-round2)에 든 문제가 있으면 그것, 없으면 번호가 가장 작은 문제
+boj-15649  # backtracking, 눈 검토 2차
+boj-1920  # binary-search, 눈 검토 2차
+boj-1463  # dp-1d
+boj-1915  # dp-2d
+boj-11053  # dp-interval, 눈 검토 2차
+boj-2293  # dp-knapsack
+boj-1707  # graph-traversal
+boj-1339  # greedy
+boj-1388  # grid-search
+boj-1715  # heap
+boj-1913  # impl-sim
+boj-1922  # mst, 눈 검토 2차
+boj-1929  # number-theory
+boj-2110  # parametric-search
+boj-2015  # prefix-sum
+boj-5430  # queue-deque, 눈 검토 2차
+boj-2042  # range-tree, 눈 검토 2차
+boj-1389  # shortest-path
+boj-2559  # sliding-window
+boj-2212  # sorting, 눈 검토 2차
+boj-2493  # stack
+boj-9935  # string, 눈 검토 2차
+boj-1005  # topo-sort
+boj-1806  # two-pointers, 눈 검토 2차
+boj-1976  # union-find
