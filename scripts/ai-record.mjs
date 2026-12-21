@@ -13,6 +13,10 @@ import { createStepLines } from '../packages/scenekit/trace/stepLine.js'
 import { createSceneModel, DEFAULT_W, DEFAULT_H } from '../packages/scenekit/render/model.js'
 import { parseLine } from '../packages/scenekit/scene/compose.js'
 import { instrument } from '../packages/scenekit/trace/insert.js'
+// 재생 품질 점검의 공통 함수. 게이트(src/lib/gates)와 같은 판정을 쓴다
+import { readCode, answerShown, stalePointers, deadSites } from '../src/lib/gates/replayChecks.js'
+
+export { answerShown }
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const FONT = 'C\\:/Windows/Fonts/consola.ttf'
@@ -81,58 +85,6 @@ function sceneArrays(scene) {
   return out
 }
 
-const LOOPS = new Set(['ForStatement', 'ForInStatement', 'ForOfStatement', 'WhileStatement', 'DoWhileStatement'])
-
-/* 선언·대입 대상(식별자, 구조 분해 패턴)의 이름을 out 에 모은다 */
-function targetNames(p, out) {
-  if (!p) return
-  if (p.type === 'Identifier') out.add(p.name)
-  else if (p.type === 'VariableDeclaration') p.declarations.forEach((d) => targetNames(d.id, out))
-  else if (p.type === 'ArrayPattern') p.elements.forEach((e) => targetNames(e, out))
-  else if (p.type === 'ObjectPattern') p.properties.forEach((q) => targetNames(q.value || q.argument, out))
-  else if (p.type === 'AssignmentExpression') targetNames(p.left, out)
-  else if (p.type === 'UpdateExpression') targetNames(p.argument, out)
-  else if (p.type === 'SequenceExpression') p.expressions.forEach((e) => targetNames(e, out))
-  else if (p.type === 'AssignmentPattern') targetNames(p.left, out)
-  else if (p.type === 'RestElement') targetNames(p.argument, out)
-}
-
-/*
- * 코드에서 읽는 것 { loopOf, counters }. 코드를 읽지 못하면 null.
- * loopOf(줄): 그 줄 뒤 자리를 품은 가장 안쪽 반복문의 시작 줄(반복 밖이거나 그 반복 안의 조건문 안이면 0).
- * counters: 반복 변수 이름(for 의 초기식과 증감식이 바꾸는 이름, for-in, for-of 의 왼쪽)
- */
-function readCode(code) {
-  let ast
-  try { ast = parse(code, { ecmaVersion: 'latest', sourceType: 'script', allowHashBang: true, locations: true }) } catch { return null }
-  const loops = []
-  const conds = []
-  const counters = new Set()
-  const walk = (n) => {
-    if (!n || typeof n.type !== 'string') return
-    if (LOOPS.has(n.type)) loops.push({ start: n.loc.start.line, end: n.loc.end.line })
-    if (n.type === 'ForStatement') { targetNames(n.init, counters); targetNames(n.update, counters) }
-    if (n.type === 'ForInStatement' || n.type === 'ForOfStatement') targetNames(n.left, counters)
-    if (n.type === 'IfStatement' || n.type === 'SwitchStatement' || n.type === 'ConditionalExpression') conds.push({ start: n.loc.start.line, end: n.loc.end.line })
-    for (const k of Object.keys(n)) {
-      if (k === 'loc') continue
-      const v = n[k]
-      if (Array.isArray(v)) v.forEach(walk)
-      else if (v && typeof v.type === 'string') walk(v)
-    }
-  }
-  walk(ast)
-  const loopOf = (line) => {
-    let best = null
-    for (const l of loops) if (l.start <= line && l.end > line && (!best || l.end - l.start < best.end - best.start)) best = l
-    if (!best) return 0
-    // 조건문 안의 기록은 반복마다 나오지 않는 것이 정상이다. 한 줄짜리 조건문(그 줄에서 끝남)은 기록 자리를 품지 않는다
-    const inCond = conds.some((c) => c.start >= best.start && c.end <= best.end && c.start <= line && c.end > line)
-    return inCond ? 0 : best.start
-  }
-  return { loopOf, counters }
-}
-
 /* 프레임을 만든 기록 호출. 그 줄의 호출 중 프레임이 바꾼 이름을 기록하는 첫 호출의 번호, 없으면 -1 */
 function insertionOf(insertions, line, names) {
   let first = -1
@@ -180,52 +132,6 @@ function invisibleSteps() {
   }
 }
 
-const NUM = /^-?\d+(\.\d+)?$/
-const WORD = /^[A-Za-z]{1,20}$/
-// 값이 아닌 글자를 내는 노드 종류: 그래프의 노드 번호와 입력 간선 가중치, 포인터 이름
-const NOT_ANSWER = new Set(['label', 'node', 'weight', 'ptrname'])
-
-/* 화면 글자 part 가 기대 출력 토큰 tok 과 같은가. 수는 값으로(소수는 1e-4 상대 오차), 낱말은 대소문자 무시 */
-function sameToken(part, tok) {
-  if (part === tok) return true
-  if (NUM.test(tok)) {
-    if (!NUM.test(part)) return false
-    if (tok.includes('.') || part.includes('.')) return Math.abs(Number(part) - Number(tok)) <= 1e-4 * Math.max(1, Math.abs(Number(tok)))
-    try { return BigInt(part) === BigInt(tok) } catch { return false }
-  }
-  return part.toLowerCase() === tok.toLowerCase()
-}
-
-/*
- * 정답 표시. 기대 출력의 마지막 토큰(수 또는 영문 낱말)이 마지막 장면의 값 글자에 있는가.
- * 값 글자: 출처(src)가 있는 노드의 글자. 그래프 노드 번호, 가중치, 포인터 이름, 반복 변수(counters)의 값은 뺀다.
- * 글자 배열로 그린 낱말은 같은 줄의 칸 글자를 이어 붙여 찾는다. 격자 출력처럼 마지막 토큰이 수·낱말이 아니면 판정하지 않는다(null).
- * 반환: null 또는 { tokens, found, last, ok }
- */
-export function answerShown(expected, nodes, counters = new Set()) {
-  const tokens = String(expected ?? '').trim().split(/\s+/).filter(Boolean)
-  if (!tokens.length || !nodes) return null
-  const last = tokens[tokens.length - 1]
-  if (!NUM.test(last) && !WORD.test(last)) return null
-  const parts = []
-  const cells = new Map()
-  for (const n of nodes) {
-    if (!n.src || typeof n.text !== 'string') continue
-    const kind = kindOf(n.key)
-    if (NOT_ANSWER.has(kind)) continue
-    if (kind === 'value' && counters.has(restOf(n.key))) continue
-    parts.push(...n.text.split(/[\s,;:=()[\]{}'"]+/).filter(Boolean))
-    if (kind === 'cell') {
-      const i = lineNo(n.key)
-      cells.set(i, (cells.get(i) || '') + n.text)
-    }
-  }
-  const joined = [...cells.values()]
-  const has = (tok) => parts.some((p) => sameToken(p, tok)) || (WORD.test(tok) && tok.length >= 2 && joined.some((j) => j.includes(tok)))
-  const uniq = [...new Set(tokens)].filter((t) => NUM.test(t) || WORD.test(t))
-  return { tokens: uniq.length, found: uniq.filter(has).length, last, ok: has(last) }
-}
-
 // 현재 표시(active)가 이만큼 이상의 칸에 쌓이고, 표시된 칸 중 이 비율 이하만 표시가 풀렸으면 누적으로 본다
 const ACTIVE_MIN = 3, ACTIVE_LEFT_MAX = 0.2
 
@@ -253,37 +159,6 @@ function activePiles() {
       }
     },
     done: () => [...acc].filter(([, a]) => a.peak >= ACTIVE_MIN && a.left.size / a.ever.size <= ACTIVE_LEFT_MAX).map(([line, a]) => ({ line, first: a.first, peak: a.peak })),
-  }
-}
-
-/*
- * 포인터 잔류. 포인터 이름과 같은 이름의 변수 값이 함께 화면에 있을 때, 포인터가 그대로인 동안 변수가 두 번 이상 바뀐 단계.
- * 포인터 자리와 변수 값의 차이(i - 1 같은 보정)는 보지 않고 바뀐 횟수만 센다. verbs 기록은 같은 자리에 다시 찍은 pointer 호출도 갱신으로 센다.
- * 반환: [{ name, steps: [단계...] }]
- */
-function stalePointers(frames) {
-  const st = new Map()
-  const out = new Map()
-  return {
-    step(k, nodes) {
-      if (k < 1) return
-      const ptr = new Map(), val = new Map()
-      for (const n of nodes || []) {
-        const kind = kindOf(n.key)
-        if (kind === 'ptrname' && n.src) ptr.set(restOf(n.key), JSON.stringify([lineNo(n.key), n.src.at]))
-        else if (kind === 'value' && typeof n.text === 'string' && !val.has(restOf(n.key))) val.set(restOf(n.key), n.text)
-      }
-      const reset = new Set(opsOf(frames[k - 1]).filter((o) => typeof o.op === 'string' && o.op.endsWith('.pointer') && o.args).map((o) => String(o.args.name)))
-      for (const [name, pos] of ptr) {
-        if (!val.has(name)) { st.delete(name); continue }
-        const s = st.get(name)
-        if (!s || s.pos !== pos || reset.has(name)) { st.set(name, { pos, val: val.get(name), changes: 0 }); continue }
-        if (s.val !== val.get(name)) { s.val = val.get(name); s.changes++ }
-        if (s.changes >= 2) { if (!out.has(name)) out.set(name, []); out.get(name).push(k) }
-      }
-      for (const name of [...st.keys()]) if (!ptr.has(name)) st.delete(name)
-    },
-    done: () => [...out].map(([name, steps]) => ({ name, steps })),
   }
 }
 
@@ -371,7 +246,6 @@ export function analyse(rec, env, sampleNo, opts = {}) {
   const rows = []
   const findings = []
   const perIns = new Map()
-  const perSite = new Map()
   const lens = new Map()
   const lagged = new Map()
   for (let k = 1; k <= replay.total; k++) {
@@ -388,7 +262,6 @@ export function analyse(rec, env, sampleNo, opts = {}) {
     rows.push({ k, line, shown, text, vals, note: line !== null ? notes.get(line) || '' : '' })
     const made = line !== null ? insertionOf(insertions, line, names) : -1
     if (made >= 0) perIns.set(made, (perIns.get(made) || 0) + 1)
-    if (line !== null) perSite.set(line, (perSite.get(line) || 0) + 1)
     if (line !== null && shown !== line) findings.push({ kind: 'line', k, msg: `${k}단계: 기록 자리는 ${line}번 줄이지만 기록한 값(${names.join(', ')})을 쓴 줄은 ${shown}번 줄이다` })
     if (text && arrays.size) {
       for (const m of text.matchAll(/([A-Za-z_]\w*)\s*\[([^\]]+)\](?!\s*(?:=(?!=)|\[))/g)) {
@@ -425,32 +298,17 @@ export function analyse(rec, env, sampleNo, opts = {}) {
     findings.push({ kind: 'dead', k: null, msg: `${line}번 줄 뒤의 기록(\`${calls.join('; ')}\`)은 실행되지 않는다. 그 자리가 같은 블록의 break, continue, return, throw 뒤다` })
   }
   for (const g of lagged.values()) findings.push({ kind: 'lag', k: g.steps[0], msg: `배열 ${g.arg} 의 길이가 바뀐 ${g.steps.length}개 단계에서 포인터 '${g.name}'(읽는 값 ${g.at})의 값을 다시 기록하지 않아, 포인터가 바뀌기 전 배열의 자리를 가리킨다(${g.steps.slice(0, 12).join(', ')}${g.steps.length > 12 ? ', ...' : ''}단계)` })
+  // 반복문 안 조건문 밖의 기록 중 한 번도 실행되지 않은 것(replayChecks.js 의 deadSites). UNREACHABLE 자리는 위에서 따로 냈으므로 빼고 넘긴다
+  const reachable = insertions.filter((x) => !(x && unreachable.has(x.afterLine)))
   if (loopOf && !kit) {
-    // verbs 기록: 기록 자리(줄)마다 프레임 수를 세어, 반복문 안 조건문 밖의 자리가 한 번도 나오지 않았으면 dead.
-    // 뷰 선언, 묶음 표시, sync 는 세지 않는다(sync 는 달라진 칸만 프레임을 내므로 0번이어도 실행되지 않았다는 근거가 아니다)
-    const sites = new Map()
-    for (const x of insertions) {
-      const m = x && Number.isInteger(x.afterLine) ? /^\s*__t\.(\w+)\(/.exec(String(x.call)) : null
-      if (!m || m[1] === 'view' || m[1] === 'begin' || m[1] === 'end' || m[1] === 'sync' || unreachable.has(x.afterLine)) continue
-      if (!sites.has(x.afterLine)) sites.set(x.afterLine, [])
-      sites.get(x.afterLine).push(String(x.call))
-    }
-    const groups = new Map()
-    for (const line of sites.keys()) {
-      const loop = loopOf(line)
-      if (!loop) continue
-      if (!groups.has(loop)) groups.set(loop, [])
-      groups.get(loop).push(line)
-    }
-    for (const [loop, list] of groups) {
-      const top = Math.max(...list.map((l) => perSite.get(l) || 0))
-      for (const l of list) {
-        if ((perSite.get(l) || 0) > 0 || !top) continue
-        findings.push({ kind: 'dead', k: null, msg: `${l}번 줄 뒤의 기록(\`${sites.get(l).join('; ')}\`)은 한 번도 프레임을 내지 않았지만 같은 반복문(${loop}번 줄)의 다른 기록 자리는 ${top}번 나왔다. 기록 자리가 break, continue, return 뒤라 실행되지 않거나 값이 처음부터 같다` })
-      }
+    for (const d of deadSites({ code, insertions: reachable, envelopes: [env], kit: false })) {
+      findings.push({ kind: 'dead', k: null, msg: `${d.line}번 줄 뒤의 기록(\`${d.calls.join('; ')}\`)은 한 번도 프레임을 내지 않았지만 같은 반복문(${d.loop}번 줄)의 다른 기록 자리는 ${d.top}번 나왔다. 기록 자리가 break, continue, return 뒤라 실행되지 않거나 값이 처음부터 같다` })
     }
   }
   if (loopOf && kit) {
+    for (const d of deadSites({ code, insertions: reachable, envelopes: [env], kit: true })) {
+      findings.push({ kind: 'dead', k: null, msg: `${d.line}번 줄 뒤의 \`${d.calls[0]}\` 는 0번 기록됐지만 같은 반복문(${d.loop}번 줄)의 다른 기록은 ${d.top}번 나왔다. 한 번도 프레임을 내지 않았다. 기록 자리가 break, continue, return 뒤라 실행되지 않거나 값이 처음부터 같다` })
+    }
     const groups = new Map()
     insertions.forEach((x, i) => {
       const loop = x && Number.isInteger(x.afterLine) ? loopOf(x.afterLine) : 0
@@ -466,8 +324,9 @@ export function analyse(rec, env, sampleNo, opts = {}) {
         const c = perIns.get(i) || 0
         if (c >= top) continue
         const head = `${insertions[i].afterLine}번 줄 뒤의 \`${insertions[i].call}\` 는 ${c}번 기록됐지만 같은 반복문(${loop}번 줄)의 다른 기록은 ${top}번 나왔다.`
-        if (c === 0) findings.push({ kind: 'dead', k: null, msg: `${head} 한 번도 프레임을 내지 않았다. 기록 자리가 break, continue, return 뒤라 실행되지 않거나 값이 처음부터 같다` })
-        else if (i === first) findings.push({ kind: 'skip', k: null, msg: `${head} 반복 한 바퀴의 첫 기록이라, 값이 직전 바퀴와 같으면 그 바퀴의 시작 단계가 없다(질의 번호처럼 바퀴마다 바뀌는 값을 함께 기록해야 한다)` })
+        // 한 번도 프레임을 내지 않은 호출(c 가 0)은 위 deadSites 가 dead 로 냈다
+        if (c === 0) continue
+        if (i === first) findings.push({ kind: 'skip', k: null, msg: `${head} 반복 한 바퀴의 첫 기록이라, 값이 직전 바퀴와 같으면 그 바퀴의 시작 단계가 없다(질의 번호처럼 바퀴마다 바뀌는 값을 함께 기록해야 한다)` })
         else findings.push({ kind: 'same', k: null, msg: `${head} 값이 직전과 같아 프레임을 내지 않은 것으로 보인다(조건문 안의 기록이면 정상)` })
       }
     }
