@@ -1,0 +1,71 @@
+dir: gold-upper
+# 골드 상위 세트: solved.ac 골드 3~1, range-tree·topo-sort 를 뺀 23개 유형에 2개씩. 목록과 선정 기준은 docs/hard-problem-bank.md 골드 상위 세트 절
+# impl-sim
+boj-17143
+boj-21609
+# sorting
+boj-1377
+boj-10800
+# binary-search
+boj-12015
+boj-2143
+# parametric-search
+boj-1300
+boj-1561
+# two-pointers
+boj-7453
+boj-1644
+# sliding-window
+boj-11003
+boj-15459
+# prefix-sum
+boj-10986
+boj-2632
+# greedy
+boj-2437
+boj-1700
+# dp-1d
+boj-1947
+boj-10422
+# dp-2d
+boj-2169
+boj-2228
+# dp-knapsack
+boj-7579
+boj-2629
+# dp-interval
+boj-11049
+boj-11066
+# grid-search
+boj-2206
+boj-2146
+# graph-traversal
+boj-1167
+boj-9466
+# shortest-path
+boj-1238
+boj-1865
+# mst
+boj-1368
+boj-14621
+# union-find
+boj-4195
+boj-10775
+# stack
+boj-1918
+boj-2812
+# queue-deque
+boj-25381
+boj-2065
+# heap
+boj-1655
+boj-1202
+# string
+boj-1701
+boj-14725
+# number-theory
+boj-1016
+boj-11401
+# backtracking
+boj-1941
+boj-1079
