@@ -1,4 +1,4 @@
-// 삽입 목록 검사(호출 형식, 인자 순수성, 위치, 실행되지 않는 자리)와 삽입.
+// 삽입 목록 검사(호출 형식, 인자 순수성, 위치, 실행되지 않는 자리, 기록 위치)와 삽입.
 // 풀이 코드의 afterLine 줄 뒤에 `__t.__l(afterLine); <call>;` 한 줄을 끼워 계측 코드를 만든다.
 // 계측 코드에서 삽입한 줄을 빼면 풀이 코드와 같다.
 
@@ -491,17 +491,19 @@ function buildCode(info, items, verifyLines) {
 /*
  * 삽입 목록을 검사하고 계측 코드를 만든다.
  * plan: { insertions: [{ afterLine, call }], notes?: [{ afterLine, text }], verify?: [{ id, bind }], views?: [{ id, type }] }
- * 반환: { code, violations, verifyTargets, unbound }. violations 가 비어 있지 않으면 code 는 null
+ * 반환: { code, violations, verifyTargets, unbound, placement }. violations 가 비어 있지 않으면 code 는 null
  * 호출 형식·위치 위반과 정적 검사(staticCheck) 위반을 함께 모은다. views 는 계획의 뷰 목록이다.
  * verify 는 bind 가 최상위 범위 변수인 뷰만 프로그램 끝에 __t.__verify(id, bind) 로 넣는다.
  * opts.mode 'kit': rec, begin, end 와 tree 뷰의 view, call, ret, child, enter, exit 만 받고, rec 이 없으면 REC_NONE, VIEW_UNUSED 는 보지 않는다.
+ * placement 는 기록 위치 검사(checkPlacement) 결과다. violations 에 넣지 않으므로 code 를 막지 않는다. 게이트가 켜고 끈다.
  */
 export function instrument(source, plan = {}, opts = {}) {
   const kit = opts && opts.mode === 'kit'
   const violations = []
+  const noPlacement = { warnings: [], violations: [] }
   let info
   try { info = analyzeSource(source) } catch (e) {
-    return { code: null, violations: [record(e, null)], verifyTargets: [], unbound: [] }
+    return { code: null, violations: [record(e, null)], verifyTargets: [], unbound: [], placement: noPlacement }
   }
   const insertions = Array.isArray(plan.insertions) ? plan.insertions : []
   if (!Array.isArray(plan.insertions)) violations.push({ code: 'BAD_PLAN', message: 'insertions must be an array', index: null, afterLine: null })
@@ -540,14 +542,14 @@ export function instrument(source, plan = {}, opts = {}) {
     }
   }
 
-  if (violations.length) return { code: null, violations, verifyTargets, unbound }
+  if (violations.length) return { code: null, violations, verifyTargets, unbound, placement: noPlacement }
   const code = buildCode(info, items, verifyLines)
   try {
     parse(code, PARSE_OPTS)
   } catch (e) {
-    return { code: null, violations: [{ code: 'BAD_POSITION', message: `instrumented code does not parse: ${e.message}`, index: null, afterLine: null }], verifyTargets, unbound }
+    return { code: null, violations: [{ code: 'BAD_POSITION', message: `instrumented code does not parse: ${e.message}`, index: null, afterLine: null }], verifyTargets, unbound, placement: noPlacement }
   }
-  return { code, violations, verifyTargets, unbound }
+  return { code, violations, verifyTargets, unbound, placement: placementOf(source, items, plan, opts, kit) }
 }
 
 /*
@@ -561,4 +563,312 @@ export function observeCode(source, maxVars = 30, maxName = 40) {
   const names = info.topVars.filter((n) => n.length <= maxName && !n.startsWith('__')).slice(0, maxVars)
   if (!names.length) return null
   return `${source}\n;__agmObserve([${names.map((n) => `[${JSON.stringify(n)}, () => ${n}]`).join(', ')}]);\n`
+}
+
+/*
+ * 기록 위치 검사. 실행하지 않고 AST 로 판정한다.
+ * 기록 이름: 삽입 호출이 값으로 넘기는 식의 뿌리 이름. rec 은 모든 값, 동사는 val 종류 인자와 sync 의 값.
+ *   dp[i][c] 의 뿌리는 dp, a + b 는 a, b. tree 의 call, ret, child, enter, exit 와 view, begin, end 는 보지 않는다.
+ * 쓰기: 대입, ++·--, 변수 선언, 구조 분해, 뿌리 이름에 붙은 변경 메서드(push, pop, set, add 등).
+ * 결과 항목은 기존 위반과 같은 { code, message, index, afterLine } 에 name, writeLine(기록을 둘 줄)을 더한다. 프레임 번호 대신 줄 번호다.
+ *   REC_NOT_AT_WRITE(경고): 같은 afterLine 의 기록 묶음이 기록하는 이름을 그 줄의 문장들이 하나도 쓰지 않는다.
+ *     그 줄의 문장들은 그 줄에서 끝나는 블록 바로 아래 문장과, 같은 블록에서 그 앞으로 직전 기록·반복문까지 이어지는 문장이다.
+ *     분기 본문의 쓰기는 세고 반복문 본문의 쓰기는 세지 않는다. 그래서 반복문을 닫는 } 뒤 기록은 경고가 된다.
+ *     그 줄에서 여는 블록의 머리(반복문의 초기식·갱신식·for-of 변수, 함수 매개변수, catch 매개변수)의 쓰기도 센다.
+ *   REC_MISPLACED(위반): 경고가 난 기록 바로 앞 문장 묶음(닫힌 반복문 본문 포함) 안의 다른 줄이 그 이름을 대입하는데,
+ *     그 줄 뒤 같은 문장 묶음에 그 이름의 기록이 없다.
+ *   WRITE_UNRECORDED(위반): bind 한 변수를 반복문 안에서 대입하는데, 같은 가장 안쪽 반복문 본문에서 그 문장 뒤에 그 변수의 기록이 없다.
+ *     동사 기록은 bind 가 그 변수인 뷰의 호출(view 선언 제외)이면 기록으로 친다.
+ *     중괄호 없는 한 줄 본문 안의 쓰기는 기록을 둘 자리가 없어 세지 않는다.
+ * 두 위반 모두 변수 선언과 반복문 머리의 쓰기는 대상이 아니다. 그 이름의 첫 기록보다 앞에 있고 그 기록과 같은 반복문 안이 아닌 쓰기(입력 읽기, 초기화)도 뺀다.
+ * 이름 가림(같은 이름의 안쪽 변수)과 사용자 함수 안에서 일어나는 변경은 구분하지 않는다.
+ */
+const PLACEMENT_SKIP = new Set(['view', 'begin', 'end', 'call', 'ret', 'child', 'enter', 'exit'])
+const MUTATORS = new Set(['push', 'pop', 'shift', 'unshift', 'splice', 'sort', 'reverse', 'fill', 'set', 'add', 'delete', 'clear', 'copyWithin'])
+const NOT_VARS = new Set(['undefined', 'NaN', 'Infinity', 'Math', 'Number', 'String', 'Boolean', 'BigInt', 'Array', 'Object', 'JSON', 'parseInt', 'parseFloat', 'isNaN', 'isFinite'])
+const LOOPS = new Set(['ForStatement', 'ForInStatement', 'ForOfStatement', 'WhileStatement', 'DoWhileStatement'])
+
+function rootName(node) {
+  while (node) {
+    if (node.type === 'Identifier') return node.name
+    if (node.type === 'MemberExpression') node = node.object
+    else if (node.type === 'ChainExpression' || node.type === 'ParenthesizedExpression') node = node.expression
+    else return null
+  }
+  return null
+}
+
+/* 값 식의 뿌리 이름들. 멤버 접근의 속성·인덱스, 콜백 매개변수, 전역 함수 이름은 빼고 */
+function valueRoots(node, out = new Set(), bound = new Set()) {
+  if (!node) return out
+  switch (node.type) {
+    case 'Identifier':
+      if (!bound.has(node.name) && !NOT_VARS.has(node.name)) out.add(node.name)
+      break
+    case 'MemberExpression':
+      valueRoots(node.object, out, bound)
+      break
+    case 'CallExpression': {
+      const c = node.callee
+      if (c.type === 'MemberExpression') {
+        const obj = rootName(c.object)
+        if (obj && NOT_VARS.has(obj)) node.arguments.forEach((a) => valueRoots(a, out, bound))
+        else valueRoots(c.object, out, bound)
+      } else node.arguments.forEach((a) => valueRoots(a, out, bound))
+      break
+    }
+    case 'ArrowFunctionExpression':
+    case 'FunctionExpression': {
+      const inner = new Set(bound)
+      for (const p of node.params) collectNames(p, inner)
+      valueRoots(node.body, out, inner)
+      break
+    }
+    case 'BlockStatement':
+      for (const s of node.body) if (s.type === 'ReturnStatement') valueRoots(s.argument, out, bound)
+      break
+    case 'Property':
+      valueRoots(node.value, out, bound)
+      break
+    case 'SpreadElement':
+      valueRoots(node.argument, out, bound)
+      break
+    default:
+      for (const c of children(node)) valueRoots(c, out, bound)
+  }
+  return out
+}
+
+/* 노드 하나가 직접 쓰는 이름. [{ name, decl }] */
+function writesOf(node) {
+  switch (node.type) {
+    case 'AssignmentExpression': {
+      const names = new Set()
+      if (node.left.type === 'MemberExpression') { const r = rootName(node.left); if (r) names.add(r) } else patternRoots(node.left, names)
+      return [...names].map((name) => ({ name, decl: false }))
+    }
+    case 'UpdateExpression': {
+      const r = rootName(node.argument)
+      return r ? [{ name: r, decl: false }] : []
+    }
+    case 'VariableDeclarator': {
+      const names = new Set()
+      collectNames(node.id, names)
+      return [...names].map((name) => ({ name, decl: true }))
+    }
+    case 'CallExpression': {
+      const c = node.callee
+      if (c.type === 'MemberExpression' && !c.computed && MUTATORS.has(c.property.name)) {
+        const r = rootName(c.object)
+        if (r) return [{ name: r, decl: false }]
+      }
+      return []
+    }
+    default:
+      return []
+  }
+}
+
+/* 대입 왼쪽 패턴의 뿌리 이름. [a[i], a[j]] = ... 는 a */
+function patternRoots(p, out) {
+  if (!p) return
+  if (p.type === 'Identifier') out.add(p.name)
+  else if (p.type === 'MemberExpression') { const r = rootName(p); if (r) out.add(r) }
+  else if (p.type === 'ArrayPattern') p.elements.forEach((e) => patternRoots(e, out))
+  else if (p.type === 'ObjectPattern') p.properties.forEach((q) => patternRoots(q.type === 'RestElement' ? q.argument : q.value, out))
+  else if (p.type === 'RestElement') patternRoots(p.argument, out)
+  else if (p.type === 'AssignmentPattern') patternRoots(p.left, out)
+}
+
+/* 노드 아래의 쓰기. 함수와 반복문 본문으로는 내려가지 않는다(분기 본문은 센다) */
+function collectWrites(node, out) {
+  for (const w of writesOf(node)) out.add(w.name)
+  for (const c of children(node)) {
+    if (FUNCTIONS.has(c.type)) continue
+    if (LOOPS.has(node.type) && c === node.body) continue
+    collectWrites(c, out)
+  }
+}
+
+/* 블록을 여는 문장의 머리에서 쓰는 이름 */
+function headWrites(owner) {
+  const out = new Set()
+  if (!owner) return out
+  if (FUNCTIONS.has(owner.type)) owner.params.forEach((p) => collectNames(p, out))
+  else if (owner.type === 'CatchClause') collectNames(owner.param, out)
+  else if (owner.type === 'ForStatement') {
+    if (owner.init) collectWrites(owner.init, out)
+    if (owner.update) collectWrites(owner.update, out)
+  } else if (owner.type === 'ForOfStatement' || owner.type === 'ForInStatement') collectWrites(owner.left, out)
+  return out
+}
+
+/* 풀이 코드를 파싱해 줄별 쓰기와 쓰기 목록을 만든다. recLines: 기록이 있는 줄 */
+function writeMap(source, recLines) {
+  const prog = parse(source, { ...PARSE_OPTS, locations: true })
+  // 줄 -> afterLine 이 그 줄일 때 "그 줄의 문장" 이 쓰는 이름
+  const atLine = new Map()
+  const addAt = (line, names) => {
+    if (!names.size) return
+    if (!atLine.has(line)) atLine.set(line, new Set())
+    for (const n of names) atLine.get(line).add(n)
+  }
+  // 줄 -> 그 줄에서 끝나는 문장 묶음의 첫 줄
+  const fromLine = new Map()
+  // 쓰기 목록: { name, decl, head, line(문장 끝 줄 = 기록을 둘 줄), loop: { start, end } | null }
+  const writes = []
+  const walk = (node, parent, stmtEnd, loop, head) => {
+    const list = node.type === 'Program' || node.type === 'BlockStatement' || node.type === 'StaticBlock'
+      ? node.body
+      : node.type === 'SwitchCase' ? node.consequent : null
+    if (node.type === 'BlockStatement' && node.loc.end.line > node.loc.start.line) addAt(node.loc.start.line, headWrites(parent))
+    for (const w of writesOf(node)) writes.push({ ...w, head, line: stmtEnd, loop })
+    // 직전 기록 뒤로 이어지는 문장들의 쓰기. 반복문을 만나면 새로 센다
+    let seg = new Set()
+    let segFrom = null
+    for (const c of children(node)) {
+      if (FUNCTIONS.has(c.type)) { walk(c, node, stmtEnd, null, false); continue }
+      let cEnd = stmtEnd, cLoop = loop, cHead = head
+      if (list && list.includes(c)) {
+        cEnd = c.loc.end.line
+        if (LOOPS.has(c.type)) { seg = new Set(); segFrom = null }
+        if (segFrom === null) segFrom = c.loc.start.line
+        collectWrites(c, seg)
+        addAt(cEnd, seg)
+        fromLine.set(cEnd, Math.min(fromLine.get(cEnd) ?? Infinity, segFrom))
+        if (recLines.has(cEnd)) { seg = new Set(); segFrom = null }
+        cHead = false
+      }
+      if (LOOPS.has(node.type)) {
+        if (c === node.body) { cLoop = { start: node.loc.start.line, end: node.loc.end.line }; cHead = false } else cHead = true
+      }
+      walk(c, node, cEnd, cLoop, cHead)
+    }
+  }
+  walk(prog, null, 0, null, false)
+  return { atLine, fromLine, writes }
+}
+
+/* 삽입 항목에서 기록 이름. 볼 대상이 아니면 null */
+function recordedNames(it, viewTypes) {
+  if (PLACEMENT_SKIP.has(it.method)) return null
+  const out = new Set()
+  if (it.method === 'rec') {
+    for (const p of it.args[0].properties) valueRoots(p.value, out)
+    return out
+  }
+  if (it.method === 'sync') { valueRoots(it.args[1], out); return out }
+  const type = viewTypes.get(strLit(it.args[0]))
+  const params = type ? paramsOf(type, it.method) : null
+  if (!params) return out
+  params.forEach((p, i) => { if (p.kind === 'val') valueRoots(it.args[i + 1], out) })
+  return out
+}
+
+function placementOf(source, items, plan, opts, kit) {
+  const warnings = []
+  const violations = []
+  let map
+  try { map = writeMap(source, new Set(items.map((it) => it.afterLine))) } catch { return { warnings, violations } }
+  const perCode = new Map()
+  const push = (list, r) => {
+    const n = perCode.get(r.code) || 0
+    if (n >= LIMITS.maxViolationsPerCode) return
+    perCode.set(r.code, n + 1)
+    list.push(r)
+  }
+
+  const planViews = Array.isArray(plan && plan.views) ? plan.views : []
+  const viewTypes = new Map()
+  for (const it of items) if (it.method === 'view') viewTypes.set(strLit(it.args[0]), strLit(it.args[1]))
+  // 뷰 id -> bind 변수(동사 기록이 그 변수를 기록한 것으로 친다)
+  const bindOf = new Map()
+  for (const v of planViews) if (v && typeof v.id === 'string' && typeof v.bind === 'string') bindOf.set(v.id, v.bind)
+  const binds = new Set(Array.isArray(opts && opts.binds) ? opts.binds.filter((b) => typeof b === 'string') : [...bindOf.values()])
+
+  // 기록마다 이름(값 뿌리)과 덮는 이름(값 뿌리 + 뷰의 bind)
+  const recs = items.map((it) => {
+    const names = recordedNames(it, viewTypes)
+    const covers = new Set(names || [])
+    // view 선언은 기록으로 치지 않는다. 선언 뒤 입력을 채우는 반복문이 첫 기록 앞 쓰기로 빠지게 한다
+    if (!kit && it.method !== 'view' && it.method !== 'rec' && it.args[0]) {
+      const b = bindOf.get(strLit(it.args[0]))
+      if (b) covers.add(b)
+    }
+    return { it, names, covers }
+  })
+  // 이름 -> 그 이름을 덮는 첫 기록의 줄
+  const firstRec = new Map()
+  for (const r of recs) for (const n of r.covers) if (!firstRec.has(n) || r.it.afterLine < firstRec.get(n)) firstRec.set(n, r.it.afterLine)
+  // 대상 쓰기: 선언·반복문 머리가 아니고, 첫 기록보다 앞이면 그 기록과 같은 반복문 안이어야 한다
+  const target = (w) => {
+    if (w.decl || w.head || !firstRec.has(w.name)) return false
+    const f = firstRec.get(w.name)
+    return w.line >= f || (w.loop && w.loop.start <= f && f < w.loop.end)
+  }
+  // 쓰기 뒤 같은 문장 묶음(직전 기록 이후 이어지는 문장)에 그 이름의 기록이 있으면 덮인 것
+  // 반복문 안의 쓰기는 같은 반복문 안의 기록만 덮는다
+  const coveredAt = (w) => recs.some((r) => {
+    const at = r.it.afterLine
+    return r.covers.has(w.name) && at >= w.line && (map.fromLine.get(at) ?? Infinity) <= w.line && (!w.loop || at < w.loop.end)
+  })
+
+  // 같은 줄의 기록(begin ... end 묶음 포함)은 함께 판정한다
+  const groups = new Map()
+  for (const r of recs) {
+    if (!r.names || !r.names.size || r.it.afterLine === 0) continue
+    if (!groups.has(r.it.afterLine)) groups.set(r.it.afterLine, [])
+    groups.get(r.it.afterLine).push(r)
+  }
+  for (const [line, group] of groups) {
+    const names = [...new Set(group.flatMap((r) => [...r.names]))]
+    const written = map.atLine.get(line)
+    if (written && names.some((n) => written.has(n))) continue
+    const first = group[0].it
+    push(warnings, { code: 'REC_NOT_AT_WRITE', message: `the statements ending on line ${line} do not write ${names.join(', ')}, which the record after line ${line} shows`, index: first.index, afterLine: line, name: names[0], writeLine: null })
+    // 후보는 그 기록 바로 앞 문장 묶음(닫힌 반복문 본문 포함) 안의 쓰기다
+    const from = map.fromLine.get(line) ?? line
+    for (const n of names) {
+      const w = map.writes.find((x) => x.name === n && x.line >= from && x.line < line && target(x) && !coveredAt(x))
+      if (!w) continue
+      const it = group.find((r) => r.names.has(n)).it
+      push(violations, { code: 'REC_MISPLACED', message: `__t.${it.method} after line ${line} records ${n}, but the statements ending on line ${line} do not write it. Line ${w.line} writes ${n} and has no record after it: record ${n} after line ${w.line}`, index: it.index, afterLine: line, name: n, writeLine: w.line })
+      break
+    }
+  }
+
+  const seen = new Set()
+  for (const w of map.writes) {
+    // 중괄호 없는 한 줄 본문의 쓰기는 반복문 안에 기록을 둘 자리가 없어 세지 않는다
+    if (!w.loop || w.line >= w.loop.end || !binds.has(w.name) || !target(w)) continue
+    const key = `${w.name}:${w.line}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    const covered = recs.some((r) => r.covers.has(w.name) && r.it.afterLine >= w.line && r.it.afterLine < w.loop.end && r.it.afterLine >= w.loop.start)
+    if (!covered) {
+      push(violations, { code: 'WRITE_UNRECORDED', message: `line ${w.line} changes ${w.name} inside the loop starting on line ${w.loop.start}, but no record of ${w.name} follows it in that loop, so those steps are not shown: record ${w.name} after line ${w.line}`, index: null, afterLine: null, name: w.name, writeLine: w.line })
+    }
+  }
+  return { warnings, violations }
+}
+
+/*
+ * 기록 위치 검사만 따로 돌린다. 형식·위치 위반이 있는 삽입은 건너뛴다.
+ * plan: { insertions, views?: [{ id, type, bind }] }, opts: { mode?: 'kit', binds?: [변수 이름] }(binds 를 주면 views 의 bind 대신 쓴다)
+ * 반환: { warnings, violations }. 풀이가 파싱되지 않으면 둘 다 빈 목록
+ */
+export function checkPlacement(source, plan = {}, opts = {}) {
+  const kit = opts && opts.mode === 'kit'
+  let info
+  try { info = analyzeSource(source) } catch { return { warnings: [], violations: [] } }
+  const items = []
+  ;(Array.isArray(plan.insertions) ? plan.insertions : []).forEach((ins, index) => {
+    const afterLine = ins && ins.afterLine
+    try {
+      const { text, method, args } = parseCall(ins && ins.call, kit ? 'kit' : undefined)
+      checkPosition(info, afterLine)
+      items.push({ afterLine, text, method, args, index })
+    } catch { /* 형식·위치 위반은 instrument 가 보고한다 */ }
+  })
+  return placementOf(source, items, plan, opts, kit)
 }
