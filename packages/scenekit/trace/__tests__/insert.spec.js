@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { instrument, observeCode } from '../insert.js'
+import { instrument, observeCode, checkPlacement } from '../insert.js'
 import { createTracer } from '../runtime.js'
 import { validateTrace } from '../schema.js'
 
@@ -199,6 +199,73 @@ describe('static check before running', () => {
 
   it('does not judge calls whose view id is not a string literal', () => {
     expect(codes([{ afterLine: 7, call: "__t.set(name, 0, 1)" }], [{ id: 'dp', type: 'array1d' }])).toEqual([])
+  })
+})
+
+describe('record placement', () => {
+  // 1-4 입력 읽기, 5-12 반복문 안 갱신
+  const SRC = [
+    'const a = [];',
+    'for (let i = 0; i < 3; i++) {',
+    '  a.push(i);',
+    '}',
+    'const dp = new Array(3).fill(0);',
+    'let best = 0;',
+    'for (let i = 0; i < 3; i++) {',
+    '  const v = a[i] + 1;',
+    '  dp[i] = v;',
+    '  if (dp[i] > best) {',
+    '    best = dp[i];',
+    '  }',
+    '}',
+    'console.log(best);',
+  ].join('\n')
+  const codesOf = (list) => list.map((v) => v.code)
+
+  it('accepts a record after the statements that write its value, a branch close and a begin-end group', () => {
+    const p = checkPlacement(SRC, { insertions: [
+      { afterLine: 1, call: '__t.rec({ a })' },
+      { afterLine: 9, call: '__t.rec({ dp })' },
+      { afterLine: 12, call: '__t.begin()' },
+      { afterLine: 12, call: '__t.rec({ i })' },
+      { afterLine: 12, call: '__t.rec({ best })' },
+      { afterLine: 12, call: '__t.end()' },
+    ] }, { mode: 'kit', binds: ['dp', 'best'] })
+    expect(p).toEqual({ warnings: [], violations: [] })
+  })
+
+  it('warns on a record after a loop and reports the unrecorded write inside it', () => {
+    const plan = { insertions: [{ afterLine: 5, call: '__t.rec({ dp })' }, { afterLine: 13, call: '__t.rec({ dp })' }] }
+    const p = checkPlacement(SRC, plan, { mode: 'kit', binds: ['dp'] })
+    expect(codesOf(p.warnings)).toEqual(['REC_NOT_AT_WRITE'])
+    expect(p.warnings[0]).toMatchObject({ afterLine: 13, name: 'dp', index: 1 })
+    expect(p.violations).toEqual([
+      expect.objectContaining({ code: 'REC_MISPLACED', index: 1, afterLine: 13, name: 'dp', writeLine: 9 }),
+      expect.objectContaining({ code: 'WRITE_UNRECORDED', index: null, afterLine: null, name: 'dp', writeLine: 9 }),
+    ])
+    // bind 가 없으면 WRITE_UNRECORDED 는 보지 않는다
+    expect(codesOf(checkPlacement(SRC, plan, { mode: 'kit' }).violations)).toEqual(['REC_MISPLACED'])
+  })
+
+  it('skips input reading before the first record and verbs calls covered by the view bind', () => {
+    const p = checkPlacement(SRC, { insertions: [
+      { afterLine: 5, call: "__t.view('dp', 'array1d', { size: 3 })" },
+      { afterLine: 5, call: "__t.sync('dp', dp)" },
+      { afterLine: 9, call: "__t.swap('dp', 0, i)" },
+    ], views: [{ id: 'dp', type: 'array1d', bind: 'dp' }] })
+    expect(p.violations).toEqual([])
+  })
+
+  it('comes back on instrument without blocking the code', () => {
+    const res = instrument(SRC, { insertions: [
+      { afterLine: 5, call: "__t.view('dp', 'array1d', { size: 3 })" },
+      { afterLine: 5, call: "__t.sync('dp', dp)" },
+      { afterLine: 13, call: "__t.sync('dp', dp)" },
+    ], views: [{ id: 'dp', type: 'array1d', bind: 'dp' }] })
+    expect(res.violations).toEqual([])
+    expect(res.code).toBeTypeOf('string')
+    expect(codesOf(res.placement.violations)).toEqual(['REC_MISPLACED', 'WRITE_UNRECORDED'])
+    expect(instrument('for (', { insertions: [] }).placement).toEqual({ warnings: [], violations: [] })
   })
 })
 
