@@ -186,6 +186,30 @@ describe('useAiPipeline with the fake server', () => {
     expect(stageBodies[0]).toMatchObject({ mode: 'repair', basedOn: { solution: 1, plan: 3, insertions: 4 } })
   }, 30000)
 
+  it('sends the cached solution and brute versions in basedOn when the cached solution fails gate B', async () => {
+    const http = createFakeAiHttp({ scenario: 'repair', delayMs: 0 })
+    const env = (ver, data) => [{ ver, data }]
+    const solveBodies = []
+    const wrapped = {
+      get: http.get,
+      async post(url, body) {
+        if (url === '/problems') {
+          const r = await http.post(url, body)
+          // 저장된 풀이는 무작위 입력에서 틀린다(게이트 B 의 stress 실패 뒤 requery)
+          const artifacts = { ir: env(1, DEMO.ir), solution: env(2, DEMO.buggy), brute: env(3, DEMO.brute) }
+          return { status: 200, data: { problemHash: r.data.problemHash, cache: 'partial', artifacts, jobId: null, runId: r.data.runId } }
+        }
+        if (url.endsWith('/stages/solve')) solveBodies.push(body)
+        return http.post(url, body)
+      },
+    }
+    const api = createAiApi({ http: wrapped })
+    const p = useAiPipeline({ api, runner: { run: fakeRun, dispose() {} }, pollMs: 0 })
+    await p.start(problem)
+    expect(solveBodies[0]).toMatchObject({ mode: 'requery', basedOn: { ir: 1, solution: 2, brute: 3 } })
+    expect(p.state.phase).toBe('done')
+  }, 30000)
+
   it('passes the last trace failure to the first instrument request after a downgrade', async () => {
     const http = createFakeAiHttp({ scenario: 'none', delayMs: 0 })
     const bodies = []

@@ -602,8 +602,9 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
         let r = await gateB(my, cand.solution, cand.brute, STRESS_CACHED, vers)
         // 반례 없이 대조 수만 모자라면 전체 개수로 한 번 더 대조한다
         if (r.stressBlocked || (!r.ok && r.failed === 'stress' && !r.counterexample)) r = await gateB(my, cand.solution, cand.brute, STRESS_FRESH, vers)
-        if (r.ok) { pair = cand; g = r; state.versions.solution = s.ver; state.versions.brute = brs[0].ver; break }
-        pair = cand; g = r
+        // 검사 결과와 관계없이 이 후보의 버전을 적는다. 실패하면 아래 수정 요청(requery, repair 등)의 basedOn 이 이 버전을 싣는다(없으면 서버가 409 STAGE_PREREQUISITE)
+        pair = cand; g = r; state.versions.solution = s.ver; state.versions.brute = brs[0].ver
+        if (r.ok) break
       }
     }
     if (!pair) {
