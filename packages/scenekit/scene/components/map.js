@@ -4,7 +4,7 @@
 // props: { title, rows: [{ key, value, tag, has }], src: { values } }
 
 import { fmt, TITLE_H } from '../text.js'
-import { asBindResult, need, srcOf, cellStyle, titleNodes, emptyNode, peakOf } from '../common.js'
+import { asBindResult, need, srcOf, cellStyle, titleNodes, voidNodes, sentinelText, peakOf } from '../common.js'
 
 const ROW = 24
 const COL_MIN = 140, COL_GAP = 12
@@ -66,7 +66,9 @@ export default {
     const out = titleNodes(props, box, env)
     const area = { x: box.x, y: box.y + TITLE_H, w: box.w, h: Math.max(0, box.h - TITLE_H) }
     const rows = props.rows
-    if (!rows.length) { if (area.h >= 20) out.push(emptyNode(area, env)); return out }
+    // 기록된 빈 표: 빈 틀
+    if (!rows.length) { out.push(...voidNodes(area, env)); return out }
+    const text = sentinelText(rows.map((r) => r.value), env.sentinel)
     const fit = Math.max(1, Math.floor((area.h - 16) / ROW))
     const cols = rows.length > fit ? Math.max(1, Math.min(Math.ceil(rows.length / fit), Math.floor((area.w + COL_GAP) / (COL_MIN + COL_GAP)))) : 1
     const shown = Math.min(rows.length, fit * cols)
@@ -80,7 +82,7 @@ export default {
       const k = keyStr(r.key)
       const style = cellStyle(r.tag)
       const kn = { key: env.key('key', k), kind: 'rect', x, y, w: kw - 1, h: ROW - 2, ...style, text: fmt(r.key), font: 'mono' }
-      const vn = { key: env.key('value', k), kind: 'rect', x: x + kw, y, w: w - kw, h: ROW - 2, ...style, text: r.has ? fmt(r.value) : '-', font: 'mono' }
+      const vn = { key: env.key('value', k), kind: 'rect', x: x + kw, y, w: w - kw, h: ROW - 2, ...style, text: r.has ? text(r.value) : '-', font: 'mono' }
       for (const n of [kn, vn]) {
         if (r.tag) n.tag = r.tag
         if (src) n.src = { ...src, at: r.key }

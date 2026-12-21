@@ -2,7 +2,7 @@
 // 옵션 값 중 경로인 것(marks 의 at/each/mask, pointers/markers 의 at, links 의 from/to, labels, ramp)은
 // read 로 값을 읽어 칸 색인으로 바꾼다. 범위 밖이거나 null 인 색인은 오류 없이 건너뛴다.
 
-import { fmt, TITLE_H, EMPTY_TEXT } from './text.js'
+import { fmt, TITLE_H, EMPTY_TEXT, VOID_TEXT, INF } from './text.js'
 
 export const COMMON_OPTIONS = {
   title: 'string',
@@ -140,6 +140,53 @@ export function sentinelFloor(values) {
   return null
 }
 
+/* 값 묶음(중첩 배열 포함)에서 수만 한 줄로 모은다 */
+export function numbersIn(values, out = []) {
+  if (typeof values === 'number') out.push(values)
+  else if (Array.isArray(values)) for (const v of values) numbersIn(v, out)
+  return out
+}
+
+/* 두 하한 중 작은 것. null 은 없는 것으로 본다 */
+export function lowerFloor(a, b) {
+  if (a === null || a === undefined) return b ?? null
+  if (b === null || b === undefined) return a
+  return Math.min(a, b)
+}
+
+// 무한대 기호로 바꿔 쓰는 보초 값의 조건: 하한이 SHOW_MIN 이상이고, 하한 이상인 서로 다른 절댓값이 SHOW_KINDS 개 이하다.
+// sentinelFloor 만으로는 [3, 500000] 같은 실제 값도 걸리므로 화면에 쓰는 글자는 더 좁게 잡는다(INF, INF + w 정도만)
+export const SHOW_MIN = 9e8, SHOW_KINDS = 2
+
+/* 수 목록에서 무한대 기호로 쓸 값의 절댓값 하한. 없으면 null */
+export function shownFloor(numbers) {
+  const floor = sentinelFloor(numbers)
+  if (floor === null || floor < SHOW_MIN) return null
+  const kinds = new Set(numbers.filter((v) => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) >= floor).map((v) => Math.abs(v)))
+  return kinds.size <= SHOW_KINDS ? floor : null
+}
+
+/* 고른 프레임들의 props 에서 values, labels 의 shownFloor 중 가장 작은 것. 값이 모두 보초 값인 프레임도 같은 하한으로 쓰게 한다 */
+export function sentinelOver(samples) {
+  let floor = null
+  for (const p of Array.isArray(samples) ? samples : []) {
+    if (!p) continue
+    floor = lowerFloor(floor, shownFloor(numbersIn(p.values)))
+    if (p.labels) floor = lowerFloor(floor, shownFloor(numbersIn(p.labels)))
+  }
+  return floor
+}
+
+/*
+ * 보초 값을 무한대 기호로 쓰는 값 표기 함수. values 는 지금 그리는 값 묶음, known 은 다른 프레임에서 이미 찾은 하한(env.sentinel)이다.
+ * 절댓값이 하한 이상인 수는 무한대 기호(음수면 앞에 -)로, 그 밖의 값은 fmt 로 쓴다. 하한이 없으면 fmt 그대로다
+ */
+export function sentinelText(values, known = null) {
+  const floor = lowerFloor(shownFloor(numbersIn(values)), typeof known === 'number' ? known : null)
+  if (floor === null) return fmt
+  return (v) => (typeof v === 'number' && Number.isFinite(v) && Math.abs(v) >= floor ? (v < 0 ? `-${INF}` : INF) : fmt(v))
+}
+
 /* 축척에 쓰는 값인지: 유한한 수이고 보초 값이 아니다 */
 function scaled(v, floor) {
   return typeof v === 'number' && Number.isFinite(v) && (floor === null || Math.abs(v) < floor)
@@ -193,10 +240,10 @@ export function allNumeric(values) {
   return seen
 }
 
-/* 칸 글자. chars 이면 정수 값을 그 코드 포인트의 글자로 */
-export function cellText(v, chars) {
+/* 칸 글자. chars 이면 정수 값을 그 코드 포인트의 글자로. text 는 값 표기 함수(기본 fmt, 보초 값을 바꿔 쓰려면 sentinelText 의 결과) */
+export function cellText(v, chars, text = fmt) {
   if (chars && typeof v === 'number' && Number.isInteger(v) && v >= 0 && v < 0x110000) return String.fromCodePoint(v)
-  return fmt(v)
+  return text(v)
 }
 
 /* 칸 하나의 채움, 외곽선, 점선 */
@@ -219,7 +266,20 @@ export function peakOf(samples, fallback, count) {
   return list.reduce((m, p) => Math.max(m, count(p) || 0), 0)
 }
 
-/* 값이 없을 때의 안내 글 노드 */
+/* 값이 아직 기록되지 않았을 때의 안내 글 노드. flow 'hint': 값이 들어오면 전환 없이 바로 사라진다(들어오는 내용과 겹쳐 보이지 않게) */
 export function emptyNode(area, env) {
-  return { key: env.key('empty', 0), kind: 'text', x: area.x, y: area.y + 10, text: EMPTY_TEXT, font: 'sans', size: 12, fill: 'muted' }
+  return { key: env.key('empty', 0), kind: 'text', x: area.x, y: area.y + 10, text: EMPTY_TEXT, font: 'sans', size: 12, fill: 'muted', flow: 'hint' }
+}
+
+// 빈 틀의 크기(px)
+export const VOID_W = 84, VOID_H = 28
+
+/*
+ * 기록된 값이 빈 구조일 때의 빈 틀: 점선 테두리 칸 하나와 그 안의 VOID_TEXT. 아직 기록되지 않은 값(emptyNode)과 구분된다.
+ * (x, y) 는 틀의 왼쪽 위다. 높이가 모자라면 그리지 않는다
+ */
+export function voidNodes(area, env, x = area.x, y = area.y) {
+  if (area.h < 12) return []
+  const h = Math.min(VOID_H, area.h), w = Math.min(VOID_W, Math.max(8, area.w))
+  return [{ key: env.key('void', 0), kind: 'rect', x, y, w, h, fill: 'bg', stroke: 'muted', dash: true, text: VOID_TEXT, font: 'sans', size: 11, flow: 'hint' }]
 }

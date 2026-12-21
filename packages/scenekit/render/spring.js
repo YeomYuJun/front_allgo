@@ -48,9 +48,25 @@ export function sameNode(a, b) {
   for (const k in b) {
     const x = a[k], y = b[k]
     if (x === y) continue
-    if (x && y && typeof x === 'object' && typeof y === 'object') { if (JSON.stringify(x) !== JSON.stringify(y)) return false; continue }
+    if (x && y && typeof x === 'object' && typeof y === 'object') { if (!sameValue(x, y)) return false; continue }
     return false
   }
+  return true
+}
+
+/* 배열과 객체를 내용으로 비교한다(장면 노드의 src, fill, points, lifts) */
+function sameValue(x, y) {
+  if (x === y) return true
+  if (!x || !y || typeof x !== 'object' || typeof y !== 'object') return false
+  if (Array.isArray(x) !== Array.isArray(y)) return false
+  if (Array.isArray(x)) {
+    if (x.length !== y.length) return false
+    for (let i = 0; i < x.length; i++) if (!sameValue(x[i], y[i])) return false
+    return true
+  }
+  const keys = Object.keys(x)
+  if (keys.length !== Object.keys(y).length) return false
+  for (const k of keys) if (!sameValue(x[k], y[k])) return false
   return true
 }
 
@@ -195,7 +211,8 @@ export function createSprings() {
     }
     // 판 위에서 옮겨 가는 속력만큼 떠오른다. 음의 방향으로 가는 노드는 덜 떠서 마주 지나는 칸과 겹치지 않는다
     const speed = Math.hypot(vx, vy)
-    const hopGoal = Math.min(HOP_MAX, speed * HOP_GAIN) * (vx + vy >= 0 ? 1 : HOP_BACK)
+    // 글자 노드는 떠오르지 않는다. 떠오른 글자는 무대가 화면 글자층으로 옮겨 그려 옮겨 가는 동안 글꼴이 바뀌어 보인다
+    const hopGoal = t.kind === 'text' ? 0 : Math.min(HOP_MAX, speed * HOP_GAIN) * (vx + vy >= 0 ? 1 : HOP_BACK)
     it.hop += (hopGoal - it.hop) * Math.min(1, dt * 18)
     if (it.hop > REST) busy = true
     else it.hop = 0
@@ -325,7 +342,8 @@ export function createSprings() {
       }
       for (const [key, it] of items) {
         if (seen.has(key)) continue
-        if (it.gone && it.opacity <= 0.02) items.delete(key)
+        // 안내 글과 빈 틀(flow 'hint')은 흐려지지 않고 바로 사라진다. 들어오는 내용과 겹쳐 보이지 않게 한다
+        if ((it.gone && it.opacity <= 0.02) || it.target.flow === 'hint') items.delete(key)
         else if (!it.gone) { it.gone = true; rouse(it) }
       }
       prevScene = scene

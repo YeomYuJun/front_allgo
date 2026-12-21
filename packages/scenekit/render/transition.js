@@ -127,7 +127,8 @@ export function blendScenes(prev, next, p, flashOn = true) {
     const o = (a.opacity ?? 1) * (1 - p)
     if (o > 0) out.push({ ...a, key, opacity: o, flash: 0 })
   }
-  for (const a of left) if (!moved.has(a.key)) fade(a, a.key)
+  // 안내 글과 빈 틀(flow 'hint')은 흐려지는 동안 그리지 않는다
+  for (const a of left) if (!moved.has(a.key) && a.flow !== 'hint') fade(a, a.key)
   for (const a of gone) fade(a, `${a.key}:gone`)
   return out
 }

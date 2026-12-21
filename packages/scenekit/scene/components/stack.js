@@ -3,14 +3,14 @@
 // props: { title, values, tags, src: { values } }
 
 import { fmt, TITLE_H } from '../text.js'
-import { BindError, asBindResult, need, resolveCommon, srcOf, cellStyle, titleNodes, peakOf } from '../common.js'
+import { BindError, asBindResult, need, resolveCommon, srcOf, cellStyle, titleNodes, voidNodes, sentinelText, peakOf } from '../common.js'
 
 const ROW = 26
 export const LIST_OPTIONS = { title: 'string', area: { enum: ['main', 'side'] }, marks: 'marks' }
 
-/* 원소 글자. 행(배열)은 '(1, 2)' 꼴 */
-export function itemText(v) {
-  return Array.isArray(v) ? `(${v.map(fmt).join(', ')})` : fmt(v)
+/* 원소 글자. 행(배열)은 '(1, 2)' 꼴. text 는 값 표기 함수(기본 fmt) */
+export function itemText(v, text = fmt) {
+  return Array.isArray(v) ? `(${v.map((x) => text(x)).join(', ')})` : text(v)
 }
 
 /*
@@ -58,7 +58,9 @@ export default {
     // 바닥 선. 스택이 비어도 자리와 쌓이는 방향이 보인다
     const w = Math.max(8, Math.min(area.w - 40, 180))
     if (area.h >= 20) out.push({ key: env.key('floor', 0), kind: 'line', x1: area.x, y1: area.y + area.h - 1, x2: area.x + w, y2: area.y + area.h - 1, stroke: 'muted', size: 1.5 })
-    if (!items.length) return out
+    // 기록된 빈 스택: 바닥 선 위에 빈 틀
+    if (!items.length) { out.push(...voidNodes(area, env, area.x, Math.max(area.y, area.y + area.h - 34))); return out }
+    const text = sentinelText(items, env.sentinel)
     const fit = Math.max(0, Math.floor((area.h - 18) / ROW))
     const shown = Math.min(items.length, fit)
     const hidden = items.length - shown
@@ -68,7 +70,7 @@ export default {
       const i = items.length - shown + s
       const y = bottom - (s + 1) * ROW
       const tag = props.tags[i]
-      const node = { key: env.key('cell', i), kind: 'rect', x: area.x, y: y + 1, w, h: ROW - 2, ...cellStyle(tag), text: itemText(items[i]), font: 'mono' }
+      const node = { key: env.key('cell', i), kind: 'rect', x: area.x, y: y + 1, w, h: ROW - 2, ...cellStyle(tag), text: itemText(items[i], text), font: 'mono' }
       if (tag) node.tag = tag
       if (src) node.src = { ...src, at: i }
       out.push(node)

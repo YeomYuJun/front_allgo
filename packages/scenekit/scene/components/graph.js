@@ -4,11 +4,12 @@
 // coords 옵션: 노드마다 [x, y] 또는 [x, y, z] 좌표(plane 의 점 형식). 있으면 배치 대신 그 좌표에 놓고(y 는 위쪽),
 // 세 번째 좌표가 있으면 노드를 공(ball)으로 그 높이에 띄운다. z 는 x, y 와 같은 축척이고 영역 짧은 변의 0.8 배를 넘지 않는다.
 // 값의 크기(height, 없으면 ramp)는 노드를 옮기지 않고 노드 둘레의 고리로 보인다. 값이 수가 아닌 노드는 고리가 없다.
-// 배치는 traceViews/graph.js 와 같다: 12개 이하는 원형, 그보다 많으면 첫 노드부터의 BFS 깊이별 세로 열.
+// 배치: 갈라지는 노드가 있는 트리 모양(이어져 있고 순환이 없음)이면 트리 배치(treeParents), 아니면 12개 이하는 원형, 그보다 많으면 첫 노드부터의 BFS 깊이별 세로 열.
 
 import { fmt, TITLE_H } from '../text.js'
 import { keyOf } from '../../trace/state.js'
-import { COMMON_OPTIONS, DEPTH_OPTIONS, BindError, asBindResult, need, resolveCommon, resolveHeight, heightsOf, srcOf, titleNodes, emptyNode, refsAt, refsReader } from '../common.js'
+import { COMMON_OPTIONS, DEPTH_OPTIONS, BindError, asBindResult, need, resolveCommon, resolveHeight, heightsOf, srcOf, titleNodes, voidNodes, sentinelText, refsAt, refsReader } from '../common.js'
+import { layoutTree } from '../layoutRules.js'
 import { toPoints, toDepths } from './plane.js'
 
 const { title, area, marks, markers, ramp } = COMMON_OPTIONS
@@ -106,9 +107,38 @@ export function edgeList(n, { edges, adj }, directed) {
   return out
 }
 
-/* 정규화 좌표. ids 순서의 노드와 u, v 가 ids 색인인 간선으로 계산한다. 반환 { pos: { [id]: { x, y } } } */
-export function layoutGraph(ids, edges) {
+/*
+ * 간선이 트리 모양이면 노드마다의 부모 색인 목록(루트는 -1), 아니면 null.
+ * 트리 모양: 노드 3개 이상, 같은 쌍과 자기 간선을 뺀 간선 수가 n - 1, 모두 이어져 있고, 이웃이 셋 이상인 노드가 있다(한 줄로 이어진 사슬은 뺀다).
+ * 루트는 방향 그래프에서 들어오는 간선이 없는 노드가 하나면 그 노드, 아니면 0번이다
+ */
+export function treeParents(n, edges, directed = false) {
+  if (n < 3) return null
+  const adj = Array.from({ length: n }, () => [])
+  const indeg = new Array(n).fill(0)
+  const seen = new Set()
+  for (const e of edges) {
+    if (e.u === e.v) continue
+    const k = `${Math.min(e.u, e.v)}|${Math.max(e.u, e.v)}`
+    if (seen.has(k)) return null
+    seen.add(k)
+    adj[e.u].push(e.v); adj[e.v].push(e.u); indeg[e.v]++
+  }
+  if (seen.size !== n - 1 || !adj.some((l) => l.length >= 3)) return null
+  const sources = directed ? indeg.map((d, i) => (d === 0 ? i : -1)).filter((i) => i >= 0) : []
+  const root = sources.length === 1 ? sources[0] : 0
+  const parents = new Array(n).fill(-2)
+  parents[root] = -1
+  const q = [root]
+  while (q.length) { const k = q.shift(); for (const nb of adj[k]) if (parents[nb] === -2) { parents[nb] = k; q.push(nb) } }
+  return parents.includes(-2) ? null : parents
+}
+
+/* 정규화 좌표. ids 순서의 노드와 u, v 가 ids 색인인 간선으로 계산한다. 반환 { pos: { [id]: { x, y } }, tree(트리 배치이면 true) } */
+export function layoutGraph(ids, edges, directed = false) {
   const n = ids.length
+  const tree = treeParents(n, edges, directed)
+  if (tree) return { pos: layoutTree(ids, tree).pos, tree: true }
   const pos = {}
   if (n <= 12) {
     ids.forEach((id, i) => {
@@ -213,15 +243,26 @@ export default {
     })
   },
 
-  // 기존 graph 뷰: 노드 안은 label(없으면 id), 노드 옆은 relax 로 적힌 거리. tag 는 지정 tag, 현재 노드 active, 방문 done
-  fromLegacy(decl, state) {
+  // 기존 graph 뷰: 노드 안은 label(없으면 id), 노드 옆은 relax 로 적힌 거리. tag 는 지정 tag, 현재 노드 active, 방문 done.
+  // relax(from, to) 는 상태의 current 를 to 로 옮기지만 to 는 갱신된 이웃이다. 그래서 current 가 방문(visit)한 노드일 때만 현재로 그린다.
+  // 이 프레임(recent.ops)에 relax 가 있으면 from 이 현재, to 는 compare, 간선 from-to 는 active 다
+  fromLegacy(decl, state, recent) {
     const keys = [...state.nodes.keys()]
     const at = new Map(keys.map((k, i) => [k, i]))
+    const relaxed = new Map()
+    for (const f of (recent && recent.ops) || []) {
+      if (f && f.op === 'graph.relax' && f.args && f.args.v === decl.id) relaxed.set(keyOf(f.args.to), keyOf(f.args.from))
+    }
+    const froms = new Set(relaxed.values())
     const cur = state.current === null ? null : keyOf(state.current)
+    const visitedCur = cur !== null && state.visited.has(cur) ? cur : null
     const edges = []
     for (const e of state.edges.values()) {
       const u = at.get(keyOf(e.u)), v = at.get(keyOf(e.v))
-      if (u !== undefined && v !== undefined) edges.push({ u, v, w: e.w, tag: e.tag })
+      if (u === undefined || v === undefined) continue
+      const ku = keyOf(e.u), kv = keyOf(e.v)
+      const hot = relaxed.get(kv) === ku || (!decl.directed && relaxed.get(ku) === kv)
+      edges.push({ u, v, w: e.w, tag: e.tag || (hot ? 'active' : null) })
     }
     return {
       title: decl.title || decl.id,
@@ -229,24 +270,40 @@ export default {
       values: keys.map((k) => { const nd = state.nodes.get(k); return nd.label !== null ? nd.label : nd.id }),
       labels: keys.map((k) => (state.dist.has(k) ? state.dist.get(k) : null)),
       edges, directed: !!decl.directed,
-      tags: keys.map((k) => state.nodes.get(k).tag || (k === cur ? 'active' : state.visited.has(k) ? 'done' : null)),
+      tags: keys.map((k) => state.nodes.get(k).tag || (froms.has(k) || (!froms.size && k === visitedCur) ? 'active' : relaxed.has(k) ? 'compare' : state.visited.has(k) ? 'done' : null)),
       markers: [], ramp: null, heights: null,
       src: { values: { view: decl.id }, labels: { view: decl.id }, edges: { view: decl.id }, ramp: null },
     }
   },
 
-  layout(props) { return layoutGraph(props.ids, props.edges) },
+  layout(props) { return layoutGraph(props.ids, props.edges, props.directed) },
 
   build(props, box, env) {
     const out = titleNodes(props, box, env)
     const area = { x: box.x, y: box.y + TITLE_H, w: box.w, h: Math.max(0, box.h - TITLE_H) }
     const n = props.ids.length
-    if (!n) { if (area.h >= 20) out.push(emptyNode(area, env)); return out }
+    // 기록된 빈 그래프: 빈 틀
+    if (!n) { out.push(...voidNodes(area, env)); return out }
+    const valueText = sentinelText(props.values, env.sentinel), labelText = sentinelText(props.labels || [], env.sentinel)
     const fixed = env.layout && env.layout.pos
-    const own = fixed && props.ids.every((id) => fixed[id]) ? null : layoutGraph(props.ids, props.edges).pos
+    const ownLayout = fixed && props.ids.every((id) => fixed[id]) ? null : layoutGraph(props.ids, props.edges, props.directed)
+    const own = ownLayout ? ownLayout.pos : null
+    // 트리 배치에서는 간선이 노드 위아래로만 나가므로 노드 옆 글자를 노드 왼쪽에 둔다(위에 두면 부모에서 내려오는 간선이 지나간다)
+    const treeLaid = !props.coords && (ownLayout ? !!ownLayout.tree : !!(env.layout && env.layout.tree))
     const posOf = (i) => (own ? own[props.ids[i]] : fixed[props.ids[i]])
     const total = fixed ? Math.max(n, Object.keys(fixed).length) : n
-    const r = Math.max(4, Math.min(18, Math.min(area.w, area.h) / (2 * Math.sqrt(total) + 2)))
+    let r = Math.max(4, Math.min(18, Math.min(area.w, area.h) / (2 * Math.sqrt(total) + 2)))
+    // 고정 배치에서 가장 가까운 두 노드의 간격에 원과 옆 글자(11px)가 들어가게 반지름을 줄인다. 노드가 많으면(400 초과) 보지 않는다
+    const layoutPos = fixed && props.ids.every((id) => fixed[id]) ? fixed : null
+    if (layoutPos && !props.coords && n <= 400) {
+      const iw = Math.max(0, area.w - 2 * (r + 14)), ih = Math.max(0, area.h - 2 * (r + 14))
+      let near = Infinity
+      for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
+        const a = layoutPos[props.ids[i]], b = layoutPos[props.ids[j]]
+        near = Math.min(near, Math.hypot((a.x - b.x) * iw, (a.y - b.y) * ih))
+      }
+      if (Number.isFinite(near)) r = Math.max(4, Math.min(r, (near - 14) / 2))
+    }
     const pad = r + 14
     const cf = props.coords ? coordFrame(props.coords, area, pad) : null
     const at = (i) => {
@@ -261,6 +318,13 @@ export default {
     // 공에 붙는 글자는 판 위 자리는 평면과 같고 높이는 공 꼭대기(높이 + r)다
     const up = (node, i) => { if (deep) { node.lift = liftOf(i) + r; node.billboard = true } return node }
     const rings = !deep && props.rings ? props.rings : null
+    // 노드 i 의 위쪽 이웃 중 왼쪽에 있는 것이 있는지(트리 배치의 옆 글자 자리를 고른다)
+    const fromLeft = (i, cx, cy) => props.edges.some((e) => {
+      const j = e.u === i ? e.v : e.v === i ? e.u : -1
+      if (j < 0) return false
+      const [px, py] = at(j)
+      return py < cy - 1 && px < cx - 1
+    })
 
     props.edges.forEach((e) => {
       const [ax, ay] = at(e.u), [bx, by] = at(e.v)
@@ -290,7 +354,7 @@ export default {
       const [cx, cy] = at(i)
       const tag = props.tags ? props.tags[i] : null
       const id = props.ids[i]
-      const node = { key: env.key('node', id), kind: deep ? 'ball' : 'circle', cx, cy, r, ...circleStyle(tag, props.ramp ? props.ramp[i] : null), text: fmt(props.values[i]), font: 'mono', z: 2 }
+      const node = { key: env.key('node', id), kind: deep ? 'ball' : 'circle', cx, cy, r, ...circleStyle(tag, props.ramp ? props.ramp[i] : null), text: valueText(props.values[i]), font: 'mono', z: 2 }
       if (tag) node.tag = tag
       if (src.values) node.src = { ...src.values, at: i }
       if (deep) node.lift = liftOf(i)
@@ -302,9 +366,14 @@ export default {
         out.push({ key: env.key('ring', id), kind: 'path', points: arcPoints(cx, cy, rr, 1), closed: true, stroke: 'muted', size: 1.5, opacity: 0.45, z: 1 })
         if (ring > 0.01) out.push({ key: env.key('ringv', id), kind: 'path', points: arcPoints(cx, cy, rr, ring), stroke: 'accent', size: 2.5, z: 1 })
       }
-      const lab = props.labels ? fmt(props.labels[i]) : ''
+      const lab = props.labels ? labelText(props.labels[i]) : ''
       if (lab) {
-        const t = { key: env.key('label', id), kind: 'text', x: cx, y: cy - r - (ring !== null ? 13 : 8), text: lab, font: 'mono', size: 11, align: 'center', fill: 'muted', z: 3 }
+        // 트리 배치: 부모(위쪽 이웃)가 왼쪽 위에 있으면 간선이 왼쪽에서 들어오므로 오른쪽에, 아니면 왼쪽에 쓴다
+        const right = treeLaid && fromLeft(i, cx, cy)
+        const side = r + (ring !== null ? RING_GAP + 4 : 4)
+        const t = treeLaid
+          ? { key: env.key('label', id), kind: 'text', x: right ? cx + side : cx - side, y: cy, text: lab, font: 'mono', size: 11, align: right ? 'left' : 'right', fill: 'muted', z: 3 }
+          : { key: env.key('label', id), kind: 'text', x: cx, y: cy - r - (ring !== null ? 13 : 8), text: lab, font: 'mono', size: 11, align: 'center', fill: 'muted', z: 3 }
         if (src.labels) t.src = { ...src.labels, at: i }
         out.push(up(t, i))
       }

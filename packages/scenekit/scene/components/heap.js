@@ -1,8 +1,8 @@
 // heap: 위에 배열, 아래에 같은 원소의 완전 이진 트리. list 는 힙 순서이고 길이가 크기다. 기존 뷰 heap 에 대응한다.
 // props: { title, values, tags, src: { values } }
 
-import { fmt, TITLE_H } from '../text.js'
-import { asBindResult, cellStyle, titleNodes, emptyNode } from '../common.js'
+import { TITLE_H } from '../text.js'
+import { asBindResult, cellStyle, titleNodes, voidNodes, sentinelText } from '../common.js'
 import { LIST_OPTIONS, listProps } from './stack.js'
 
 export default {
@@ -34,7 +34,9 @@ export default {
     const area = { x: box.x, y: box.y + TITLE_H, w: box.w, h: Math.max(0, box.h - TITLE_H) }
     const vals = props.values
     const n = vals.length
-    if (!n) { if (area.h >= 20) out.push(emptyNode(area, env)); return out }
+    // 기록된 빈 힙: 빈 틀
+    if (!n) { out.push(...voidNodes(area, env)); return out }
+    const text = sentinelText(vals, env.sentinel)
     const src = props.src.values
     const withSrc = (node, i) => { if (src) node.src = { ...src, at: i }; const t = props.tags[i]; if (t) node.tag = t; return node }
 
@@ -42,7 +44,7 @@ export default {
     const ah = Math.max(4, Math.min(28, cw))
     const x0 = area.x + (area.w - cw * n) / 2
     for (let i = 0; i < n; i++) {
-      out.push(withSrc({ key: env.key('cell', i), kind: 'rect', x: x0 + i * cw, y: area.y + 14, w: cw - (cw >= 6 ? 1 : 0), h: ah, ...cellStyle(props.tags[i]), text: fmt(vals[i]), font: 'mono' }, i))
+      out.push(withSrc({ key: env.key('cell', i), kind: 'rect', x: x0 + i * cw, y: area.y + 14, w: cw - (cw >= 6 ? 1 : 0), h: ah, ...cellStyle(props.tags[i]), text: text(vals[i]), font: 'mono' }, i))
       if (cw >= 18) out.push({ key: env.key('idx', i), kind: 'text', x: x0 + (i + 0.5) * cw, y: area.y + 6, text: String(i), size: 11, align: 'center', fill: 'muted' })
     }
 
@@ -62,7 +64,7 @@ export default {
     }
     for (let i = 0; i < n; i++) {
       const p = at(i)
-      out.push(withSrc({ key: env.key('node', i), kind: 'circle', cx: p.x, cy: p.y, r, ...cellStyle(props.tags[i]), text: fmt(vals[i]), font: 'mono', z: 1 }, i))
+      out.push(withSrc({ key: env.key('node', i), kind: 'circle', cx: p.x, cy: p.y, r, ...cellStyle(props.tags[i]), text: text(vals[i]), font: 'mono', z: 1 }, i))
     }
     return out
   },
