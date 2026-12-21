@@ -7,6 +7,7 @@ import { runTraceGate, tracerPrelude, observeSamples, repairDetail, failureCodeO
 import { validateTrace, FATAL_CODES } from '@allgomath/scenekit/trace/schema.js'
 import { runTranslationGate } from '../lib/gates/translationGate.js'
 import { runKitGate } from '../lib/gates/kitGate.js'
+import { resolveReplayGates } from '../lib/gates/replayChecks.js'
 import { splitNotShown, kitGrade } from '../lib/evalClassify.js'
 import { runMistakeGate } from '../lib/gates/mistakeGate.js'
 import { attachCustomScenes } from '@allgomath/scenekit/scene/custom.js'
@@ -167,6 +168,12 @@ function traceFailure(g, max) {
   return failureOf(g.failed, { detail: repairDetail(g.repair, max) }, max)
 }
 
+/* 재생 품질 점검만 실패한 게이트 결과를 통과로 받아들인 사본. 실패한 점검은 checks 에 남고 warnings 에 replay-quality 로 적는다 */
+export function softAccepted(g) {
+  const failed = (g.checks || []).filter((c) => !c.ok).map((c) => c.check)
+  return { ...g, ok: true, failed: null, repair: null, soft: false, warnings: [...(g.warnings || []), { kind: 'replay-quality', checks: failed }] }
+}
+
 // 게이트 B 결과에서 산출물마다 붙일 검사(게이트 검사 이름). 통과한 검사는 풀이에, 구문·무작위 대조 통과는 완전탐색에도 붙인다.
 // 실패한 검사는 원인 쪽(who)에만 붙이고, 반례 없는 무작위 대조 실패(생성기 실패, 대조 수 부족)는 어느 쪽에도 붙이지 않는다
 export function gateBChecks(g) {
@@ -291,7 +298,9 @@ export const BUSY_TOTAL_MS = 120000
 // scene: 키트 경로 설정(SCENES). null 이면 resolveScene 의 규칙으로 정한다
 // mistake: 틀린 변형 설정(MISTAKES). null 이면 resolveMistake 의 규칙으로 정한다
 // recent: 접수한 문제를 적어 두는 저장소 { put, update }(lib/recentProblems.js). null 이면 적지 않는다
-export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, activeWaitMs = null, busyWaitMs = null, scene = null, mistake = null, recent = null } = {}) {
+// replayGates: 게이트 C·키트 게이트에서 켤 재생 품질 점검(off, all, 쉼표 목록 answer,dead,stale,place, 또는 배열).
+//   null 이면 하네스 덮어쓰기, 개발 서버 주소의 ?gates=, VITE_AI_REPLAY_GATES 순(lib/gates/replayChecks.js 의 resolveReplayGates). 기본은 끔
+export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, activeWaitMs = null, busyWaitMs = null, scene = null, mistake = null, recent = null, replayGates = null } = {}) {
   const sceneMode = resolveScene({
     explicit: scene,
     search: typeof location !== 'undefined' ? location.search : '',
@@ -302,6 +311,12 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
     explicit: mistake,
     search: typeof location !== 'undefined' ? location.search : '',
     envValue: import.meta.env.VITE_AI_MISTAKE || null,
+    dev: !!import.meta.env.DEV,
+  })
+  const replayOn = resolveReplayGates({
+    explicit: replayGates,
+    search: typeof location !== 'undefined' ? location.search : '',
+    envValue: import.meta.env.VITE_AI_REPLAY_GATES || null,
     dev: !!import.meta.env.DEV,
   })
   const state = reactive(initial())
@@ -837,11 +852,21 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
     let attempt = 0
     let escalated = false
     let replanned = false
+    // 재생 품질 점검만 실패한 마지막 결과 { g, ins, ver }. 수정 한도를 다 쓰거나 수정본이 다른 검사에서 실패하면 이것을 받아들인다
+    let keep = null
+    const accept = (g, i) => {
+      state.gates.C = g
+      state.envelopes = g.envelopes
+      state.notes = Array.isArray(i.notes) ? i.notes : []
+      state.insertions = Array.isArray(i.insertions) ? i.insertions : []
+      state.unverifiedViews = g.unverifiedViews
+      for (const w of g.warnings) state.warnings.push(w)
+    }
     for (;;) {
       setActivity('풀이를 실행해 과정을 기록하고 있습니다')
       const g = await runTraceGate({
         solutionCode: code, plan: state.plan, insertions: ins, examples: state.problem.samples, run: runFor(my),
-        seed: `${state.hash}:C`,
+        seed: `${state.hash}:C`, replayChecks: replayOn,
         onProgress: (p) => { if (my === gen) setActivity('풀이를 실행해 과정을 기록하고 있습니다', { done: p.done, total: p.total }) },
       })
       check(my)
@@ -849,14 +874,25 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
       report('C', g.checks, { attempt, grade: state.grade, code: fc && fc.code, viewType: fc && viewTypeOf(fc.view) })
       state.gates.C = g
       if (g.ok) {
-        state.envelopes = g.envelopes
-        state.notes = Array.isArray(ins.notes) ? ins.notes : []
-        state.insertions = Array.isArray(ins.insertions) ? ins.insertions : []
-        state.unverifiedViews = g.unverifiedViews
-        for (const w of g.warnings) state.warnings.push(w)
+        accept(g, ins)
         return true
       }
       const withFailure = (mode) => [{ mode, failure: traceFailure(g, DETAIL_MAX), ...t }, { mode, failure: traceFailure(g, LEGACY_DETAIL_MAX), ...t }]
+      // 재생 품질 점검의 실패는 수정 요청만 쓴다(escalate, 계획 다시 세우기, 키트 경로로 넘어가지 않는다)
+      if (g.soft) keep = { g, ins, ver: state.versions.insertions }
+      if (keep) {
+        if (g.soft && state.repairs.instrument < MAX_REPAIRS) {
+          state.repairs.instrument++
+          attempt++
+          setActivity('재생 화면에 빠진 부분을 채우도록 기록하는 코드를 고치고 있습니다')
+          const next = await unlessLimited(() => stageCompat(my, 'instrument', ...withFailure('repair')))
+          if (next) { ins = next; continue }
+        }
+        if (keep.ver == null) delete state.versions.insertions
+        else state.versions.insertions = keep.ver
+        accept(softAccepted(keep.g), keep.ins)
+        return true
+      }
       let limited = false
       if (state.repairs.instrument < MAX_REPAIRS) {
         state.repairs.instrument++
@@ -981,18 +1017,34 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
     let attempt = 0
     let repairs = 0
     let escalated = false
+    // 재생 품질 점검만 실패한 마지막 결과 { g, comp, ver }(trace 와 같은 규칙)
+    let keep = null
     while (env) {
       const comp = env.data
       setActivity('풀이를 실행해 과정을 기록하고 있습니다')
       const g = await runKitGate({
         solutionCode: code, plan: state.plan, composition: comp, required: Array.isArray(env.required) ? env.required : [],
-        examples: state.problem.samples, run: runFor(my), ir: state.ir, seed: `${state.hash}:C`,
+        examples: state.problem.samples, run: runFor(my), ir: state.ir, seed: `${state.hash}:C`, replayChecks: replayOn,
         onProgress: (p) => { if (my === gen) setActivity('풀이를 실행해 과정을 기록하고 있습니다', { done: p.done, total: p.total }) },
       })
       check(my)
       reportKit(g, comp, attempt)
       if (g.ok) { applyKit(g, comp, code); return true }
       const failure = traceFailure(g, DETAIL_MAX)
+      if (g.soft) keep = { g, comp, ver: state.versions.composition }
+      if (keep) {
+        if (g.soft && repairs < MAX_REPAIRS) {
+          repairs++
+          attempt++
+          setActivity('재생 화면에 빠진 부분을 채우도록 값 기록과 구성을 고치고 있습니다')
+          env = await kitStage(my, { mode: 'repair', failure, ...t })
+          if (env) continue
+        }
+        if (keep.ver == null) delete state.versions.composition
+        else state.versions.composition = keep.ver
+        applyKit(softAccepted(keep.g), keep.comp, code)
+        return true
+      }
       if (repairs < MAX_REPAIRS) {
         repairs++
         attempt++

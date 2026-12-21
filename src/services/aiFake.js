@@ -309,8 +309,13 @@ export function createFakeAiHttp({ scenario = 'ok', delayMs = 900, legacy = fals
         (scenario === 'trace' && mode !== 'repair') ||
         (scenario === 'escalate' && mode !== 'escalate') ||
         (scenario === 'revise' && !revised)
+      // 재생 품질 점검용: 반복 전에 한 번만 찍은 포인터 i 는 변수 i 가 바뀌어도 0 에 남는다(포인터 잔류).
+      // stale 은 수정해도 그대로, stalefix 는 수정본이 정상, stalebad 는 수정본이 뷰 일치 검사에 걸린다
+      const stale = { insertions: [...DEMO.insertions.insertions, { afterLine: 6, call: "__t.pointer('dp', 'i', 0)" }], notes: [] }
+      const useStale = scenario === 'stale' || (scenario === 'stalefix' && mode !== 'repair') || (scenario === 'stalebad' && mode !== 'repair')
       const task = mode === 'repair' ? 'instrumentRepair' : mode === 'escalate' ? 'instrumentEscalate' : 'instrument'
-      return enqueue([{ stage, task, artifactStage: 'insertions', data: useBad ? bad : DEMO.insertions, forStage: body.target || 'solution' }])
+      const data = useBad || (scenario === 'stalebad' && mode === 'repair') ? bad : useStale ? stale : DEMO.insertions
+      return enqueue([{ stage, task, artifactStage: 'insertions', data, forStage: body.target || 'solution' }])
     }
     if (stage === 'translate') return enqueue([{ stage, task: 'translatePython', artifactStage: 'translation-python', data: DEMO.translation }])
     // 틀린 변형: nomistake 는 풀이를 바꾸지 않은 변형(반례 없음), 그 밖에는 긴 입력에서만 틀리는 BUGGY

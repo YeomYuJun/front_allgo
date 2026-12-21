@@ -11,6 +11,7 @@ import { instrument, observeCode } from '@allgomath/scenekit/trace/insert.js'
 import { validateTrace, LIMITS, FATAL_CODES } from '@allgomath/scenekit/trace/schema.js'
 import { OBSERVE_LIMITS } from '@allgomath/scenekit/trace/observe.js'
 import { EXAMPLE_TIMEOUT_MS } from './solutionGate.js'
+import { runReplayChecks } from './replayChecks.js'
 
 export const TARGET_FRAMES = 1500
 // 수정 요청에 붙이는 위반 수
@@ -95,10 +96,12 @@ export function clip(s, n = 2000) { return typeof s === 'string' && s.length > n
  * 결과: { ok, failed, checks, warnings, envelopes, code, unverifiedViews, repair, excluded }
  * envelopes 의 meta.sample 이 예제 번호다(빠진 예제가 있으면 배열 위치와 다르다).
  * repair 는 삽입 목록 수정 요청에 붙일 위반 목록이다. excluded 는 프레임이 없거나 규모 한도, 뷰 선언 크기 한도를 넘어 뺀 예제 번호다.
+ * replayChecks: 켤 재생 품질 점검(replayChecks.js 의 REPLAY_CHECK_NAMES 부분 배열). 다른 검사가 모두 통과한 뒤에만 돈다.
+ * 그 점검만 실패하면 결과의 soft 가 참이고 envelopes 는 채워져 있다(수정 한도를 다 쓰면 그대로 받아들일 수 있다).
  */
 export async function runTraceGate({
   solutionCode, plan, insertions, examples, run,
-  seed = 'gateC', maxFrames = LIMITS.maxFrames, onProgress = () => {},
+  seed = 'gateC', maxFrames = LIMITS.maxFrames, onProgress = () => {}, replayChecks = [],
 }) {
   const checks = []
   const warnings = []
@@ -108,9 +111,9 @@ export async function runTraceGate({
   // 예제 번호별로 기록된 뷰 id(coverage 를 예제 전체로 판정할 때 쓴다)
   const seenBy = new Map()
   let code = null
-  const result = (failed, repair) => ({
+  const result = (failed, repair, soft = false) => ({
     ok: !failed, failed: failed || null, checks, warnings, envelopes, code,
-    unverifiedViews: [...unverified], repair: repair || null, excluded,
+    unverifiedViews: [...unverified], repair: repair || null, excluded, soft,
   })
   const fail = (check, detail) => { checks.push({ check, ok: false, detail }); return result(check, { check, detail }) }
   const pass = (check, detail = null) => checks.push({ check, ok: true, detail })
@@ -119,7 +122,7 @@ export async function runTraceGate({
   const verify = views.filter((v) => v.bind && v.bindScope === 'top').map((v) => ({ id: v.id, bind: v.bind }))
   const ins = instrument(solutionCode, {
     insertions: insertions && insertions.insertions, notes: insertions && insertions.notes, verify,
-    views: views.map((v) => ({ id: v.id, type: v.type })),
+    views: views.map((v) => ({ id: v.id, type: v.type, bind: v.bind })),
   })
   if (ins.violations.length) {
     const checkOf = (v) => INSERT_CHECK[v.code] || 'position'
@@ -208,7 +211,19 @@ export async function runTraceGate({
   pass('coverage')
   pass('viewMatch', { unverified: [...unverified] })
   pass('determinism')
-  return result(null)
+  return replayResult(result, checks, runReplayChecks({
+    checks: replayChecks, code: solutionCode, insertions: insertions && insertions.insertions, envelopes, examples,
+    focusSample: plan && Number.isInteger(plan.focusSample) ? plan.focusSample : null,
+    placement: ins.placement ? ins.placement.violations : null,
+  }))
+}
+
+/* 재생 품질 점검 결과를 게이트 결과로. 위반이 있으면 첫 실패 검사로 soft 실패, 없으면 통과 */
+export function replayResult(result, checks, q) {
+  checks.push(...q.checks)
+  if (!q.violations.length) return result(null)
+  const first = q.checks.find((c) => !c.ok).check
+  return result(first, { check: first, detail: q.violations }, true)
 }
 
 /* 실패한 게이트 C 결과의 첫 위반 코드와 그 뷰 id(신호의 code, viewType 용). 없으면 null */

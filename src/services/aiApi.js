@@ -21,6 +21,7 @@ const SIGNAL_CHECK = {
     frameCount: 'frameCount', recordSchema: 'recordSchema', coverage: 'coverage', viewMatch: 'viewMatch',
     determinism: 'determinism',
     sceneForm: 'sceneForm', sceneBind: 'sceneBind', sceneRole: 'sceneRole', sceneMoves: 'sceneMoves', customBuild: 'customBuild',
+    answerShown: 'answerShown', deadRecord: 'deadRecord', stalePointer: 'stalePointer', recordPlacement: 'recordPlacement',
   },
   D: { examples: 'translationMatch', stress: 'translationMatch', max: 'translationMatch', compare: 'translationMatch', runtime: 'translationMatch' },
 }
@@ -56,6 +57,8 @@ export const VIEW_TYPE_NAMES = ['array1d', 'array2d', 'graph', 'tree', 'stack', 
 const GRADES = ['FULL', 'PARTIAL', 'NONE']
 // signals 의 선택 필드. 이 필드를 모르는 서버에는 빼고 다시 보낸다
 const SIGNAL_EXTRA_KEYS = ['code', 'viewType', 'attempt', 'grade', 'stage', 'ver']
+// 재생 품질 점검의 검사 이름. 이 이름을 모르는 서버에는 그 항목을 빼고 다시 보낸다
+const REPLAY_SIGNAL_CHECKS = new Set(['answerShown', 'deadRecord', 'stalePointer', 'recordPlacement'])
 const ARTIFACT_STAGES = ['ir', 'solution', 'brute', 'plan', 'insertions', 'translation-python', 'viz-solution', 'composition']
 
 /*
@@ -104,6 +107,8 @@ export function createAiApi({ http } = {}) {
   const h = http || axios.create({ baseURL: '/api/ai', headers: { 'Content-Type': 'application/json' }, timeout: 15000 })
   // signals 선택 필드를 거절한 서버면 이후로는 빼고 보낸다
   let plainSignals = false
+  // 재생 품질 검사 이름을 거절한 서버면 이후로는 그 항목을 빼고 보낸다
+  let oldChecks = false
 
   async function call(method, url, body) {
     try {
@@ -173,17 +178,38 @@ export function createAiApi({ http } = {}) {
     /* 게이트 보고와 재생 완주. gates 는 gateSignals() 결과 */
     async sendSignals(hash, { gates, replay } = {}) {
       const strip = (list) => list.map((g) => { const o = { ...g }; for (const k of SIGNAL_EXTRA_KEYS) delete o[k]; return o })
+      const known = (list) => list.filter((g) => !REPLAY_SIGNAL_CHECKS.has(g.check))
+      const send = async (b) => {
+        if (b.gates && !b.gates.length) delete b.gates
+        if (b.gates || b.replay) await call('post', `/problems/${hash}/signals`, b)
+      }
       const body = {}
-      if (gates && gates.length) body.gates = plainSignals ? strip(gates.slice(0, 50)) : gates.slice(0, 50)
+      if (gates && gates.length) {
+        let list = oldChecks ? known(gates) : gates
+        list = list.slice(0, 50)
+        body.gates = plainSignals ? strip(list) : list
+      }
       if (replay) body.replay = replay
-      if (!body.gates && !body.replay) return
+      if (!(body.gates && body.gates.length) && !body.replay) return
       try {
-        await call('post', `/problems/${hash}/signals`, body)
+        await send({ ...body })
       } catch (e) {
-        const extended = body.gates && body.gates.some((g) => SIGNAL_EXTRA_KEYS.some((k) => k in g))
-        if (!extended || !isLegacyReject(e)) throw e
+        if (!isLegacyReject(e) || !body.gates) throw e
+        // 먼저 재생 품질 검사 항목을 빼고, 그래도 거절하면 선택 필드도 뺀다
+        if (body.gates.some((g) => REPLAY_SIGNAL_CHECKS.has(g.check))) {
+          oldChecks = true
+          body.gates = known(body.gates)
+          try {
+            await send({ ...body })
+            return
+          } catch (e2) {
+            if (!isLegacyReject(e2) || !body.gates.length) throw e2
+          }
+        }
+        const extended = body.gates.some((g) => SIGNAL_EXTRA_KEYS.some((k) => k in g))
+        if (!extended) throw e
         plainSignals = true
-        await call('post', `/problems/${hash}/signals`, { ...body, gates: strip(body.gates) })
+        await send({ ...body, gates: strip(body.gates) })
       }
     },
 
