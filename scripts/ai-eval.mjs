@@ -80,6 +80,7 @@ function parseArgs(argv) {
     smokeResults: [],
     render: true,
     replayGates: 'off',
+    vision: [],
     problemsGiven: false,
   }
   const list = (s) => new Set(s.split(',').map((x) => x.trim()).filter(Boolean))
@@ -98,6 +99,7 @@ function parseArgs(argv) {
     else if (a === '--smoke-results') o.smokeResults = need(i++).split(',').map((x) => path.resolve(x.trim())).filter(Boolean)
     else if (a === '--no-render') o.render = false
     else if (a === '--replay-gates') o.replayGates = need(i++)
+    else if (a === '--vision') o.vision = need(i++).split(',').map((x) => path.resolve(x.trim())).filter(Boolean)
     else if (a === '--ai-dir') o.aiDir = path.resolve(need(i++))
     else if (a === '--limit') o.limit = Number(need(i++))
     else if (a === '--max-usd') o.maxUsd = Number(need(i++))
@@ -321,6 +323,32 @@ async function startVite(o, secret) {
   })
   await server.listen()
   return server
+}
+
+// ---------- 비전 판정 ----------
+
+/*
+ * scripts/ai-vision-judge.mjs 출력 폴더들의 summary.json 에서 문제별 판정을 읽는다. 반환: Map(id -> { pass, verdict, fails })
+ * verdict 가 ok 면 pass true, defect 면 false. 같은 id 는 뒤 폴더가 덮는다. 폴더나 파일이 없으면 사유를 찍고 건너뛴다
+ */
+export function readVision(dirs) {
+  const out = new Map()
+  for (const d of dirs) {
+    const f = path.join(d, 'summary.json')
+    if (!existsSync(f)) { console.log(`vision: ${f} not found`); continue }
+    const j = JSON.parse(readFileSync(f, 'utf8').replace(/^\uFEFF/, ''))
+    for (const r of j.results || []) if (r && r.id && (r.verdict === 'ok' || r.verdict === 'defect')) out.set(r.id, { pass: r.verdict === 'ok', verdict: r.verdict, fails: r.fails || [] })
+  }
+  return out
+}
+
+/* 행에 비전 판정을 붙인다. 통과하지 못한 행은 붙이지 않는다(지표에서 이미 실패로 센다) */
+function applyVision(rows, vision) {
+  if (!vision || !vision.size) return
+  for (const r of rows) {
+    const v = vision.get(r.id)
+    if (v && (r.judge || judgeRow(r)).pass) r.vision = v
+  }
 }
 
 // ---------- 렌더링 ----------
@@ -724,7 +752,7 @@ const rate4 = (a, n) => (n ? Math.round((10000 * a) / n) / 10000 : null)
 /*
  * 지표 다섯 개와 문제당 금액·시간. 분모 n 은 통과 집계와 같다(negative, retired 제외). 기준은 eval/README.md 의 "지표".
  * 통과하지 못한 문제는 렌더링·재생 품질·정답 표시·비전 판정에서도 실패로 센다. 판정하지 못한 문제는 unknown 으로 따로 세고 분모에는 남는다.
- * 비전 판정은 행의 vision({ pass }) 이 있을 때만 센다(아직 채우는 경로 없음)
+ * 비전 판정은 행의 vision({ pass }, --vision 으로 읽은 ai-vision-judge.mjs 결과)이 있을 때만 센다
  */
 export function metricsSummary(rows) {
   const main = rows.filter((r) => r.category !== RETIRED && !isNegative(r))
@@ -756,7 +784,7 @@ export function metricsSummary(rows) {
   }
 }
 
-// 직전 실행과 비교하는 비율 지표. 비전 판정은 채워지기 전이라 비교하지 않는다
+// 직전 실행과 비교하는 비율 지표. 비전 판정은 표본 일부만 판정해 비교하지 않는다
 export const METRIC_KEYS = ['generation', 'render', 'quality', 'answer']
 export const METRIC_LABEL = { generation: '생성 성공률', render: '렌더링 성공률', quality: '재생 품질 통과율', answer: '정답 표시율', vision: '비전 판정 통과율' }
 
@@ -1094,11 +1122,11 @@ function renderPass(cfg) {
   lines.push('| 분류 | 통과 | 재생 품질 통과 | 문제 수 | 목표 |', '|---|---|---|---|---|')
   for (const c of p.categories) lines.push(`| ${c.category} | ${c.pass} | ${p.quality && p.quality.judged ? c.quality ?? 0 : '-'} | ${c.n} | ${c.targetMet ? 'O' : 'X'} |`)
   lines.push('')
-  lines.push('| 문제 | 분류 | 난이도 | 통과 | 렌더링 | 재생 품질 | 정답 표시 | 제공 단계 | 실패 사유 | 위반 코드 | 무작위 대조 | 금액 | 시간(s) |', '|---|---|---|---|---|---|---|---|---|---|---|---|---|')
+  lines.push('| 문제 | 분류 | 난이도 | 통과 | 렌더링 | 재생 품질 | 정답 표시 | 비전 판정 | 제공 단계 | 실패 사유 | 위반 코드 | 무작위 대조 | 금액 | 시간(s) |', '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|')
   for (const r of cfg.rows) {
     const j = r.judge || judgeRow(r)
     const codes = violationCodes(r.result).final
-    lines.push(`| ${r.id} | ${r.category || '-'} | ${r.tier || '-'} | ${j.pass ? 'O' : 'X'} | ${renderText(r.render)} | ${qualityText(r.quality)} | ${answerText(r.quality)} | ${isNegative(r) ? '-' : tierOf(r, j)} | ${j.reason || '-'} | ${codes.join(', ') || '-'} | ${randomCompared(r.result) ? 'O' : '-'} | ${usd(r.cost.pipeline.usd + r.cost.audit.usd)} | ${r.result ? (r.result.ms / 1000).toFixed(1) : '-'} |`)
+    lines.push(`| ${r.id} | ${r.category || '-'} | ${r.tier || '-'} | ${j.pass ? 'O' : 'X'} | ${renderText(r.render)} | ${qualityText(r.quality)} | ${answerText(r.quality)} | ${r.vision ? (r.vision.pass ? 'O' : `X(${r.vision.fails.join(', ') || 'defect'})`) : isNegative(r) ? '-' : j.pass ? '?' : 'X'} | ${isNegative(r) ? '-' : tierOf(r, j)} | ${j.reason || '-'} | ${codes.join(', ') || '-'} | ${randomCompared(r.result) ? 'O' : '-'} | ${usd(r.cost.pipeline.usd + r.cost.audit.usd)} | ${r.result ? (r.result.ms / 1000).toFixed(1) : '-'} |`)
   }
   lines.push('')
   if (p.reasons.length) {
@@ -1320,7 +1348,11 @@ async function rescoreDir(o, dir, { catalog }) {
   await withReplayPage(o, async (page) => {
     for (const c of data.configs) await renderRows(page, c.rows, finders.get(c))
   })
-  for (const c of data.configs) c.pass = passSummary(c.rows)
+  const vision = readVision(o.vision)
+  for (const c of data.configs) {
+    applyVision(c.rows, vision)
+    c.pass = passSummary(c.rows)
+  }
   const meta = { ...data.meta, baseline: baselineOf(o, byId, data.configs[0].rows) }
   const report = `> 지금의 통과 기준으로 다시 판정한 결과(${new Date().toISOString()}). 문제 파일: ${probDir}\n\n${renderReport(meta, data.configs)}`
   writeFileSync(path.join(dir, 'rescore.md'), report, 'utf8')
@@ -1414,7 +1446,7 @@ export function mergeCatalog(prev, { problems, rows, run, docSummaries = new Map
     const history = (o.history || (o.last ? [o.last] : [])).filter((h) => h.runId !== run.runId)
     if (r) {
       const j = r.judge || judgeRow(r)
-      history.push({ runId: run.runId, at: run.at, pass: j.pass, stage: j.reason || null, code: violationCodes(r.result).final[0] || null, ...qualityOf(r.result), quality: r.quality ? r.quality.pass : null, qualityWhy: r.quality && r.quality.pass === false ? r.quality.why : [], render: r.render ? r.render.pass : null, answer: r.quality ? r.quality.answer ?? null : null })
+      history.push({ runId: run.runId, at: run.at, pass: j.pass, stage: j.reason || null, code: violationCodes(r.result).final[0] || null, ...qualityOf(r.result), quality: r.quality ? r.quality.pass : null, qualityWhy: r.quality && r.quality.pass === false ? r.quality.why : [], render: r.render ? r.render.pass : null, answer: r.quality ? r.quality.answer ?? null : null, vision: r.vision ? r.vision.pass : null })
     }
     history.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))
     return {
@@ -2212,8 +2244,10 @@ async function main() {
     }
     // 렌더링 판정: 하네스가 준 재생 봉투를 같은 브라우저의 재실행 페이지에서 kit 렌더러로 그린다(API 호출 없음)
     const rp = o.render ? await openReplayPage(o, browser) : null
+    const vision = readVision(o.vision)
     for (const cfg of results) {
       await renderRows(rp, cfg.rows, (row) => ENV_OF.get(row) || null)
+      applyVision(cfg.rows, vision)
       cfg.pass = passSummary(cfg.rows)
     }
     if (rp) await rp.close().catch(() => {})

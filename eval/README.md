@@ -73,6 +73,7 @@ node scripts/ai-eval.mjs --dry-run
 | `--set <이름,...>` | 없음 | 세트 목록 파일 `eval/sets/<이름>.txt` 의 문제만 돌린다("실행 규모" 절). 목록의 id 가 문제 폴더에 없으면 시작하지 않는다 |
 | `--tolerance <비율>` | 0.02 | `--scale` 비교에서 지표가 직전 실행보다 이 폭(0.02 는 2%p)보다 더 내려가면 종료 코드 2 |
 | `--smoke-results <폴더,...>` | 없음 | `--scale smoke` 에서 dry-run 뒤에 다시 판정할 저장 결과 폴더. 폴더마다 `rescore.md`, `rescored.json` 을 그 폴더에 쓰고(카탈로그는 고치지 않는다) 지표를 스모크 보고서에 붙인다 |
+| `--vision <폴더,...>` | 없음 | `scripts/ai-vision-judge.mjs` 출력 폴더. 그 `summary.json` 의 `results[]`(`{ id, verdict, fails }`)로 통과한 행에 `vision: { pass, verdict, fails }` 를 붙여 비전 판정 통과율("지표" 절)을 센다. API 를 부르지 않는다. 같은 id 는 뒤 폴더가 덮는다 |
 | `--no-render` | 그림 | 렌더링 판정("지표" 절)을 하지 않는다. 렌더링 성공률은 판정하지 못함으로 남는다 |
 | `--replay-gates <off,all,목록>` | off | 재생 품질 게이트 설정. 하네스가 파이프라인(`useAiPipeline` 의 `replayGates` 옵션)에 넘긴다. 목록은 `answer,dead,stale` 같은 쉼표 목록이다. 게이트가 받아들인 품질 점검 실패는 결과 행의 `result.replayGateChecks` 에 남는다. `off` 가 아니면 보고서 머리에 적는다 |
 | `--limit <N>` | 전부 | 앞에서부터 N문제만 |
@@ -190,6 +191,25 @@ node scripts/ai-record.mjs "$env:USERPROFILE\Downloads\allgomath-record-<문제>
 | `--gpu` | 끔 | 시스템 Chrome 을 GPU 인자로 띄운다(`ai-replay.mjs` 와 같다) |
 | `--port` | 5177 | Vite 포트 |
 
+`ai-vision-judge.mjs` 는 `ai-record.mjs --render` 가 만든 단계 그림(`<steps 폴더>/<id>/steps.md`, `<id>/sample-1/stage-NNN.png`)을 모델에 보여 항목 A~G 를 판정한다. 실제 Claude API 를 부르므로 `--max-usd` 를 준다(Opus 5.5 로 문제당 약 $0.12). 출력은 `<out>/<id>.json`(항목별 `verdict`, `severity`, `frames`, `reason` 과 문제 판정 `verdict`: `ok` 또는 `defect`)과 `<out>/summary.json`(`results[]` 의 `{ id, verdict, fails, usd, ms }`, `passRate`, `--labels` 를 주면 정답지와의 일치 `agreement`)이다. 기본 출력 폴더는 steps 옆 `vision/` 이다. `ai-eval.mjs --vision <out>` 이 이 결과를 지표로 읽는다.
+
+```powershell
+node scripts/ai-vision-judge.mjs eval/out/review/<회차>/steps --labels eval/out/review/<회차>/labels.json --max-usd 2
+node scripts/ai-vision-judge.mjs eval/out/review/<회차>/steps --score-only
+```
+
+| 옵션 | 기본값 | 뜻 |
+| --- | --- | --- |
+| `--only <id,...>` | 전부 | 판정할 문제 |
+| `--labels <파일>` | 없음 | 눈 검토 정답지. 주면 항목·문제 판정의 일치율을 `summary.json` 의 `agreement` 에 적는다 |
+| `--out <폴더>` | steps 옆 `vision/` | 출력 위치 |
+| `--model`, `--effort`, `--frames` | `claude-opus-5-5`, `medium`, 8 | 판정 모델, 사고 강도, 보여 줄 단계 그림 수 |
+| `--max-usd <금액>` | 2 | 이 실행의 금액 상한 |
+| `--exclude <항목,...>` | `F,G` | 문제 판정에서 뺄 항목 |
+| `--ai-dir`, `--env-file` | 확인 필요 | API 키를 읽을 `allgomath-ai` 폴더와 키 파일 |
+| `--score-only` | 끔 | API 없이 저장된 판정을 다시 집계한다 |
+| `--dry-run` | 끔 | 고른 그림과 예약 금액만 출력한다 |
+
 `ai-playback.mjs` 는 저장 기록을 개발 서버(기본 포트 5180)의 실제 AI Problem Lab 화면에 열고(개발 빌드에서만 있는 `window.__agmOpenRecord`, `useAiPipeline` 의 `openRecord`) 재생 버튼으로 끝까지 재생하는 동안 녹화한다. 시스템 Chrome 을 GPU 인자로 띄우고, 화면은 2538x1306 CSS px, 배율 1.5 다. 녹화 전에 페이지를 한 번 열어 첫 번들링을 끝내고, 녹화는 재생을 누르기 1초 전부터 무대 상자(`.pic`)만 잘라 `<이름>.mp4` 로 쓴다(자르기 전 원본은 `<이름>.webm`). 이어서 `ai-video-sheet.mjs` 로 시트와 바뀐 구간 프레임을 만든다. 사용자가 녹화하는 것과 같은 화면을 사람 없이 얻는 데 쓴다.
 
 ```powershell
@@ -232,7 +252,7 @@ node scripts/ai-quality.mjs eval/out/<실행 폴더> --replay eval/out/review/qu
 | 렌더링 성공률 | `render` | 통과했고, 재생 봉투(프레임이 있는 첫 예제)를 `kit` 렌더러로 프레임 수의 0, 25, 50, 75, 100% 위치에서 그릴 때 예외가 없고(`error`), 캔버스 밖 노드(`outside`)와 겹친 글자(`overlaps`)가 위치마다 0 이고(`packages/scenekit/render/metrics.js`, 960x540), 재생 품질 점검의 `cramped` 가 없다. 그림은 Vite 의 `eval/replay.html`(`drawRecord`)에서 그린다. 봉투가 없거나 그리지 않았으면(`--no-render`, 재생 페이지를 열지 못함) 판정하지 못함(`not-drawn`) |
 | 재생 품질 통과율 | `quality` | "통과 기준" 절의 재생 품질 통과 |
 | 정답 표시율 | `answer` | 통과했고 마지막 장면에 기대 출력의 마지막 값이 보인다(재생 품질 점검의 `answer`). 마지막 토큰이 수나 영문 낱말이 아니면 판정하지 못함 |
-| 비전 판정 통과율 | `vision` | 칸만 있다. 결과 행에 `vision: { pass }` 를 채우는 경로가 아직 없어 보고서에는 "미측정" 이다 |
+| 비전 판정 통과율 | `vision` | 통과했고 `--vision` 으로 읽은 비전 판정(`ai-vision-judge.mjs`)의 문제 판정이 `ok` 다. 판정 결과가 없는 문제는 판정하지 못함이고, 한 문제도 판정하지 않았으면 보고서에 "미측정" 으로 적는다. 같은 규모 비교에는 쓰지 않는다 |
 
 - 각 지표 값은 `{ pass, judged, unknown, rate }`(`rate` 는 `pass / n`, 소수 넷째 자리)이고, `render`, `quality` 는 실패 사유별 문제 수 `why`(`[[사유, 수]]`)도 둔다. 생성 성공률은 `{ pass, rate }` 다.
 - `usdPerProblem`: 파이프라인 금액(감사 제외) 합 / `n`. `secPerProblem`: 하네스가 잰 문제당 시간(`result.ms`)의 평균(초).
@@ -334,7 +354,7 @@ node scripts/ai-eval.mjs --import-boj 1003,9095 --category dp-1d --tier easy
   - 최상위: `updatedAt`, `categories[]`, `negative`, `problems[]`, `runs[]`, `trend[]`.
   - `trend[]`: 실행마다 runId, at, set, baseline, pass, judged, prevRunId(같은 세트의 바로 앞 실행), regressed, fixed, fresh, common(두 실행에 모두 있는 문제 수), passSame(그중 통과 여부가 같은 수), comboPairs(두 실행 모두 계획이 있는 문제 수), comboSame(그중 뷰 조합이 같은 수). 코드가 같은 두 실행이면 passSame, comboSame 이 측정 잡음의 크기다.
   - `categories[]`: id, content, topFailure, 그리고 세트별 `main`·`aux` 에 pass, total, run, quality(통과한 문제 중 재생 품질 통과 수), qualityJudged(그중 판정한 수), prev(이번 갱신 직전의 통과 수), first(`{ runId, at, pass, n }`, 그 유형·세트 문제가 처음 들어간 실행), planned(최근 결과에 계획이 있는 문제 수), comboTop(가장 흔한 뷰 조합), comboSame(그 조합과 같은 문제 수), freeform(계획이 `freeform` 을 쓴 문제 수).
-  - `problems[]`: id, set, url, title, tier, category, summary, expectedViews, expectedGrade, last, history. `history` 는 그 문제를 포함한 실행마다의 `{ runId, at, pass, stage, code, combo, freeform, quality, qualityWhy, render, answer }` 를 시각 순으로 담고(`quality` 는 재생 품질 통과 여부, `render` 는 렌더링 성공 여부, `answer` 는 정답 표시 여부, 판정하지 못했으면 null), `last` 는 그 마지막 항목이다. `combo` 는 계획의 뷰 유형에서 scalars, log 를 뺀 것을 정렬해 `+` 로 이은 값이다.
+  - `problems[]`: id, set, url, title, tier, category, summary, expectedViews, expectedGrade, last, history. `history` 는 그 문제를 포함한 실행마다의 `{ runId, at, pass, stage, code, combo, freeform, quality, qualityWhy, render, answer, vision }` 를 시각 순으로 담고(`quality` 는 재생 품질 통과 여부, `render` 는 렌더링 성공 여부, `answer` 는 정답 표시 여부, `vision` 은 비전 판정 통과 여부, 판정하지 못했으면 null), `last` 는 그 마지막 항목이다. `combo` 는 계획의 뷰 유형에서 scalars, log 를 뺀 것을 정렬해 `+` 로 이은 값이다.
   - `runs[]`: runId, at, outDir, set, problems, pass, judged, usd, tiers(제공 단계 집계 `{ n, counts, upTo2, upTo3 }`, 위 "제공 단계"), quality(재생 품질 집계 `{ pass, judged, unknown, why }`), metrics("지표" 절의 지표 다섯 개와 문제당 금액·시간), scale(`--scale` 값, 없으면 null), baseline(개선 전 코드 실행이면 true, `--code` 참고), ids(그 실행에 들어간 문제 id), feHead·aiHead(시작할 때 `--fe-root`, `--ai-dir` 의 git 커밋, 바뀐 파일이 있으면 `+dirty`).
 - `--catalog` 문서의 `<!-- generated:start -->` 와 `<!-- generated:end -->` 사이: 개선 추이(실행마다 통과율과, 같은 문제 묶음을 돌린 직전 실행 대비 통과에서 실패·실패에서 통과로 바뀐 수), 유형별 결과(처음 실행 대비, 주 세트의 재생 품질 통과 수 포함), 주 세트(백준)·보조 세트(직접 쓴 문제)의 문제별 결과(재생 품질 칸 포함), 실행 기록(재생 품질 통과 수 포함).
 - `--rebuild-catalog [폴더,...]`: 실행하지 않고, `catalog.json` 의 `runs[].outDir` 과 인자로 준 결과 폴더를 시각 순으로 다시 읽어 카탈로그를 처음부터 만든다. 판정은 지금의 통과 기준으로 한다.
