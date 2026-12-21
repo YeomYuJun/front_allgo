@@ -206,7 +206,8 @@ node scripts/ai-vision-judge.mjs eval/out/review/<회차>/steps --score-only
 | `--model`, `--effort`, `--frames` | `claude-opus-5-5`, `medium`, 8 | 판정 모델, 사고 강도, 보여 줄 단계 그림 수 |
 | `--max-usd <금액>` | 2 | 이 실행의 금액 상한 |
 | `--exclude <항목,...>` | `F,G` | 문제 판정에서 뺄 항목 |
-| `--ai-dir`, `--env-file` | 확인 필요 | API 키를 읽을 `allgomath-ai` 폴더와 키 파일 |
+| `--ai-dir` | `ALLGOMATH_AI_DIR`, 없으면 `../allgomath-ai`, 그것도 없으면 `../../allgomath-ai`(`package.json` 이 있는 폴더) | `@anthropic-ai/sdk` 를 불러올 `allgomath-ai` 폴더. 워크트리(`wt\<이름>`)에서 돌리면 `D:\allgomath-project\allgomath-ai` 가 잡힌다 |
+| `--env-file` | `<--ai-dir>/.env` | 키 파일. `ANTHROPIC_API_KEY` 가 환경에 이미 있으면 읽지 않는다. `--score-only`, `--dry-run` 은 SDK 와 키를 쓰지 않는다 |
 | `--score-only` | 끔 | API 없이 저장된 판정을 다시 집계한다 |
 | `--dry-run` | 끔 | 고른 그림과 예약 금액만 출력한다 |
 
