@@ -9,7 +9,13 @@ export const MAIN_RATIO = 0.66
 
 // 열 높이를 weight 비례로 나누되 cap(쓸 수 있는 최대 높이)이 몫보다 작은 줄은 cap 만 주고 남는 높이를 나머지 줄에 다시 나눈다.
 // 모든 줄이 cap 에 걸려 높이가 남으면 줄 묶음을 열의 세로 가운데에 둔다.
-function stackColumn(list, x, y, w, h, out) {
+function stackColumn(items, x, y, w, h, out) {
+  // cap 이 함수면 열의 폭으로 불러 그 폭에서의 높이 상한을 얻는다(폭에 따라 줄을 접는 구성 요소)
+  const list = items.map((it) => {
+    if (typeof it.cap !== 'function') return it
+    const v = it.cap(w)
+    return { ...it, cap: v > 0 ? v : null }
+  })
   const free = h - GAP * (list.length - 1)
   const heights = new Map()
   let rest = list.slice(), left = free
@@ -34,12 +40,13 @@ function stackColumn(list, x, y, w, h, out) {
 
 /*
  * items: [{ area: 'main' | 'side', weight, cap? }] (구성 줄 순서). cap 은 그 줄이 쓰는 최대 높이(px)이고 없으면 제한이 없다.
+ * cap 이 함수 (열의 폭) -> 높이 이면 그 줄이 놓이는 열의 폭으로 부른다.
  * 반환: items 와 같은 순서의 상자 배열 [{ x, y, w, h }].
  */
 export function layoutBoxes(items, W, H) {
   const out = new Array(items.length).fill(null)
   if (!items.length) return out
-  const norm = items.map((it, i) => ({ i, area: it.area === 'side' ? 'side' : 'main', weight: it.weight > 0 ? it.weight : 1, cap: it.cap > 0 ? it.cap : null }))
+  const norm = items.map((it, i) => ({ i, area: it.area === 'side' ? 'side' : 'main', weight: it.weight > 0 ? it.weight : 1, cap: typeof it.cap === 'function' ? it.cap : it.cap > 0 ? it.cap : null }))
   const main = norm.filter((it) => it.area === 'main')
   const side = norm.filter((it) => it.area === 'side')
   const iw = W - 2 * PAD, ih = H - 2 * PAD

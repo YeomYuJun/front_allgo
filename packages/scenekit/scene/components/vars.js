@@ -3,7 +3,7 @@
 // props: { title, rows: [{ name, value, hot }], src: { values: [{ name } | { view }] } }
 
 import { fmt, TITLE_H } from '../text.js'
-import { BindError, asBindResult, need, srcOf, titleNodes, emptyNode } from '../common.js'
+import { BindError, asBindResult, need, srcOf, titleNodes, emptyNode, shownFloor, sentinelText } from '../common.js'
 
 const ROW = 22
 
@@ -51,6 +51,28 @@ export default {
     }
   },
 
+  /*
+   * 변수마다 무한대 기호로 쓸 값의 하한 Map<이름, 하한>. samples 는 고른 프레임들의 props 다.
+   * 변수의 첫 값이 그 뒤의 값들에 대해 보초 값일 때만 잡는다(best = 1e18 로 시작해 줄어드는 값).
+   * 작은 값에서 시작해 커진 값은 계산 결과일 수 있으므로 그대로 쓴다
+   */
+  sentinel(samples) {
+    const seen = new Map()
+    for (const p of Array.isArray(samples) ? samples : []) {
+      for (const r of p && Array.isArray(p.rows) ? p.rows : []) {
+        if (typeof r.value !== 'number' || !Number.isFinite(r.value)) continue
+        if (!seen.has(r.name)) seen.set(r.name, [])
+        seen.get(r.name).push(r.value)
+      }
+    }
+    const out = new Map()
+    for (const [name, list] of seen) {
+      const floor = shownFloor(list)
+      if (floor !== null && Math.abs(list[0]) >= floor) out.set(name, floor)
+    }
+    return out
+  },
+
   build(props, box, env) {
     const out = titleNodes(props, box, env, 'vars')
     const area = { x: box.x, y: box.y + TITLE_H, w: box.w, h: Math.max(0, box.h - TITLE_H) }
@@ -59,12 +81,14 @@ export default {
     const fit = Math.max(0, Math.floor((area.h - 14) / ROW))
     const shown = Math.min(rows.length, fit)
     const nw = Math.min(140, Math.round(area.w * 0.4))
+    const floors = env.sentinel instanceof Map ? env.sentinel : null
+    const show = (r) => (floors && floors.has(r.name) ? sentinelText([], floors.get(r.name))(r.value) : fmt(r.value))
     for (let i = 0; i < shown; i++) {
       const r = rows[i]
       const cy = area.y + i * ROW + ROW / 2
       const s = props.src.values[i]
       out.push({ key: env.key('name', r.name), kind: 'text', x: area.x, y: cy, text: r.name, size: 12, fill: 'muted' })
-      const val = { key: env.key('value', r.name), kind: 'text', x: area.x + nw, y: cy, text: r.unset ? '-' : fmt(r.value), size: 13, fill: r.unset ? 'muted' : r.hot ? 'st:compare' : 'fg' }
+      const val = { key: env.key('value', r.name), kind: 'text', x: area.x + nw, y: cy, text: r.unset ? '-' : show(r), size: 13, fill: r.unset ? 'muted' : r.hot ? 'st:compare' : 'fg' }
       if (s) val.src = { ...s, at: null }
       out.push(val)
     }

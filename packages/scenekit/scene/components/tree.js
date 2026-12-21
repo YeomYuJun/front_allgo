@@ -7,8 +7,9 @@
 // 배치는 traceViews/tree.js 와 같다: 잎 순서대로 x, 부모는 자식들 가운데, 깊이별 y.
 
 import { fmt, TITLE_H } from '../text.js'
-import { COMMON_OPTIONS, DEPTH_OPTIONS, BindError, asBindResult, need, resolveCommon, resolveHeight, srcOf, titleNodes, emptyNode, refsAt, refsReader } from '../common.js'
+import { COMMON_OPTIONS, DEPTH_OPTIONS, BindError, asBindResult, need, resolveCommon, resolveHeight, srcOf, titleNodes, voidNodes, sentinelText, refsAt, refsReader } from '../common.js'
 import { circleStyle, edgeStyle } from './graph.js'
+import { layoutTree } from '../layoutRules.js'
 
 const { title, area, marks, markers } = COMMON_OPTIONS
 // 가장 높은 노드가 떠오르는 높이(px)
@@ -16,33 +17,7 @@ const LIFT_MAX = 72
 // 이웃한 잎 사이와 깊이 사이 간격의 상한(px)
 const SPAN_X = 84, SPAN_Y = 92
 
-/* 정규화 배치. 반환 { pos: { [id]: { x, y } }(0..1), leaves, depth }. 순환은 처음 만난 곳에서 끊는다 */
-export function layoutTree(ids, parents) {
-  const n = ids.length
-  const kids = ids.map(() => [])
-  const roots = []
-  parents.forEach((p, i) => (Number.isInteger(p) && p >= 0 && p < n && p !== i ? kids[p].push(i) : roots.push(i)))
-  const pos = {}
-  const seen = new Set()
-  let leaf = 0, maxDepth = 0
-  const place = (k, d) => {
-    seen.add(k)
-    maxDepth = Math.max(maxDepth, d)
-    const cs = kids[k].filter((c) => !seen.has(c))
-    if (!cs.length) { pos[ids[k]] = { x: leaf++, d }; return }
-    for (const c of cs) place(c, d + 1)
-    pos[ids[k]] = { x: (pos[ids[cs[0]]].x + pos[ids[cs[cs.length - 1]]].x) / 2, d }
-  }
-  for (const r of roots) place(r, 0)
-  // 루트에 닿지 않는 순환 위의 노드는 따로 루트로 둔다
-  for (let i = 0; i < n; i++) if (!seen.has(i)) place(i, 0)
-  const leaves = Math.max(1, leaf)
-  for (const id of Object.keys(pos)) {
-    const p = pos[id]
-    pos[id] = { x: leaves === 1 ? 0.5 : p.x / (leaves - 1), y: maxDepth === 0 ? 0 : p.d / maxDepth }
-  }
-  return { pos, leaves, depth: maxDepth }
-}
+export { layoutTree }
 
 /* 기존 tree 뷰 상태를 props 로. tag 가 없는 노드는 호출 스택 맨 위 active, 스택 안 candidate, exit 한 노드 done */
 function fromTreeState(title, state, src) {
@@ -197,7 +172,8 @@ export default {
   build(props, box, env) {
     const area = { x: box.x, y: box.y + TITLE_H, w: box.w, h: Math.max(0, box.h - TITLE_H) }
     const n = props.ids.length
-    if (!n) { const none = titleNodes(props, box, env); if (area.h >= 20) none.push(emptyNode(area, env)); return none }
+    // 기록된 빈 트리: 제목과 빈 틀
+    if (!n) return [...titleNodes(props, box, env), ...voidNodes(area, env)]
     const fixed = env.layout && env.layout.pos && props.ids.every((id) => env.layout.pos[id]) ? env.layout : null
     const { pos, leaves, depth } = fixed || layoutTree(props.ids, props.parents)
     const r = Math.max(3, Math.min(18, area.w / (leaves * 2.4), area.h / ((depth + 1) * 3.2)))
@@ -212,6 +188,7 @@ export default {
       const p = pos[props.ids[i]] || { x: 0.5, y: 0 }
       return [leaves === 1 ? area.x + area.w / 2 : offX + p.x * spanW, offY + p.y * spanH]
     }
+    const labelText = sentinelText(props.labels || [], env.sentinel)
     const hasKid = new Set(props.parents.filter((p, i) => Number.isInteger(p) && p >= 0 && p < n && p !== i))
     const src = props.src || {}
     const liftOf = (i) => (props.heights ? props.heights[i] * LIFT_MAX : 0)
@@ -255,7 +232,7 @@ export default {
         if (above) out.push(up(above, i))
       }
       out.push(up(node, i))
-      const lab = props.labels && !empty ? fmt(props.labels[i]) : ''
+      const lab = props.labels && !empty ? labelText(props.labels[i]) : ''
       if (lab && r >= 6) {
         // 자식이 있는 노드의 값은 아래로 내려가는 간선과 겹치므로 원의 오른쪽 위에, 잎의 값은 원 아래에 쓴다
         const t = hasKid.has(i)

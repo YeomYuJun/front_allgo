@@ -4,7 +4,7 @@
 // props: { title, values, tags, src: { values } }
 
 import { TITLE_H } from '../text.js'
-import { asBindResult, cellStyle, titleNodes, emptyNode } from '../common.js'
+import { asBindResult, cellStyle, titleNodes, voidNodes, sentinelText } from '../common.js'
 import { LIST_OPTIONS, listProps, itemText } from './stack.js'
 
 const CW_MIN = 44, CW_MAX = 96, CHAR_W = 7.8
@@ -31,8 +31,10 @@ export default {
     const out = titleNodes(props, box, env)
     const area = { x: box.x, y: box.y + TITLE_H, w: box.w, h: Math.max(0, box.h - TITLE_H) }
     const items = props.values
-    if (!items.length) { if (area.h >= 20) out.push(emptyNode(area, env)); return out }
-    const texts = items.map(itemText)
+    // 기록된 빈 큐: 빈 틀
+    if (!items.length) { out.push(...voidNodes(area, env)); return out }
+    const text = sentinelText(items, env.sentinel)
+    const texts = items.map((v) => itemText(v, text))
     const CW = Math.round(Math.min(CW_MAX, Math.max(CW_MIN, Math.max(...texts.map((t) => t.length)) * CHAR_W + 10)))
     const h = Math.max(4, Math.min(32, area.h - 16))
     const fit = Math.max(0, Math.floor((area.w - 36) / CW))

@@ -62,3 +62,31 @@ export function arrangeViews(decls, categories) {
 export function sortPointerNames(names) {
   return names.slice().sort((a, b) => rank(POINTER_ORDER, a) - rank(POINTER_ORDER, b) || (a < b ? -1 : a > b ? 1 : 0))
 }
+
+/* 트리의 정규화 배치(tree 와 트리 모양인 graph 가 쓴다). 반환 { pos: { [id]: { x, y } }(0..1), leaves, depth }. 순환은 처음 만난 곳에서 끊는다 */
+export function layoutTree(ids, parents) {
+  const n = ids.length
+  const kids = ids.map(() => [])
+  const roots = []
+  parents.forEach((p, i) => (Number.isInteger(p) && p >= 0 && p < n && p !== i ? kids[p].push(i) : roots.push(i)))
+  const pos = {}
+  const seen = new Set()
+  let leaf = 0, maxDepth = 0
+  const place = (k, d) => {
+    seen.add(k)
+    maxDepth = Math.max(maxDepth, d)
+    const cs = kids[k].filter((c) => !seen.has(c))
+    if (!cs.length) { pos[ids[k]] = { x: leaf++, d }; return }
+    for (const c of cs) place(c, d + 1)
+    pos[ids[k]] = { x: (pos[ids[cs[0]]].x + pos[ids[cs[cs.length - 1]]].x) / 2, d }
+  }
+  for (const r of roots) place(r, 0)
+  // 루트에 닿지 않는 순환 위의 노드는 따로 루트로 둔다
+  for (let i = 0; i < n; i++) if (!seen.has(i)) place(i, 0)
+  const leaves = Math.max(1, leaf)
+  for (const id of Object.keys(pos)) {
+    const p = pos[id]
+    pos[id] = { x: leaves === 1 ? 0.5 : p.x / (leaves - 1), y: maxDepth === 0 ? 0 : p.d / maxDepth }
+  }
+  return { pos, leaves, depth: maxDepth }
+}

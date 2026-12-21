@@ -70,8 +70,13 @@ describe('graph', () => {
     expect(Object.keys(p).sort()).toEqual(Object.keys(fresh).sort())
     expect(p.values).toEqual(['A', 'B'])
     expect(p.labels).toEqual([null, 3])
-    expect(p.tags).toEqual(['done', 'active'])
+    // relax 가 current 를 B 로 옮겨도 B 는 방문한 노드가 아니라 현재로 그리지 않는다
+    expect(p.tags).toEqual(['done', null])
     expect(p.edges).toEqual([{ u: 0, v: 1, w: 3, tag: null }])
+    // relax 가 있던 프레임: 출발 노드가 현재, 도착 노드는 compare, 그 간선은 active
+    const hot = graph.fromLegacy(decl, st, { k: 5, ops: [{ op: 'graph.relax', args: { v: 'g', from: 'A', to: 'B', value: 3 } }] })
+    expect(hot.tags).toEqual(['active', 'compare'])
+    expect(hot.edges).toEqual([{ u: 0, v: 1, w: 3, tag: 'active' }])
     expect(checkScene(graph.build(p, BOX, makeEnv(1)))).toEqual([])
   })
 

@@ -78,7 +78,8 @@ const isPath = (v) => typeof v === 'string' && PATH_RE.test(v)
 
 /*
  * 값 v 가 형식 fmt 에 맞는지 검사하고 그 안의 경로를 paths 에 모은다. 틀리면 문장, 맞으면 null.
- * 형식: 'path', 'viewRef', 'string', 'number', 'boolean', { enum }, { list }, { oneOf }, 'marks', 'regions', 'pointers', 'links', 'markers'
+ * 형식: 'path', 'viewRef', 'string', 'number', 'boolean', { enum }, { list }, { oneOf }, 'marks', 'gridMarks', 'regions', 'pointers', 'links', 'markers'
+ * 'gridMarks' 는 'marks' 에 행·열 전체 표시 { tag, row }, { tag, col }(scalar 경로)을 더한 것이다
  */
 export function checkFormat(v, fmt, paths) {
   const path = (x, where) => { if (!isPath(x)) return `${where} must be a path like name, name.field or name[0]`; paths.push(x); return null }
@@ -118,13 +119,16 @@ export function checkFormat(v, fmt, paths) {
     case 'number': return typeof v === 'number' && Number.isFinite(v) ? null : 'must be a number'
     case 'boolean': return typeof v === 'boolean' ? null : 'must be true or false'
     case 'marks':
+    case 'gridMarks': {
+      const kinds = fmt === 'gridMarks' ? ['at', 'each', 'mask', 'row', 'col'] : ['at', 'each', 'mask']
       return objList((it) => {
         if (!TAG_SET.has(it.tag)) return `mark tag must be one of ${TAGS.join(', ')}`
-        const which = ['at', 'each', 'mask'].filter((k) => k in it)
-        if (which.length !== 1) return 'a mark needs exactly one of at, each, mask'
-        if (onlyKeys(it, ['tag', 'at', 'each', 'mask'])) return `unknown mark key ${onlyKeys(it, ['tag', 'at', 'each', 'mask'])}`
+        const which = kinds.filter((k) => k in it)
+        if (which.length !== 1) return `a mark needs exactly one of ${kinds.join(', ')}`
+        if (onlyKeys(it, ['tag', ...kinds])) return `unknown mark key ${onlyKeys(it, ['tag', ...kinds])}`
         return which[0] === 'at' ? cellAt(it.at, 'mark at') : path(it[which[0]], `mark ${which[0]}`)
       })
+    }
     case 'regions':
       return objList((it) => {
         if (!TAG_SET.has(it.tag)) return `region tag must be one of ${TAGS.join(', ')}`

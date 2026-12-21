@@ -1,6 +1,7 @@
 // 개발 서버의 /dev/stage 예시에서 프레임 간격을 잰다. 시스템 Chrome 을 headless 로 띄운다(1440x900, DPR 1).
 // 사용: node scripts/stage-perf.mjs <결과 json 경로> <base 주소> <예시>... [--webgl2]
-// 예: node scripts/stage-perf.mjs out/perf.json http://localhost:5173 grid30 grid50 graph100 graph300
+// 예: node scripts/stage-perf.mjs out/perf.json http://localhost:5173 maze sort lcs3 dijkstra
+// <예시> 는 src/components/dev/stage/samples.js 의 id 다. 없는 id 는 첫 예시(maze)로 열린다
 // --webgl2 는 navigator.gpu 를 지워 WebGPURenderer 를 WebGL2 백엔드로 내린다.
 // 예시마다 마지막 프레임에서 1.5초 끌어 예열한 뒤 (1) 4초 동안 카메라를 끄는 동안, (2) 처음부터 속도 20 으로 4초 재생하는 동안의
 // requestAnimationFrame 간격(ms)의 p50, p95, 최대, 평균을 적는다. GPU 이름은 WebGPU 어댑터 정보와 WebGL 렌더러 문자열로 적는다.

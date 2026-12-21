@@ -9,7 +9,7 @@ import { fmt, TITLE_H } from '../scene/text.js'
 import { getComponent, byLegacyType, makeReader, makeEnv } from '../scene/registry.js'
 import { parseLine } from '../scene/compose.js'
 import { buildScene, layoutBoxes, TWO_COL_MIN_W } from '../scene/layout.js'
-import { titleNodes, emptyNode } from '../scene/common.js'
+import { titleNodes, emptyNode, sentinelOver } from '../scene/common.js'
 import { changedKeys, decorate } from '../scene/emphasis.js'
 import { customComponent, customProps } from '../scene/custom.js'
 import { findMoves } from './transition.js'
@@ -22,6 +22,8 @@ export const DEFAULT_W = 800, DEFAULT_H = 480
 const CAP_SAMPLES = 240, FIT_SAMPLES = 24, FIT_MAX = 1.5, FIT_MARGIN = 14
 // 2열 배치에서 왼쪽 열 내용과 오른쪽 열 내용 사이에 두는 간격
 const PACK_GAP = 48
+// 좁은 열의 격자를 넓은 열로 옮기는 조건: 칸 한 변이 READ_CELL(px) 미만이고 옮기면 MOVE_GAIN 배 이상 커진다
+const READ_CELL = 16, MOVE_GAIN = 1.3
 
 /* 0..total 에서 고르게 고른 n 개 이하의 프레임 번호(처음과 끝 포함) */
 function sampleFrames(total, n = CAP_SAMPLES) {
@@ -159,7 +161,7 @@ const isProps = (p) => p && typeof p === 'object' && !p.error
 
 // 재생 화면에서 기록되지 않은 옵션 경로를 빼며 다시 그리는 횟수의 상한
 const MAX_DROPS = 8
-const POINT_KEYS = ['at', 'each', 'mask', 'from', 'to', 'rect']
+const POINT_KEYS = ['at', 'each', 'mask', 'from', 'to', 'rect', 'row', 'col']
 
 /* 옵션에서 path 를 쓰는 항목을 뺀 사본. 뺄 것이 없으면 opts 그대로 */
 export function dropPath(opts, path) {
@@ -234,14 +236,26 @@ export function createSceneModel() {
     })
     // 줄별 최대 높이. 프레임마다 상자가 움직이지 않게 구성 줄 인자, 마지막 프레임 props, 고른 프레임들의 props(samples)로 한 번 정한다
     c.sampleKs = sampleFrames(replay.total)
-    c.caps = lines.map((l, i) => {
-      if (typeof l.comp.cap !== 'function') return null
+    c.lastProps = lastProps
+    const sampled = lines.map((l) => {
       const samples = []
       for (const k of c.sampleKs) {
         try { const p = l.props(replay.at(k), { k, ops: opsOf(frames[k - 1]) }); if (isProps(p)) samples.push(p) } catch { /* 값이 없는 프레임은 건너뛴다 */ }
       }
-      return l.comp.cap({ arg: l.arg, props: lastProps[i], samples })
+      return samples
     })
+    // cap 은 줄이 놓이는 열의 폭을 받는 함수로 둔다(폭에 따라 줄을 접는 배열). 같은 폭이면 한 번만 계산한다
+    c.caps = lines.map((l, i) => {
+      if (typeof l.comp.cap !== 'function') return null
+      const seen = new Map()
+      return (width) => {
+        if (!seen.has(width)) seen.set(width, l.comp.cap({ arg: l.arg, props: lastProps[i], samples: sampled[i], width }))
+        return seen.get(width)
+      }
+    })
+    // 보초 값의 하한: 줄마다 고른 프레임 전체에서 한 번 정해 env.sentinel 로 넘긴다
+    c.floors = lines.map((l, i) => (typeof l.comp.sentinel === 'function' ? l.comp.sentinel(sampled[i]) : sentinelOver(sampled[i])))
+    c.areas = null
     c.legend = legendOf()
     c.fit = null
     c.deco = null
@@ -281,10 +295,11 @@ export function createSceneModel() {
   /* 프레임 head 의 장면에 직전 프레임과 달라진 값의 강조를 입힌다. 큐에서 한 칸씩 밀린 값은 바뀐 값으로 세지 않는다 */
   function decorated(head, W, H) {
     if (c.deco && c.deco.k === head && c.deco.W === W && c.deco.H === H) return c.deco.nodes
+    // 직전 단계를 먼저 읽는다. 재생 중에는 지난 호출이 만든 장면이 남아 있어 새로 만드는 것은 지금 단계 하나다
+    const prev = head > 0 ? sceneAt(head - 1, W, H) : null
     const cur = sceneAt(head, W, H)
     let nodes = cur
-    if (head > 0) {
-      const prev = build(head - 1, W, H)
+    if (prev) {
       const changed = changedKeys(prev, cur)
       if (changed.size) {
         const { from } = findMoves(prev, cur)
@@ -297,7 +312,31 @@ export function createSceneModel() {
   }
 
   const lineOfKey = (key) => parseInt(key, 10)
-  const isSide = (i) => { const l = c.lines[i]; return !!l && (l.area || l.comp.area) === 'side' }
+
+  /*
+   * 줄 i 가 놓이는 열. 구성 줄의 area, 없으면 구성 요소의 area 다.
+   * side 열의 줄 중 fitSize(props, 상자) 가 있는 구성 요소(격자)는, 그 칸이 READ_CELL 보다 작고 main 열로 옮겼을 때
+   * MOVE_GAIN 배 이상 커지면 main 열로 옮긴다(마지막 프레임 props 기준). 화면 크기 (W, H) 마다 한 번 정한다
+   */
+  function areaAt(i, W, H) {
+    if (!c.areas || c.areas.W !== W || c.areas.H !== H) {
+      const list = c.lines.map((l) => ((l.area || l.comp.area) === 'side' ? 'side' : 'main'))
+      const boxesOf = (areas) => layoutBoxes(c.lines.map((l, j) => ({ area: areas[j], weight: l.comp.weight, cap: c.caps[j] })), W, H)
+      if (W >= TWO_COL_MIN_W) {
+        c.lines.forEach((l, j) => {
+          if (list[j] !== 'side' || typeof l.comp.fitSize !== 'function' || !c.lastProps[j]) return
+          const now = l.comp.fitSize(c.lastProps[j], boxesOf(list)[j])
+          if (now >= READ_CELL) return
+          const moved = list.slice()
+          moved[j] = 'main'
+          if (l.comp.fitSize(c.lastProps[j], boxesOf(moved)[j]) >= now * MOVE_GAIN) list[j] = 'main'
+        })
+      }
+      c.areas = { W, H, list }
+    }
+    return c.areas.list[i]
+  }
+  const isSide = (i, W, H) => !!c.lines[i] && areaAt(i, W, H) === 'side'
 
   /*
    * 프레임 k 의 장면(정렬 전) { nodes, blank }. 값이 없거나 바인딩이 실패한 줄은 제목과 빈 안내로 그린다.
@@ -309,11 +348,11 @@ export function createSceneModel() {
     const blank = new Set()
     const entries = c.lines.map((l, i) => {
       const p = l.props(st, recent)
-      if (isProps(p)) return { comp: l.comp, props: p, area: l.area, cap: c.caps[i] }
+      if (isProps(p)) return { comp: l.comp, props: p, area: areaAt(i, W, H), cap: c.caps[i] }
       blank.add(i)
-      return { comp: placeholder(l.comp, l.title), props: {}, area: l.area, cap: c.caps[i] }
+      return { comp: placeholder(l.comp, l.title), props: {}, area: areaAt(i, W, H), cap: c.caps[i] }
     })
-    const nodes = buildScene(entries, W, H, (i) => makeEnv(i, c.layouts[i] ? { layout: c.layouts[i] } : {}))
+    const nodes = buildScene(entries, W, H, (i) => makeEnv(i, { ...(c.layouts[i] ? { layout: c.layouts[i] } : {}), sentinel: c.floors[i] }))
     for (const n of nodes) if (n.key.endsWith(':empty:0')) blank.add(lineOfKey(n.key))
     // 바닥에 눕히는 줄의 노드에 face 를 붙여 깊이를 그리는 렌더러가 판의 자세를 정하게 한다
     if (c.lines.some((l) => l.floor)) for (const n of nodes) if (c.lines[lineOfKey(n.key)]?.floor) n.face = 'up'
@@ -327,7 +366,7 @@ export function createSceneModel() {
    */
   function alignFor(W, H) {
     if (c.align && c.align.W === W && c.align.H === H) return c.align
-    const boxes = layoutBoxes(c.lines.map((l, i) => ({ area: l.area || l.comp.area, weight: l.comp.weight, cap: c.caps[i] })), W, H)
+    const boxes = layoutBoxes(c.lines.map((l, i) => ({ area: areaAt(i, W, H), weight: l.comp.weight, cap: c.caps[i] })), W, H)
     const lo = c.lines.map(() => Infinity), hi = c.lines.map(() => -Infinity)
     for (const k of fitKs()) {
       const { nodes, blank } = rawBuild(k, W, H)
@@ -361,14 +400,14 @@ export function createSceneModel() {
   function packFor(W, H) {
     if (c.pack && c.pack.W === W && c.pack.H === H) return c.pack.dx
     let dx = 0
-    const two = W >= TWO_COL_MIN_W && c.lines.some((_, i) => isSide(i)) && c.lines.some((_, i) => !isSide(i))
+    const two = W >= TWO_COL_MIN_W && c.lines.some((_, i) => isSide(i, W, H)) && c.lines.some((_, i) => !isSide(i, W, H))
     if (two) {
       let mainX1 = -Infinity, sideX0 = Infinity
       for (const k of fitKs()) {
         for (const n of aligned(k, W, H)) {
           const b = extentOf(n)
           if (!b) continue
-          if (isSide(lineOfKey(n.key))) sideX0 = Math.min(sideX0, b.x)
+          if (isSide(lineOfKey(n.key), W, H)) sideX0 = Math.min(sideX0, b.x)
           else mainX1 = Math.max(mainX1, b.x + b.w)
         }
       }
@@ -382,14 +421,17 @@ export function createSceneModel() {
   function build(k, W, H) {
     const dx = packFor(W, H)
     const nodes = aligned(k, W, H)
-    return dx ? nodes.map((n) => (isSide(lineOfKey(n.key)) ? shiftX(n, dx) : n)) : nodes
+    return dx ? nodes.map((n) => (isSide(lineOfKey(n.key), W, H) ? shiftX(n, dx) : n)) : nodes
   }
 
   function sceneAt(k, W = c ? c.W : DEFAULT_W, H = c ? c.H : DEFAULT_H) {
     if (!c) return []
     const head = Math.max(0, Math.min(c.replay.total, Math.trunc(k) || 0))
     if (c.cache && c.cache.k === head && c.cache.W === W && c.cache.H === H) return c.cache.nodes
+    // 직전에 만든 장면도 남겨 둔다. 재생 중 다음 단계의 강조(decorated)가 직전 단계의 장면을 다시 만들지 않는다
+    if (c.cache2 && c.cache2.k === head && c.cache2.W === W && c.cache2.H === H) return c.cache2.nodes
     const nodes = build(head, W, H)
+    c.cache2 = c.cache
     c.cache = { k: head, W, H, nodes }
     return nodes
   }

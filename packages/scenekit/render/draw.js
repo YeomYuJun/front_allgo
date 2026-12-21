@@ -123,7 +123,8 @@ function drawShape(ctx, n) {
     const cy = n.kind === 'rect' ? n.y + n.h / 2 : n.cy
     const maxW = n.kind === 'rect' ? n.w - 4 : n.r * 1.7
     const minSide = n.kind === 'rect' ? Math.min(n.w, n.h) : n.r * 2
-    if (minSide >= 14) {
+    // 정사각 칸(격자)은 12px 부터, 그 밖의 도형은 14px 부터 글자를 쓴다
+    if (minSide >= (n.kind === 'rect' && n.font === 'mono' && n.w === n.h ? 12 : 14)) {
       const color = n.recent && !n.tag && !tagOfColor(n.fill) ? fg() : shapeTextColor(n)
       fitText(ctx, n.text, cx, cy, maxW, color, family(n), n.size ? [n.size] : [13, 12, 11])
     }
