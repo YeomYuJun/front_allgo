@@ -95,7 +95,74 @@ function placeholder(comp, title) {
  * kit 이면 구성 줄을 파싱하고, 아니면 meta.views 를 arrangeViews 순서로 바꾼다(log 는 상태 줄로만 보인다).
  * history(path, k): 경로의 scalar 값이 프레임 k 까지 바뀐 이력 [[프레임, 값]...]. series 가 쓴다.
  */
-export function linesOf(meta, input, history = null) {
+// 기존 계측 기록의 배열·격자에서 끝쪽의 쓰이지 않은 칸을 잘라 그리는 조건: 선언 크기가 이 값을 넘을 때만 자른다.
+// 작은 배열은 선언 길이 자체가 정보라서 그대로 둔다
+export const TRIM_MIN_SIZE = 24, TRIM_MIN_CELLS = 256
+
+const blankValue = (v, fill) => v === null || v === undefined || v === fill || (typeof v === 'string' && v.trim() === '')
+
+/*
+ * 기존 계측 기록(verbs)의 array1d·array2d 뷰마다 전체 프레임에서 쓰인 범위를 구한다.
+ * 쓰였다: 채움값·빈 값·공백 문자열이 아닌 값을 넣었거나, 표시(mark)·포인터·교환(swap)이 그 칸을 가리켰다.
+ * 반환: Map(뷰 id -> { n }(array1d, 쓰인 마지막 색인 + 1) 또는 { rows, cols }(array2d))
+ * 뷰 크기는 기록에 마지막 값 하나만 남으므로(테스트마다 길이가 달라 상한으로 선언하고 채운 배열), 그리는 쪽에서 쓰이지 않은 꼬리를 뺀다
+ */
+export function usedExtents(views, frames) {
+  const byId = new Map()
+  const out = new Map()
+  for (const d of Array.isArray(views) ? views : []) {
+    if (!d || (d.type !== 'array1d' && d.type !== 'array2d')) continue
+    byId.set(d.id, d)
+    out.set(d.id, d.type === 'array1d' ? { n: 0 } : { rows: 0, cols: 0 })
+  }
+  if (!byId.size) return out
+  for (const f of Array.isArray(frames) ? frames : []) {
+    for (const o of opsOf(f)) {
+      const a = o && o.args
+      const d = a && byId.get(a.v)
+      if (!d || typeof o.op !== 'string') continue
+      const verb = o.op.slice(o.op.indexOf('.') + 1)
+      if (verb === 'set' && blankValue(a.value, d.fill)) continue
+      if (verb !== 'set' && verb !== 'mark' && verb !== 'pointer' && verb !== 'swap') continue
+      const e = out.get(d.id)
+      if (d.type === 'array1d') {
+        for (const i of verb === 'swap' ? [a.i, a.j] : [a.at]) {
+          if (Number.isInteger(i) && i >= 0 && i < (d.size || 0) && i + 1 > e.n) e.n = i + 1
+        }
+      } else if (Array.isArray(a.at)) {
+        const [r, cc] = a.at
+        if (Number.isInteger(r) && Number.isInteger(cc) && r >= 0 && cc >= 0 && r < (d.rows || 0) && cc < (d.cols || 0)) {
+          if (r + 1 > e.rows) e.rows = r + 1
+          if (cc + 1 > e.cols) e.cols = cc + 1
+        }
+      }
+    }
+  }
+  return out
+}
+
+/* 쓰인 범위로 줄인 선언과 상태. 줄일 것이 없으면 받은 것 그대로 */
+function trimmedLegacy(d, s, ext) {
+  if (!ext) return { d, s }
+  if (d.type === 'array1d') {
+    if (!(d.size > TRIM_MIN_SIZE) || ext.n >= d.size) return { d, s }
+    const n = Math.max(1, ext.n)
+    const pointers = {}
+    for (const [name, at] of Object.entries(s.pointers || {})) if (at <= n) pointers[name] = at
+    return { d: { ...d, size: n }, s: { ...s, pointers } }
+  }
+  const rows = d.rows || 0, cols = d.cols || 0
+  if (!(rows * cols > TRIM_MIN_CELLS) || (ext.rows >= rows && ext.cols >= cols)) return { d, s }
+  const R = Math.max(1, Math.min(rows, ext.rows)), C = Math.max(1, Math.min(cols, ext.cols))
+  const cut = (list) => {
+    const o = []
+    for (let r = 0; r < R; r++) for (let cc = 0; cc < C; cc++) o.push(list[r * cols + cc])
+    return o
+  }
+  return { d: { ...d, rows: R, cols: C }, s: { ...s, values: cut(s.values), tags: cut(s.tags) } }
+}
+
+export function linesOf(meta, input, history = null, frames = null) {
   if (input && input.record === 'kit') {
     const scene = input.composition && Array.isArray(input.composition.scene) ? input.composition.scene : []
     return scene.map((text, line) => {
@@ -130,6 +197,7 @@ export function linesOf(meta, input, history = null) {
   }
   const decls = (Array.isArray(meta && meta.views) ? meta.views : []).filter((d) => d && d.type !== 'log' && byLegacyType(d.type))
   const scalarDecls = decls.filter((d) => d.type === 'scalars')
+  const extents = frames ? usedExtents(decls, frames) : new Map()
   const { main, side } = arrangeViews(decls, meta && meta.categories)
   const line = (d, area) => {
     const comp = byLegacyType(d.type)
@@ -138,7 +206,8 @@ export function linesOf(meta, input, history = null) {
       props: (st, recent) => {
         const s = st.views.get(d.id)
         if (!s) return null
-        const p = comp.fromLegacy(d, s, recent)
+        const t = d.type === 'array1d' || d.type === 'array2d' ? trimmedLegacy(d, s, extents.get(d.id)) : { d, s }
+        const p = comp.fromLegacy(t.d, t.s, recent)
         // 격자에 포인터도 현재 칸 표시(active, compare)도 없으면 scalars 뷰의 행·열 이름 쌍이 가리키는 칸에 포인터를 둔다
         const marked = p && Array.isArray(p.tags) && p.tags.some((t) => t === 'active' || t === 'compare')
         if (comp.name === 'grid' && p && Array.isArray(p.pointers) && !p.pointers.length && !marked) {
@@ -222,7 +291,7 @@ export function createSceneModel() {
     const frames = view.frames || []
     const meta = view.meta || {}
     const replay = createReplay({ meta, frames })
-    const lines = linesOf(meta, input, historyOf({ meta, frames }))
+    const lines = linesOf(meta, input, historyOf({ meta, frames }), frames)
     c = { frames, meta, record, comp, replay, lines, layouts: [], cache: null, W: DEFAULT_W, H: DEFAULT_H, legend: [] }
     // 고정 배치: 마지막 프레임 props 로 한 번
     const last = replay.at(replay.total)

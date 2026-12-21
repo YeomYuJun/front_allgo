@@ -109,3 +109,68 @@ describe('tracer runtime', () => {
     expect(meta.unverifiedViews).toEqual(['g'])
   })
 })
+
+describe('records that do not change the view state', () => {
+  const lines = (env) => env.frames.map((f) => `${f.line}:${f.op}`)
+
+  it('emits no frame for a repeated scalar value, a pointer at the same place or a redeclared node and edge', () => {
+    const { __t, envelope } = createTracer()
+    __t.view('vars', 'scalars'); __t.view('a', 'array1d', { size: 4, fill: 0 }); __t.view('g', 'graph')
+    for (let k = 0; k < 3; k++) {
+      __t.__l(10); __t.set('vars', 'pos', 0)
+      __t.__l(11); __t.pointer('a', 'i', 2)
+      __t.__l(12); __t.node('g', 1, '1')
+      __t.__l(13); __t.edge('g', 1, 2)
+    }
+    __t.__l(10); __t.set('vars', 'pos', 5)
+    __t.__l(11); __t.pointer('a', 'i', 3)
+    const env = envelope()
+    expect(lines(env)).toEqual(['10:scalars.set', '11:array1d.pointer', '12:graph.node', '13:graph.edge', '10:scalars.set', '11:array1d.pointer'])
+    expect(env.violation).toBeUndefined()
+    expect(validateTrace(env)).toEqual([])
+  })
+
+  it('keeps the first frame of each record site and of each view, so a site that ran and a recorded view still show in the frames', () => {
+    const { __t, envelope } = createTracer()
+    __t.view('vars', 'scalars'); __t.view('a', 'array1d', { size: 3, fill: 0 }); __t.view('b', 'array1d', { size: 3, fill: 0 })
+    __t.__l(4); __t.set('vars', 'x', 1)
+    // 다른 기록 자리가 같은 값을 쓴다: 그 자리의 첫 프레임이라 남는다
+    __t.__l(8); __t.set('vars', 'x', 1)
+    __t.__l(8); __t.set('vars', 'x', 1)
+    // 없는 표시를 지우는 기록만 있는 뷰: 그 뷰의 첫 프레임이라 남는다
+    __t.__l(9); __t.unmark('a', 0)
+    __t.__l(9); __t.unmark('b', 0)
+    __t.__l(9); __t.unmark('b', 0)
+    expect(lines(envelope())).toEqual(['4:scalars.set', '8:scalars.set', '9:array1d.unmark', '9:array1d.unmark'])
+  })
+
+  it('keeps every call between begin and end, and keeps records that change a tag or a value', () => {
+    const { __t, envelope } = createTracer()
+    __t.view('a', 'array1d', { size: 3, fill: 0 })
+    __t.__l(2); __t.set('a', 0, 7)
+    __t.__l(3); __t.begin(); __t.pointer('a', 'i', 0); __t.mark('a', 0, 'active'); __t.end()
+    __t.__l(3); __t.begin(); __t.pointer('a', 'i', 0); __t.mark('a', 0, 'active'); __t.end()
+    // 배열 칸에 같은 값을 다시 쓰는 기록은 그 칸을 계산한 단계라 남는다
+    __t.__l(2); __t.set('a', 0, 7)
+    __t.__l(5); __t.mark('a', 0, 'active')
+    __t.__l(5); __t.mark('a', 0, 'active')
+    __t.__l(5); __t.mark('a', 0, 'done')
+    const env = envelope()
+    expect(lines(env)).toEqual(['2:array1d.set', '3:group', '3:group', '2:array1d.set', '5:array1d.mark', '5:array1d.mark'])
+    expect(env.frames[2].args.ops).toHaveLength(2)
+    expect(env.frames[5].args.tag).toBe('done')
+  })
+
+  it('reaches the same final state as the calls it skipped', () => {
+    const { __t, envelope } = createTracer()
+    __t.view('a', 'array1d', { size: 3 })
+    __t.__l(1); __t.sync('a', [1, 2, 3])
+    for (let k = 0; k < 4; k++) { __t.__l(2); __t.set('a', 1, 9); __t.pointer('a', 'i', 1) }
+    __t.__verify('a', [1, 9, 3])
+    const env = envelope()
+    expect(env.meta.verify).toEqual([{ id: 'a', ok: true }])
+    // set 4번과 첫 pointer 1번, sync 1번
+    expect(env.frames).toHaveLength(6)
+  })
+})
+

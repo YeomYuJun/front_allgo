@@ -181,6 +181,55 @@ export function applyOp(decl, st, verb, a, k) {
   }
 }
 
+const sameValue = (x, y) => Object.is(x, y) || (x !== null && y !== null && typeof x === 'object' && typeof y === 'object' && JSON.stringify(x) === JSON.stringify(y))
+
+/*
+ * 이 op 를 적용해도 뷰 상태가 그대로인가(scalars·map 의 같은 값, 같은 표시의 mark, 같은 자리의 pointer, 이미 있는 정점·간선의 재선언).
+ * 트레이서가 이런 기록의 프레임을 내지 않는 데 쓴다. 판정하지 않는 동사와 유형은 false 다(프레임을 낸다).
+ * 배열·격자 칸의 set 은 값이 같아도 false 다. 채움값 0 위에 계산 결과 0 을 쓰는 단계는 그 칸을 계산했다는 기록이라 남긴다.
+ * scalars 는 같은 값이어도 상태의 at(마지막으로 쓴 프레임 번호)이 바뀌지만, 화면의 "방금 바뀐 값" 표시는 값이 바뀐 프레임을 가리키는 쪽이 맞으므로 같은 상태로 본다
+ */
+export function isNoOp(decl, st, verb, a) {
+  if (!decl || !st || !a) return false
+  switch (decl.type) {
+    case 'array1d':
+      if (verb === 'mark') return st.tags[a.at] === a.tag
+      if (verb === 'unmark') return a.at < st.tags.length && (st.tags[a.at] === null || st.tags[a.at] === undefined)
+      if (verb === 'swap') return a.i === a.j
+      if (verb === 'pointer') return a.at === null ? !(a.name in st.pointers) : st.pointers[a.name] === a.at
+      return false
+    case 'array2d': {
+      if (!Array.isArray(a.at)) return false
+      const i = a.at[0] * decl.cols + a.at[1]
+      if (verb === 'mark') return st.tags[i] === a.tag
+      if (verb === 'unmark') return i < st.tags.length && (st.tags[i] === null || st.tags[i] === undefined)
+      return false
+    }
+    case 'graph': {
+      if (verb === 'node') {
+        const n = st.nodes.get(keyOf(a.id))
+        return !!n && (!('label' in a) || sameValue(n.label, a.label))
+      }
+      if (verb === 'edge') {
+        const e = st.edges.get(edgeKey(decl, a.from, a.to))
+        return !!e && (!('w' in a) || sameValue(e.w, a.w))
+      }
+      return false
+    }
+    case 'map': {
+      if (verb !== 'put') return false
+      const e = st.entries.get(keyOf(a.key))
+      return !!e && sameValue(e.value, 'value' in a ? a.value : null)
+    }
+    case 'scalars': {
+      const v = st.vars.get(keyOf(a.name))
+      return !!v && sameValue(v.value, a.value)
+    }
+    default:
+      return false
+  }
+}
+
 /* 프레임(그룹 포함)을 뷰별 상태 Map(states: id -> state)에 적용한다 */
 export function applyFrame(declsById, states, frame, k) {
   const ops = frame.op === 'group' ? frame.args.ops : [frame]

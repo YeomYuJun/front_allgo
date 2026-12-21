@@ -6,7 +6,7 @@ import {
   buildViewDecl, mergeViewDecl, buildArgs, violationRecord,
 } from './schema.js'
 import {
-  initState, applyFrame, applyOp, compareState, syncDiff, VERIFIABLE,
+  initState, applyFrame, applyOp, isNoOp, compareState, syncDiff, VERIFIABLE,
   normalizeRecValue, resolveRecKind, recEntry, EMPTY_REFS,
 } from './state.js'
 
@@ -57,6 +57,9 @@ export function createTracer(opts = {}) {
   // 참조 구조의 객체 번호표. 같은 객체가 프레임과 rec 이름 사이에 같은 번호를 갖는다
   const refIds = { map: new WeakMap(), next: 0 }
   const frames = []
+  // 프레임을 한 번이라도 낸 뷰 id 와 기록 자리(줄)
+  const seenViews = new Set()
+  const seenLines = new Set()
   const verifyResults = new Map()
   const violations = []
   const perCode = new Map()
@@ -151,7 +154,14 @@ export function createTracer(opts = {}) {
     const frame = ops.length === 1 ? ops[0] : { op: 'group', args: { ops } }
     if (line !== null) frame.line = line
     pushFrame(frame)
+    markSeen(ops, line)
     applyLive(ops)
+  }
+
+  /* 프레임을 낸 뷰와 기록 자리(줄)를 적어 둔다. record 가 상태를 바꾸지 않는 기록을 뺄 때 본다 */
+  function markSeen(ops, at) {
+    for (const o of ops) if (o.args && o.args.v !== undefined) seenViews.add(o.args.v)
+    if (at !== null && at !== undefined) seenLines.add(at)
   }
 
   function viewOf(viewId) {
@@ -163,6 +173,11 @@ export function createTracer(opts = {}) {
   function record(viewId, verb, positional) {
     const decl = viewOf(viewId)
     const args = buildArgs(decl, verb, positional)
+    // 뷰 상태를 바꾸지 않는 기록(같은 값의 set, 같은 자리의 pointer, 이미 있는 정점의 재선언 등)은 프레임을 내지 않는다.
+    // 재생에서 그 프레임은 직전과 같은 장면의 단계가 된다. __t.rec 과 sync 는 이미 달라진 값만 기록한다.
+    // 그 뷰의 첫 프레임과 그 기록 자리의 첫 프레임은 그대로 낸다(게이트의 coverage 와 실행되지 않는 기록 점검이 프레임 유무로 판정한다).
+    // begin 과 end 사이의 기록은 빼지 않는다
+    if (!group && line !== null && seenLines.has(line) && seenViews.has(viewId) && isNoOp(decl, states.get(viewId), verb, args)) return
     emit([{ op: `${decl.type}.${verb}`, args }], false)
   }
 
@@ -247,7 +262,10 @@ export function createTracer(opts = {}) {
       if (!group) throw new TraceViolation('BAD_GROUP', '__t.end without __t.begin')
       const g = group.frame
       group = null
-      if (g.args.ops.length) pushFrame(g)
+      if (g.args.ops.length) {
+        pushFrame(g)
+        markSeen(g.args.ops, Number.isInteger(g.line) ? g.line : null)
+      }
       if (claimsDirty) { claimsDirty = false; checkClaims() }
     }),
     sync: guard(sync),

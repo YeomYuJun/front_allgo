@@ -49,6 +49,8 @@ function parseArgs(argv) {
     problems: path.join(ROOT, 'eval', 'problems'),
     aiDir: process.env.ALLGOMATH_AI_DIR || path.resolve(ROOT, '..', 'allgomath-ai'),
     dryRun: false,
+    // 모델 호출을 구독으로 로그인한 Claude Code CLI(claude -p)로 대신한다(--model-source cli). API 금액이 들지 않는다
+    cli: false,
     limit: null,
     maxUsd: null,
     routing: null,
@@ -91,6 +93,11 @@ function parseArgs(argv) {
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     if (a === '--dry-run') o.dryRun = true
+    else if (a === '--model-source') {
+      const v = need(i++)
+      if (v !== 'api' && v !== 'cli') throw new Error('--model-source must be api or cli')
+      o.cli = v === 'cli'
+    }
     else if (a === '--no-audit') o.audit = false
     else if (a === '--problems') { o.problems = path.resolve(need(i++)); o.problemsGiven = true }
     else if (a === '--scale') o.scale = need(i++)
@@ -138,6 +145,7 @@ function parseArgs(argv) {
   }
   if (o.limit != null && !(Number.isInteger(o.limit) && o.limit > 0)) throw new Error('--limit must be a positive integer')
   if (o.maxUsd != null && !(o.maxUsd > 0)) throw new Error('--max-usd must be positive')
+  if (o.cli && o.dryRun) throw new Error('--model-source cli cannot be used with --dry-run')
   if (!(o.totalCap > 0)) throw new Error('--total-cap must be positive')
   if (!(Number.isInteger(o.concurrency) && o.concurrency >= 1 && o.concurrency <= 16)) throw new Error('--concurrency must be an integer from 1 to 16')
   if (o.code != null && o.code !== 'baseline' && o.code !== 'branch') throw new Error('--code must be baseline or branch')
@@ -234,7 +242,7 @@ async function startEvalServer(o, { label, routingOverlay, budgetUsd, secret, ou
   const logDir = path.join(outDir, label, 'logs')
   mkdirSync(logDir, { recursive: true })
   const args = []
-  if (!o.dryRun) {
+  if (!o.dryRun && !o.cli) {
     if (!existsSync(o.envFile)) throw new Error(`${o.envFile} not found. Give the file with ANTHROPIC_API_KEY by --env-file`)
     args.push(`--env-file=${o.envFile}`)
   }
@@ -251,9 +259,11 @@ async function startEvalServer(o, { label, routingOverlay, budgetUsd, secret, ou
     ALLGOMATH_AI_ROUTING_FILE: routingOverlay ? path.resolve(o.aiDir, routingOverlay) : '',
     ALLGOMATH_AI_EVAL_FAKE_DIR: o.dryRun ? o.problems : '',
     ALLGOMATH_AI_EVAL_SEED_FILE: o.seedFile || '',
+    ALLGOMATH_AI_EVAL_CLI: o.cli ? '1' : '',
     LOG_LEVEL: 'warn',
   }
-  if (o.dryRun) env.ANTHROPIC_API_KEY = ''
+  // 가짜 게이트웨이와 구독 CLI 실행은 API 키를 쓰지 않는다. 환경에 키가 있어도 서버와 그 자식 프로세스에 넘기지 않는다
+  if (o.dryRun || o.cli) env.ANTHROPIC_API_KEY = ''
   const proc = spawn(process.execPath, args, { cwd: o.aiDir, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
   const tail = []
   const keep = (d) => {
@@ -1206,7 +1216,7 @@ function renderReport(meta, configs) {
   const head = [
     `# AI Problem Lab 평가 결과 ${meta.startedAt}`,
     '',
-    `- 모드: ${meta.dryRun ? 'dry-run(가짜 게이트웨이, API 호출 없음. 비용은 프롬프트 바이트 수로 어림한 값)' : '실제 Claude API'}`,
+    `- 모드: ${meta.dryRun ? 'dry-run(가짜 게이트웨이, API 호출 없음. 비용은 프롬프트 바이트 수로 어림한 값)' : meta.modelSource === 'cli' ? '구독 CLI(claude -p 로 모델 호출을 대신함. API 청구 없음. 비용은 CLI 가 보고한 토큰을 정가로 환산한 값이고, 출력 상한·캐시·서버 측 폴백은 운영 호출과 다르다)' : '실제 Claude API'}`,
     `- 평가 세트: ${meta.problemCount}문제 (${meta.problemsDir})`,
     `- 비용 상한: $${meta.maxUsd} / 누적 ${usd(meta.spentUsd)}${meta.stoppedByCap ? ' / 상한에 도달해 멈춤' : ''}`,
     `- 감사: ${meta.audit ? '켬' : '끔'}`,
@@ -1358,7 +1368,7 @@ async function rescoreDir(o, dir, { catalog }) {
   writeFileSync(path.join(dir, 'rescore.md'), report, 'utf8')
   writeFileSync(path.join(dir, 'rescored.json'), JSON.stringify({ meta, configs: data.configs }, null, 2), 'utf8')
   // 실제 실행 결과만 카탈로그에 넣는다
-  if (catalog && !data.meta.dryRun) updateCatalog(o, { rows: data.configs[0].rows, meta: data.meta, outDir: dir, usdSpent: spentIn(dir) }, probDir)
+  if (catalog && !data.meta.dryRun && data.meta.modelSource !== 'cli') updateCatalog(o, { rows: data.configs[0].rows, meta: data.meta, outDir: dir, usdSpent: spentIn(dir) }, probDir)
   for (const c of data.configs) {
     const m = c.pass.metrics
     console.log(`[${c.label}] pass ${c.pass.pass}/${c.pass.total}, replay quality ${c.pass.quality.pass}/${c.pass.total} (judged ${c.pass.quality.judged}, unknown ${c.pass.quality.unknown}), render ${m.render.pass}/${m.n} (unknown ${m.render.unknown}), answer ${m.answer.pass}/${m.n} (unknown ${m.answer.unknown}), negative ${c.pass.negative.pass}/${c.pass.negative.n}`)
@@ -1732,7 +1742,7 @@ function rebuildCatalog(o) {
   const items = []
   for (const dir of dirs) {
     const data = readResults(dir)
-    if (data.meta.dryRun) continue
+    if (data.meta.dryRun || data.meta.modelSource === 'cli') continue
     const x = catalogRunOf(all, { rows: data.configs[0].rows, meta: data.meta, outDir: dir, usdSpent: spentIn(dir) })
     if (x) items.push(x)
   }
@@ -1801,7 +1811,7 @@ function extractExemplars(o) {
   let unusable = 0
   for (const { d } of dirs) {
     const data = readResults(d)
-    if (data.meta.dryRun) continue
+    if (data.meta.dryRun || data.meta.modelSource === 'cli') continue
     for (const row of data.configs[0].rows) {
       const p = all.get(row.id)
       if (!p || setOf(p) !== 'aux' || !judgeRow({ ...row, category: p.category, expected: p.expected }).pass) continue
@@ -2057,7 +2067,7 @@ function selectProblems(o) {
 /* 결과 폴더의 metrics.json(실행 규모, 지표). 같은 규모의 직전 실행을 찾는 데 쓴다 */
 function writeMetricsFile(outDir, meta, cfg) {
   writeFileSync(path.join(outDir, 'metrics.json'), JSON.stringify({
-    runId: path.basename(outDir), at: meta.startedAt, scale: meta.scale || null, dryRun: !!meta.dryRun, sets: meta.sets || [],
+    runId: path.basename(outDir), at: meta.startedAt, scale: meta.scale || null, dryRun: !!meta.dryRun, modelSource: meta.modelSource || (meta.dryRun ? 'fake' : 'api'), sets: meta.sets || [],
     problems: cfg ? cfg.rows.length : 0, metrics: cfg && cfg.pass ? cfg.pass.metrics : null, ids: cfg ? cfg.rows.map((r) => r.id) : [],
   }, null, 2), 'utf8')
 }
@@ -2073,7 +2083,8 @@ export function latestOfScale(outRoot, scale, dryRun, exclude) {
     if (!existsSync(f)) continue
     let m
     try { m = JSON.parse(readFileSync(f, 'utf8').replace(/^\uFEFF/, '')) } catch { continue }
-    if (m.scale !== scale || !!m.dryRun !== !!dryRun || !m.metrics) continue
+    // 구독 CLI 실행은 운영 호출과 조건이 달라 같은 규모의 직전 실행으로 쓰지 않는다
+    if (m.scale !== scale || !!m.dryRun !== !!dryRun || !m.metrics || m.modelSource === 'cli') continue
     if (!best || m.at > best.m.at) best = { dir, m }
   }
   return best
@@ -2148,9 +2159,11 @@ async function main() {
 
   // 실제 실행은 금액 원장의 누계로 총액 상한을 지킨다. --max-usd 가 없으면 남은 금액 전부
   const ledger = ledgerPath()
-  const before = o.dryRun ? null : readLedger(ledger)
-  if (o.dryRun) {
-    if (o.maxUsd == null) o.maxUsd = 3
+  // 원장은 실제 API 실행만 적는다. 구독 CLI 실행의 금액은 정가로 환산한 값이라 청구액이 아니다
+  const noLedger = o.dryRun || o.cli
+  const before = noLedger ? null : readLedger(ledger)
+  if (noLedger) {
+    if (o.maxUsd == null) o.maxUsd = o.cli ? 1000 : 3
   } else {
     const left = o.totalCap - before
     if (left <= 0) throw new Error(`spend ledger total $${before.toFixed(4)} has reached the cap $${o.totalCap} (${ledger})`)
@@ -2163,7 +2176,7 @@ async function main() {
   const byId = new Map(problems.map((p) => [p.id, p]))
 
   const startedAt = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
-  const outDir = o.out || path.join(ROOT, 'eval', 'out', `${startedAt}${o.dryRun ? '-dry' : ''}`)
+  const outDir = o.out || path.join(ROOT, 'eval', 'out', `${startedAt}${o.dryRun ? '-dry' : o.cli ? '-cli' : ''}`)
   mkdirSync(outDir, { recursive: true })
   if (replay) {
     const keep = new Set(problems.map((p) => p.id))
@@ -2269,7 +2282,7 @@ async function main() {
   } finally {
     await cleanup()
     // 실행이 중간에 죽어도 감사 로그에 남은 금액을 원장에 적는다
-    if (!o.dryRun) {
+    if (!noLedger) {
       const n = results.reduce((s, c) => s + c.rows.length, 0)
       ledgerAfter = appendLedger(ledger, { at: startedAt, command, problems: n, usdSpent: spentIn(outDir) })
       console.log(`spend ledger: total $${ledgerAfter.toFixed(4)} (${ledger})`)
@@ -2280,7 +2293,7 @@ async function main() {
   const spend = spendSummary(allRows, { ledgerTotalUsd: ledgerAfter, totalCap: o.totalCap })
   const load = loadSummary(allRows, auditRowsIn(outDir))
   const meta = {
-    startedAt, dryRun: o.dryRun, problemsDir: o.problems, problemCount: problems.length, maxUsd: o.maxUsd, spentUsd: spent, stoppedByCap, audit: o.audit,
+    startedAt, dryRun: o.dryRun, modelSource: o.dryRun ? 'fake' : o.cli ? 'cli' : 'api', problemsDir: o.problems, problemCount: problems.length, maxUsd: o.maxUsd, spentUsd: spent, stoppedByCap, audit: o.audit,
     feRoot: o.feRoot, aiDir: o.aiDir, command, spend, load, code: o.code || null, feHead: heads.fe, aiHead: heads.ai,
     concurrency: o.concurrency, scene: o.scene, mistake: o.mistake, custom: o.custom, replayGates: o.replayGates, scale: o.scale, sets: o.sets, baseline: results.length ? baselineOf(o, byId, results[0].rows) : null,
   }
@@ -2291,7 +2304,7 @@ async function main() {
   // 스모크 규모: 지정한 저장 결과를 지금 기준으로 다시 판정해 지표를 같은 보고서에 붙인다
   const smoke = o.scale === 'smoke' && o.smokeResults.length ? await smokeRescore(o) : null
   writeFileSync(path.join(outDir, 'report.md'), `${renderReport(meta, results)}\n${cmpScale ? `${cmpScale.text}\n` : ''}${smoke ? `${smoke}\n` : ''}${renderSpend(spend)}\n${renderLoad(load, o.concurrency)}`, 'utf8')
-  if (!o.dryRun && results.length) updateCatalog(o, { rows: results[0].rows, meta, outDir, usdSpent: spend.usd })
+  if (!noLedger && results.length) updateCatalog(o, { rows: results[0].rows, meta, outDir, usdSpent: spend.usd })
   for (const c of results) {
     const s = c.summary
     console.log(`[${c.label}] pass ${c.pass.pass}/${c.pass.total}, replay quality ${c.pass.quality.pass}/${c.pass.total}${c.pass.negative.n ? `, negative ${c.pass.negative.pass}/${c.pass.negative.n}` : ''}, gates ${pct(s.gatesPassed, s.problems)}, avg ${s.avgPipelineUsd == null ? '-' : usd(s.avgPipelineUsd)}/problem`)

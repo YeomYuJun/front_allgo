@@ -247,6 +247,45 @@ describe('record placement', () => {
     expect(codesOf(checkPlacement(SRC, plan, { mode: 'kit' }).violations)).toEqual(['REC_MISPLACED'])
   })
 
+  it('does not ask for a record of a write inside a helper function with parameters, and still asks inside a wrapper without parameters', () => {
+    const UF = [
+      'const parent = [0, 1, 2, 3];',
+      'function find(x) {',
+      '  while (parent[x] !== x) {',
+      '    parent[x] = parent[parent[x]];',
+      '    x = parent[x];',
+      '  }',
+      '  return x;',
+      '}',
+      'const edges = [[0, 1], [2, 3]];',
+      'for (const [a, b] of edges) {',
+      '  const ra = find(a);',
+      '  const rb = find(b);',
+      '  parent[ra] = rb;',
+      '}',
+      'console.log(parent.join(" "));',
+    ].join('\n')
+    const views = [{ id: 'parent', type: 'array1d', bind: 'parent' }]
+    const ins = (lines) => ({ insertions: [{ afterLine: 1, call: "__t.view('parent', 'array1d')" }, { afterLine: 1, call: "__t.sync('parent', parent)" }, ...lines.map((l) => ({ afterLine: l, call: "__t.sync('parent', parent)" }))], views })
+    // 합치는 줄(13) 뒤에만 기록: find 안의 경로 압축(4번 줄)은 위반이 아니다
+    expect(checkPlacement(UF, ins([13])).violations).toEqual([])
+    // 합치는 줄의 기록도 없으면 반복문 안의 쓰기(13번 줄)는 여전히 위반이다
+    expect(checkPlacement(UF, ins([])).violations).toEqual([expect.objectContaining({ code: 'WRITE_UNRECORDED', name: 'parent', writeLine: 13 })])
+
+    const WRAPPED = [
+      'const dp = [0, 0, 0, 0];',
+      'function main() {',
+      '  for (let i = 1; i < 4; i++) {',
+      '    dp[i] = dp[i - 1] + i;',
+      '  }',
+      '}',
+      'main();',
+      'console.log(dp[3]);',
+    ].join('\n')
+    const p = checkPlacement(WRAPPED, { insertions: [{ afterLine: 1, call: "__t.view('dp', 'array1d')" }, { afterLine: 1, call: "__t.sync('dp', dp)" }, { afterLine: 7, call: "__t.sync('dp', dp)" }], views: [{ id: 'dp', type: 'array1d', bind: 'dp' }] })
+    expect(p.violations).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'WRITE_UNRECORDED', name: 'dp', writeLine: 4 })]))
+  })
+
   it('skips input reading before the first record and verbs calls covered by the view bind', () => {
     const p = checkPlacement(SRC, { insertions: [
       { afterLine: 5, call: "__t.view('dp', 'array1d', { size: 3 })" },

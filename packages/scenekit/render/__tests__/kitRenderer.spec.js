@@ -2,6 +2,8 @@ import { describe, it, expect } from 'vitest'
 import { createKitRenderer, createAutoRenderer, rendererSetting, pickRenderer, linesOf } from '../kitRenderer.js'
 import { boundsOf, countOutside, countTextOverlaps, countTextShapeOverlaps, segmentHitsBox, sceneMetrics, glyphBox } from '../metrics.js'
 import { checkScene } from '../../scene/node.js'
+import { usedExtents, TRIM_MIN_SIZE } from '../model.js'
+import { createReplay } from '../../trace/replay.js'
 
 // 그리기 호출을 받아 두기만 하는 2D 컨텍스트
 function fakeCtx() {
@@ -211,5 +213,74 @@ describe('scene metrics', () => {
     expect(countTextShapeOverlaps([far, point, axis])).toBe(0)
     expect(segmentHitsBox(0, 5, 10, 5, { x: 2, y: 0, w: 4, h: 10 })).toBe(true)
     expect(segmentHitsBox(0, 20, 10, 20, { x: 2, y: 0, w: 4, h: 10 })).toBe(false)
+  })
+})
+
+describe('unused tail cells of a legacy array or grid', () => {
+  const replayOf = (env) => createReplay(env)
+  const propsAt = (env, id) => {
+    const line = linesOf(env.meta, null, null, env.frames).find((l) => l.title === id)
+    const r = replayOf(env)
+    return line.props(r.at(r.total), { k: r.total, ops: [] })
+  }
+
+  it('finds the used range from values, marks, pointers and swaps, and skips fill, null and blank strings', () => {
+    const views = [{ id: 'a', type: 'array1d', size: 100, fill: -1 }, { id: 'g', type: 'array2d', rows: 128, cols: 128, fill: 9 }]
+    const frames = [
+      { op: 'group', args: { ops: [
+        { op: 'array1d.set', args: { v: 'a', at: 0, value: 5 } },
+        { op: 'array1d.set', args: { v: 'a', at: 40, value: ' ' } },
+        { op: 'array1d.set', args: { v: 'a', at: 50, value: -1 } },
+      ] } },
+      { op: 'array1d.pointer', args: { v: 'a', name: 'i', at: 6 } },
+      { op: 'array1d.pointer', args: { v: 'a', name: 'end', at: 100 } },
+      { op: 'array1d.mark', args: { v: 'a', at: 3, tag: 'active' } },
+      { op: 'array2d.set', args: { v: 'g', at: [2, 10], value: 1 } },
+      { op: 'array2d.mark', args: { v: 'g', at: [6, 1], tag: 'done' } },
+      { op: 'array2d.set', args: { v: 'g', at: [90, 90], value: 9 } },
+    ]
+    const e = usedExtents(views, frames)
+    expect(e.get('a')).toEqual({ n: 7 })
+    expect(e.get('g')).toEqual({ rows: 7, cols: 11 })
+  })
+
+  it('draws a padded 100-cell array with its 3 used cells and drops the pointer past the cut', () => {
+    const env = {
+      meta: { views: [{ id: 'p', type: 'array1d', size: 100, chars: true }] },
+      frames: [
+        { op: 'group', args: { ops: ['R', 'D', 'D', ...Array(97).fill(' ')].map((value, at) => ({ op: 'array1d.set', args: { v: 'p', at, value } })) } },
+        { op: 'array1d.pointer', args: { v: 'p', name: 'i', at: 1 } },
+        { op: 'array1d.pointer', args: { v: 'p', name: 'end', at: 100 } },
+      ],
+    }
+    const p = propsAt(env, 'p')
+    expect(p.values).toEqual(['R', 'D', 'D'])
+    expect(p.pointers.map((x) => x.name)).toEqual(['i'])
+  })
+
+  it('crops a 128x128 grid to the rows and columns that were written', () => {
+    const env = {
+      meta: { views: [{ id: 'g', type: 'array2d', rows: 128, cols: 128, fill: 0 }] },
+      frames: [
+        { op: 'array2d.set', args: { v: 'g', at: [0, 0], value: 1 } },
+        { op: 'array2d.set', args: { v: 'g', at: [4, 8], value: 7 } },
+        { op: 'array2d.mark', args: { v: 'g', at: [4, 8], tag: 'active' } },
+      ],
+    }
+    const p = propsAt(env, 'g')
+    expect([p.rows, p.cols, p.values.length]).toEqual([5, 9, 45])
+    expect(p.values[4 * 9 + 8]).toBe(7)
+    expect(p.tags[4 * 9 + 8]).toBe('active')
+  })
+
+  it('keeps small arrays and fully used arrays at their declared size', () => {
+    const small = { meta: { views: [{ id: 'a', type: 'array1d', size: TRIM_MIN_SIZE, fill: 0 }] }, frames: [{ op: 'array1d.set', args: { v: 'a', at: 0, value: 1 } }] }
+    expect(propsAt(small, 'a').values).toHaveLength(TRIM_MIN_SIZE)
+    const full = { meta: { views: [{ id: 'a', type: 'array1d', size: 40, fill: 0 }] }, frames: [{ op: 'array1d.set', args: { v: 'a', at: 39, value: 1 } }] }
+    expect(propsAt(full, 'a').values).toHaveLength(40)
+    // 프레임을 넘기지 않으면 자르지 않는다
+    const line = linesOf(small.meta, null).find((l) => l.title === 'a')
+    const r = replayOf(small)
+    expect(line.props(r.at(1), { k: 1, ops: [] }).values).toHaveLength(TRIM_MIN_SIZE)
   })
 })
