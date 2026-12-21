@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { mkdtempSync, writeFileSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { judgeRow, passSummary, compareRuns, ledgerTotal, collectCodes, mergeCatalog, renderCatalog, trendRows, retryDelayOf, qualityOf, consistencyOf, replaySeeds, exemplarOf, loadSummary, tierOf, tierSummary, usedVizSolution, claimsText, regradeKit, metricsSummary, metricDrops, rowRender, parseSetFile, capReached, catalogProblems } from '../../../scripts/ai-eval.mjs'
+import { judgeRow, passSummary, compareRuns, ledgerTotal, collectCodes, mergeCatalog, renderCatalog, trendRows, retryDelayOf, qualityOf, consistencyOf, replaySeeds, exemplarOf, loadSummary, tierOf, tierSummary, usedVizSolution, claimsText, regradeKit, metricsSummary, metricDrops, rowRender, parseSetFile, capReached, catalogProblems, scaleCompare } from '../../../scripts/ai-eval.mjs'
 
 const NO_COST = { pipeline: { usd: 0, calls: [] }, audit: { usd: 0, calls: [] } }
 
@@ -311,5 +311,13 @@ describe('ai-eval run limits and problem folders', () => {
     expect(catalogProblems({ problems: dir }).map((x) => x.id)).toEqual(['boj-1000'])
     expect(catalogProblems({ problems: path.join(dir, 'none') }, dir).map((x) => x.id)).toEqual(['boj-1000'])
     expect(() => catalogProblems({ problems: path.join(dir, 'none') })).toThrow(/problem folder not found/)
+  })
+})
+
+describe('scaleCompare for a subscription CLI run', () => {
+  it('does not compare a CLI run with the latest API run unless a baseline is given', () => {
+    const r = scaleCompare({}, path.join(tmpdir(), 'none'), { scale: 'sample', modelSource: 'cli', dryRun: false }, null)
+    expect(r.drops).toEqual([])
+    expect(r.text).toContain('구독 CLI 실행이라 API 실행과 비교하지 않았다')
   })
 })

@@ -232,7 +232,8 @@ export function answerCheck(expected, counters = new Set()) {
 
 /*
  * 포인터 잔류. 포인터 이름과 같은 이름의 변수 값이 함께 화면에 있을 때, 포인터가 그대로인 동안 변수가 두 번 이상 바뀐 단계.
- * 포인터 자리와 변수 값의 차이(i - 1 같은 보정)는 보지 않고 바뀐 횟수만 센다. verbs 기록은 같은 자리에 다시 찍은 pointer 호출도 갱신으로 센다.
+ * 포인터 자리와 변수 값의 차이(i - 1 같은 보정)는 보지 않고 바뀐 횟수만 센다. verbs 기록에 같은 자리에 다시 찍은 pointer 프레임이 있으면 갱신으로 센다.
+ * 트레이서는 같은 기록 자리의 두 번째부터는 같은 자리 pointer 호출의 프레임을 내지 않으므로(state.js 의 isNoOp), 그런 프레임은 그 자리의 첫 호출이거나 옛 기록에만 있다.
  * 단계 0 부터 step(k, 노드) 를 받는다. done 반환: [{ name, steps: [단계...] }]
  */
 export function stalePointers(frames) {

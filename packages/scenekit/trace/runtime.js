@@ -173,7 +173,7 @@ export function createTracer(opts = {}) {
   function record(viewId, verb, positional) {
     const decl = viewOf(viewId)
     const args = buildArgs(decl, verb, positional)
-    // 뷰 상태를 바꾸지 않는 기록(같은 값의 set, 같은 자리의 pointer, 이미 있는 정점의 재선언 등)은 프레임을 내지 않는다.
+    // 뷰 상태를 바꾸지 않는 기록(같은 값의 scalars, 같은 자리의 pointer, 이미 있는 정점의 재선언 등. 판정은 state.js 의 isNoOp)은 프레임을 내지 않는다.
     // 재생에서 그 프레임은 직전과 같은 장면의 단계가 된다. __t.rec 과 sync 는 이미 달라진 값만 기록한다.
     // 그 뷰의 첫 프레임과 그 기록 자리의 첫 프레임은 그대로 낸다(게이트의 coverage 와 실행되지 않는 기록 점검이 프레임 유무로 판정한다).
     // begin 과 end 사이의 기록은 빼지 않는다

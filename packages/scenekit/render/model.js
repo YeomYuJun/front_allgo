@@ -99,51 +99,66 @@ function placeholder(comp, title) {
 // 작은 배열은 선언 길이 자체가 정보라서 그대로 둔다
 export const TRIM_MIN_SIZE = 24, TRIM_MIN_CELLS = 256
 
-const blankValue = (v, fill) => v === null || v === undefined || v === fill || (typeof v === 'string' && v.trim() === '')
+// 빈 값: null·undefined·공백 문자열. 채움값과 같은 값을 넣은 set 은 그 칸을 계산한 기록이라 빈 값으로 보지 않는다(isNoOp 의 칸 set 과 같은 판단)
+const blankValue = (v) => v === null || v === undefined || (typeof v === 'string' && v.trim() === '')
 
 /*
  * 기존 계측 기록(verbs)의 array1d·array2d 뷰마다 전체 프레임에서 쓰인 범위를 구한다.
- * 쓰였다: 채움값·빈 값·공백 문자열이 아닌 값을 넣었거나, 표시(mark)·포인터·교환(swap)이 그 칸을 가리켰다.
- * 반환: Map(뷰 id -> { n }(array1d, 쓰인 마지막 색인 + 1) 또는 { rows, cols }(array2d))
+ * 쓰였다: 빈 값이 아닌 값을 넣었거나(채움값과 같은 값 포함), 표시(mark)·포인터·교환(swap)이 그 칸을 가리켰다.
+ * 채움값이 0 인 뷰는 범위를 구하지 않는다(자르지 않는다). sync 는 채움값과 같은 칸에 set 을 내지 않아, 입력 데이터의 0 과 쓰이지 않은 칸을 기록으로 구별할 수 없다.
+ * 반환: Map(뷰 id -> { n, sparse }(array1d, 쓰인 마지막 색인 + 1) 또는 { rows, cols, sparse }(array2d))
  * 뷰 크기는 기록에 마지막 값 하나만 남으므로(테스트마다 길이가 달라 상한으로 선언하고 채운 배열), 그리는 쪽에서 쓰이지 않은 꼬리를 뺀다
+ * sparse: 쓰인 색인(격자는 행 번호와 열 번호 각각)이 0 부터 쓰인 끝까지 빈틈 없이 이어지지 않는다. 상한으로 선언하고 앞에서부터 채운 배열은
+ *   빈틈이 없고, 실제 크기로 선언하고 의미로 색인하는 배열(비트마스크 dp 의 인접 비트 마스크처럼 건너뛰는 색인)은 빈틈이 있다. sparse 면 자르지 않는다
  */
 export function usedExtents(views, frames) {
   const byId = new Map()
   const out = new Map()
   for (const d of Array.isArray(views) ? views : []) {
-    if (!d || (d.type !== 'array1d' && d.type !== 'array2d')) continue
+    if (!d || (d.type !== 'array1d' && d.type !== 'array2d') || d.fill === 0) continue
     byId.set(d.id, d)
-    out.set(d.id, d.type === 'array1d' ? { n: 0 } : { rows: 0, cols: 0 })
+    out.set(d.id, d.type === 'array1d' ? { n: 0, sparse: false } : { rows: 0, cols: 0, sparse: false })
   }
   if (!byId.size) return out
+  // 뷰 id -> 쓰인 색인 집합(array1d 는 [색인], array2d 는 [행 번호, 열 번호])
+  const seen = new Map([...byId.keys()].map((id) => [id, [new Set(), new Set()]]))
   for (const f of Array.isArray(frames) ? frames : []) {
     for (const o of opsOf(f)) {
       const a = o && o.args
       const d = a && byId.get(a.v)
       if (!d || typeof o.op !== 'string') continue
       const verb = o.op.slice(o.op.indexOf('.') + 1)
-      if (verb === 'set' && blankValue(a.value, d.fill)) continue
+      if (verb === 'set' && blankValue(a.value)) continue
       if (verb !== 'set' && verb !== 'mark' && verb !== 'pointer' && verb !== 'swap') continue
       const e = out.get(d.id)
       if (d.type === 'array1d') {
         for (const i of verb === 'swap' ? [a.i, a.j] : [a.at]) {
-          if (Number.isInteger(i) && i >= 0 && i < (d.size || 0) && i + 1 > e.n) e.n = i + 1
+          if (!Number.isInteger(i) || i < 0 || i >= (d.size || 0)) continue
+          seen.get(d.id)[0].add(i)
+          if (i + 1 > e.n) e.n = i + 1
         }
       } else if (Array.isArray(a.at)) {
         const [r, cc] = a.at
         if (Number.isInteger(r) && Number.isInteger(cc) && r >= 0 && cc >= 0 && r < (d.rows || 0) && cc < (d.cols || 0)) {
+          seen.get(d.id)[0].add(r)
+          seen.get(d.id)[1].add(cc)
           if (r + 1 > e.rows) e.rows = r + 1
           if (cc + 1 > e.cols) e.cols = cc + 1
         }
       }
     }
   }
+  const gapless = (set, n) => set.size === n
+  for (const [id, e] of out) {
+    const [a, b] = seen.get(id)
+    e.sparse = byId.get(id).type === 'array1d' ? !gapless(a, e.n) : !gapless(a, e.rows) || !gapless(b, e.cols)
+  }
   return out
 }
 
 /* 쓰인 범위로 줄인 선언과 상태. 줄일 것이 없으면 받은 것 그대로 */
 function trimmedLegacy(d, s, ext) {
-  if (!ext) return { d, s }
+  if (!ext || ext.sparse) return { d, s }
   if (d.type === 'array1d') {
     if (!(d.size > TRIM_MIN_SIZE) || ext.n >= d.size) return { d, s }
     const n = Math.max(1, ext.n)

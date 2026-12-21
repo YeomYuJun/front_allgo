@@ -292,6 +292,10 @@ export async function runSolutionGate({
     return { generated: cands.length, passed: passed.length, error: r.ok ? null : r.error, pool: ladder.map((_, rung) => passed.filter((c) => c.rung === rung).map((c) => c.input)) }
   }
   let pool = null
+  // pool 을 대조할 때의 크기 구간. 구간마다 stressCount 를 나눈 몫까지만 대조한다
+  let poolLadder = STRESS_LADDER
+  // 조건을 통과한 후보가 기준보다 적을 때 남은 입력. 기준에는 못 미쳐도 버리지 않고 풀이와 완전탐색을 대조한다
+  let fewInputs = []
   if (checkSrc && brute) {
     let built = null
     try { built = await buildPool('c', 'full', STRESS_LADDER) } catch (e) {
@@ -301,57 +305,96 @@ export async function runSolutionGate({
     if (built) {
       stats.constraint = { generated: built.generated, passed: built.passed, error: built.error }
       if (built.passed < CONSTRAINT_MIN_PASSED) {
-        examplesOnly = true
-        warnings.push({ kind: 'constraint-check-few', generated: built.generated, passed: built.passed })
+        // 큰 입력일수록 조건(정렬, 서로 다른 값, 구간 순서 등)을 우연히 만족하기 어렵다. 개수와 값 범위를 줄인 후보로 한 번 더 거른다
+        // 검사 프로그램 자체의 오류(구문 오류, check 없음, 결과 모양 틀림)는 입력을 줄여도 같으므로 다시 거르지 않는다.
+        // 시간 초과와 출력 상한은 입력 크기에 달려 있어 작은 후보로는 끝날 수 있다
+        const fixedError = built.error && (built.error.status === 'error' || built.error.status === 'bad-output')
+        let small = null
+        if (!fixedError) {
+          try { small = await buildPool('x', 'scaled', SMALL_LADDER) } catch { small = null }
+        }
+        if (small) stats.constraint.small = { generated: small.generated, passed: small.passed, error: small.error }
+        // 합친 입력은 한 구간으로 대조하고, 완전탐색이 시간 초과면 그 구간의 나머지를 건너뛴다. 짧은 입력부터 대조해 큰 입력의 시간 초과가 작은 입력의 대조를 막지 않게 한다
+        const merged = [...new Set([...built.pool.flat(), ...(small ? small.pool.flat() : [])])].sort((a, b) => a.length - b.length)
+        if (merged.length >= CONSTRAINT_MIN_PASSED) {
+          // 합쳐서 기준을 넘으면 그 입력으로 보통의 대조를 한다. 구간을 하나로 두어 stressCount 전체를 그 입력에 쓴다
+          // (구간 셋으로 나누면 stressCount 50 일 때 17건만 대조해 기준 30 에 못 미친다)
+          poolLadder = [STRESS_LADDER[0]]
+          pool = [merged]
+          stats.constraint.pooled = merged.length
+        } else {
+          examplesOnly = true
+          fewInputs = merged
+          warnings.push({ kind: 'constraint-check-few', generated: built.generated + (small ? small.generated : 0), passed: merged.length })
+        }
       } else {
         pool = built.pool
       }
     }
   }
 
+  const mismatches = []
+  // 한 번의 대조 패스. inputs 가 있으면 그 입력(구간별)을, 없으면 ladder 의 크기로 만든 입력을 쓴다.
+  // 입력 생성이 실패하면 거기서 멈추고 그 내용({ rung, message })을, 끝까지 돌면 null 을 돌려준다
+  const stressPass = async (tag, values, ladder, inputs) => {
+    const quota = splitCount(stressCount, ladder.length)
+    for (let rung = 0; rung < ladder.length && mismatches.length < mismatchCap; rung++) {
+      const scale = ladder[rung]
+      const count = inputs ? Math.min(inputs[rung].length, quota[rung]) : quota[rung]
+      for (let k = 0; k < count && mismatches.length < mismatchCap; k++) {
+        onProgress({ phase: 'stress', done: stats.stressExecuted, total: stressCount })
+        let input
+        if (inputs) input = inputs[rung][k]
+        else {
+          try { input = genRetry(ir, `${seed}:${tag}${rung}:${k}`, scale, { values }) } catch (e) {
+            return { rung, message: e instanceof IrError ? e.message : String(e && e.message) }
+          }
+        }
+        // 완전탐색과 풀이를 서로 다른 sandbox(lane)에서 동시에 돌린다. 완전탐색이 시간 초과나 출력 상한이면 풀이 결과는 쓰지 않는다
+        const [b, s] = await Promise.all([
+          run('js', { code: brute.code, stdin: input, timeoutMs: STRESS_TIMEOUT_MS, seed }),
+          run('js', { code: solution.code, stdin: input, timeoutMs: STRESS_TIMEOUT_MS, seed, lane: 1 }),
+        ])
+        if (b.status === 'timeout') { stats.stressSkippedRungs.push({ rung, scale, at: k, values }); break }
+        // 기대 출력이 sandbox 출력 상한을 넘는 입력은 대조할 수 없으므로 빼고 수만 센다
+        if (b.status === 'output-limit') { stats.stressOutputLimited = (stats.stressOutputLimited || 0) + 1; continue }
+        stats.stressExecuted++
+        if (values === 'scaled') stats.stressScaledValues = (stats.stressScaledValues || 0) + 1
+        if (b.status !== 'ok') { mismatches.push({ input, who: 'brute', status: b.status, error: b.error, brute: b.stdout, solution: s.stdout }); continue }
+        if (s.status !== 'ok') { mismatches.push({ input, who: 'solution', status: s.status, error: s.error, brute: b.stdout, solution: s.stdout }); continue }
+        const j = await judgeOutputs({ ir, run, checker, input, reference: b.stdout, actual: s.stdout })
+        if (!j.ok) mismatches.push({ input, who: 'either', why: j.why, brute: b.stdout, solution: s.stdout })
+      }
+    }
+    return null
+  }
+  // 반례가 나왔을 때의 실패 결과. 가장 짧은 입력을 반례로 고른다
+  const failStress = () => {
+    const m = mismatches.reduce((a, b) => (b.input.length < a.input.length ? b : a))
+    counterexample = { input: clip(m.input), brute: clip(m.brute), solution: clip(m.solution), who: m.who, status: m.status || 'wrong' }
+    return fail('stress', { mismatches: mismatches.length, executed: stats.stressExecuted }, m.who)
+  }
+
   if (examplesOnly) {
-    if (!stressBlocked) warnings.push({ kind: 'examples-only', constraints: ir.unmodeledConstraints })
+    // 조건을 통과한 후보가 기준보다 적어도 있는 만큼은 대조한다. 불일치가 나오면 보통의 대조와 같이 실패로 돌려준다.
+    // 불일치가 없으면 대조 수가 기준에 못 미치므로 예제만 대조한 결과로 남는다(stats.stressExecuted 에 대조한 수가 남는다)
+    if (fewInputs.length && brute && !stressBlocked) {
+      await stressPass('f', 'full', [STRESS_LADDER[0]], [fewInputs])
+      if (stats.stressSkippedRungs.length) warnings.push({ kind: 'stress-rung-skipped', rungs: stats.stressSkippedRungs })
+      if (mismatches.length) {
+        // 실패 결과는 예제만 대조한 통과가 아니다(보통의 대조 실패와 같은 값)
+        examplesOnly = false
+        return failStress()
+      }
+    }
+    // 무작위 입력을 하나라도 대조했으면 "만들 수 없어 예제로만 확인" 경고는 내지 않는다(constraint-check-few 가 사유를 적는다)
+    if (!stressBlocked && !stats.stressExecuted) warnings.push({ kind: 'examples-only', constraints: ir.unmodeledConstraints })
   } else {
     // 스트레스 비교
     if (brute) {
       // 거른 입력으로 대조할 때는 통과분 수가 기준이다(30 이상이면 대조한다)
       const required = pool ? Math.min(minExecuted, CONSTRAINT_MIN_PASSED) : minExecuted
-      const mismatches = []
-      // 한 번의 대조 패스. inputs 가 있으면 그 입력(구간별)을, 없으면 ladder 의 크기로 만든 입력을 쓴다.
-      // 입력 생성이 실패하면 거기서 멈추고 그 내용({ rung, message })을, 끝까지 돌면 null 을 돌려준다
-      const stressPass = async (tag, values, ladder, inputs) => {
-        const quota = splitCount(stressCount, ladder.length)
-        for (let rung = 0; rung < ladder.length && mismatches.length < mismatchCap; rung++) {
-          const scale = ladder[rung]
-          const count = inputs ? Math.min(inputs[rung].length, quota[rung]) : quota[rung]
-          for (let k = 0; k < count && mismatches.length < mismatchCap; k++) {
-            onProgress({ phase: 'stress', done: stats.stressExecuted, total: stressCount })
-            let input
-            if (inputs) input = inputs[rung][k]
-            else {
-              try { input = genRetry(ir, `${seed}:${tag}${rung}:${k}`, scale, { values }) } catch (e) {
-                return { rung, message: e instanceof IrError ? e.message : String(e && e.message) }
-              }
-            }
-            // 완전탐색과 풀이를 서로 다른 sandbox(lane)에서 동시에 돌린다. 완전탐색이 시간 초과나 출력 상한이면 풀이 결과는 쓰지 않는다
-            const [b, s] = await Promise.all([
-              run('js', { code: brute.code, stdin: input, timeoutMs: STRESS_TIMEOUT_MS, seed }),
-              run('js', { code: solution.code, stdin: input, timeoutMs: STRESS_TIMEOUT_MS, seed, lane: 1 }),
-            ])
-            if (b.status === 'timeout') { stats.stressSkippedRungs.push({ rung, scale, at: k, values }); break }
-            // 기대 출력이 sandbox 출력 상한을 넘는 입력은 대조할 수 없으므로 빼고 수만 센다
-            if (b.status === 'output-limit') { stats.stressOutputLimited = (stats.stressOutputLimited || 0) + 1; continue }
-            stats.stressExecuted++
-            if (values === 'scaled') stats.stressScaledValues = (stats.stressScaledValues || 0) + 1
-            if (b.status !== 'ok') { mismatches.push({ input, who: 'brute', status: b.status, error: b.error, brute: b.stdout, solution: s.stdout }); continue }
-            if (s.status !== 'ok') { mismatches.push({ input, who: 'solution', status: s.status, error: s.error, brute: b.stdout, solution: s.stdout }); continue }
-            const j = await judgeOutputs({ ir, run, checker, input, reference: b.stdout, actual: s.stdout })
-            if (!j.ok) mismatches.push({ input, who: 'either', why: j.why, brute: b.stdout, solution: s.stdout })
-          }
-        }
-        return null
-      }
-      let genFail = await stressPass('s', 'full', STRESS_LADDER, pool)
+      let genFail = await stressPass('s', 'full', pool ? poolLadder : STRESS_LADDER, pool)
       // 완전탐색이 시간 초과로 멈춰 대조 수가 모자라면, 개수와 값 범위를 모두 줄인 입력으로 한 번 더 대조한다
       if (!genFail && !mismatches.length && stats.stressExecuted < required && stats.stressSkippedRungs.length) {
         let inputs = null
@@ -361,11 +404,7 @@ export async function runSolutionGate({
         genFail = await stressPass('v', 'scaled', SMALL_LADDER, inputs)
       }
       if (stats.stressSkippedRungs.length) warnings.push({ kind: 'stress-rung-skipped', rungs: stats.stressSkippedRungs })
-      if (mismatches.length) {
-        const m = mismatches.reduce((a, b) => (b.input.length < a.input.length ? b : a))
-        counterexample = { input: clip(m.input), brute: clip(m.brute), solution: clip(m.solution), who: m.who, status: m.status || 'wrong' }
-        return fail('stress', { mismatches: mismatches.length, executed: stats.stressExecuted }, m.who)
-      }
+      if (mismatches.length) return failStress()
       // 반례가 없는데 대조를 끝내지 못했으면 예제만 대조한 결과로 바꾼다
       let blocked = null
       if (genFail) blocked = blockStress('generator', genFail)

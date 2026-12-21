@@ -209,6 +209,74 @@ describe('solutionGate', () => {
     expect(r.ok).toBe(true)
     expect(r.examplesOnly).toBe(true)
     expect(r.warnings.map((w) => w.kind)).toContain('constraint-check-few')
+    expect(r.stats.constraint.small.passed).toBe(0)
+    expect(r.stats.stressExecuted).toBe(0)
+  })
+
+  // 첫 수(N)에 대한 조건. 'N <= 1' 은 보통 후보 300개 중 29개, 작은 후보까지 합쳐 35개가 통과한다(씨앗 gateB 고정)
+  const checkOn = (body) => ({ ...ir, unmodeledConstraints: ['condition'], constraintCheck: `function check(input) { const d = input.trim().split(/\\s+/).map(Number); return ${body} }` })
+  const FEW_BUT_ENOUGH = checkOn('d[0] <= 1')
+  const TOO_FEW = checkOn('d[0] === 1 && d[1] <= 100')
+
+  it('compares as usual when the small candidates bring the passed inputs to 30', async () => {
+    const r = await runSolutionGate({ ir: FEW_BUT_ENOUGH, solution: { code: SOLUTION }, brute: { code: BRUTE }, examples, run: fakeRun() })
+    expect(r.stats.constraint.passed).toBeLessThan(30)
+    expect(r.stats.constraint.small.passed).toBeGreaterThan(0)
+    expect(r.stats.constraint.pooled).toBeGreaterThanOrEqual(30)
+    expect([r.ok, r.examplesOnly, r.stressBlocked]).toEqual([true, false, null])
+    expect(r.stats.stressExecuted).toBe(r.stats.constraint.pooled)
+    expect(r.checks.find((c) => c.check === 'stress').ok).toBe(true)
+  })
+
+  it('compares all merged inputs even with the cached stress count of 50', async () => {
+    const r = await runSolutionGate({ ir: FEW_BUT_ENOUGH, solution: { code: SOLUTION }, brute: { code: BRUTE }, examples, run: fakeRun(), stressCount: 50 })
+    expect([r.ok, r.examplesOnly, r.stressBlocked]).toEqual([true, false, null])
+    expect(r.stats.stressExecuted).toBeGreaterThanOrEqual(30)
+    expect(r.warnings.map((w) => w.kind)).not.toContain('brute-too-slow')
+  })
+
+  it('compares short merged inputs first so a brute timeout on a long one does not stop them', async () => {
+    const base = fakeRun()
+    const slowOnLong = async (lang, req) => {
+      if (req.code === BRUTE && req.stdin.length > 6) return { status: 'timeout', stdout: '', stderr: '', error: null, timeMs: 1000 }
+      return base(lang, req)
+    }
+    const r = await runSolutionGate({ ir: FEW_BUT_ENOUGH, solution: { code: SOLUTION }, brute: { code: BRUTE }, examples: [examples[1]], run: slowOnLong })
+    expect([r.ok, r.examplesOnly, r.stressBlocked]).toEqual([true, false, null])
+    expect(r.stats.stressExecuted).toBeGreaterThanOrEqual(30)
+    // 줄인 값 범위로 다시 대조하지 않고 합친 입력만으로 기준을 채웠다
+    expect(r.stats.stressScaledValues).toBeUndefined()
+  })
+
+  it('fails on a mismatch among fewer than 30 passed inputs', async () => {
+    // N=1 이고 값이 50 보다 크면 1 을 더하는 틀린 풀이. 예제(1 5, 3 1 2 3)는 맞힌다
+    const wrongOnBig = SOLUTION.replace('console.log(s)', 'if (n === 1 && s > 50) {\n  s = s + 1\n}\nconsole.log(s)')
+    const r = await runSolutionGate({ ir: TOO_FEW, solution: { code: wrongOnBig }, brute: { code: BRUTE }, examples, run: fakeRun() })
+    expect(r.stats.constraint.pooled).toBeUndefined()
+    expect([r.ok, r.failed, r.who, r.examplesOnly]).toEqual([false, 'stress', 'either', false])
+    expect(r.stats.stressExecuted).toBeGreaterThan(0)
+    expect(r.stats.stressExecuted).toBeLessThan(30)
+    expect(r.counterexample.input.startsWith('1\n')).toBe(true)
+  })
+
+  it('stays examples only when fewer than 30 passed inputs all match', async () => {
+    const r = await runSolutionGate({ ir: TOO_FEW, solution: { code: SOLUTION }, brute: { code: BRUTE }, examples, run: fakeRun() })
+    expect(r.stats.constraint.pooled).toBeUndefined()
+    expect([r.ok, r.examplesOnly, r.stressBlocked]).toEqual([true, true, null])
+    expect(r.stats.stressExecuted).toBeGreaterThan(0)
+    expect(r.stats.stressExecuted).toBeLessThan(30)
+    // 무작위 입력을 대조했으므로 "만들 수 없어 예제로만" 경고는 없다
+    expect(r.warnings.map((w) => w.kind)).toContain('constraint-check-few')
+    expect(r.warnings.map((w) => w.kind)).not.toContain('examples-only')
+    expect(r.stats.maxRuns).toBe(0)
+  })
+
+  it('does not filter small candidates again when the check program itself fails', async () => {
+    const broken = { ...ir, unmodeledConstraints: ['condition'], constraintCheck: 'function nope() { return true }' }
+    const r = await runSolutionGate({ ir: broken, solution: { code: SOLUTION }, brute: { code: BRUTE }, examples, run: fakeRun() })
+    expect(r.stats.constraint.error).not.toBe(null)
+    expect(r.stats.constraint.small).toBeUndefined()
+    expect([r.ok, r.examplesOnly]).toEqual([true, true])
   })
 })
 

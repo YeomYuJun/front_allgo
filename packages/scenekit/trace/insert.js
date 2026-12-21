@@ -580,9 +580,10 @@ export function observeCode(source, maxVars = 30, maxName = 40) {
  *   WRITE_UNRECORDED(위반): bind 한 변수를 반복문 안에서 대입하는데, 같은 가장 안쪽 반복문 본문에서 그 문장 뒤에 그 변수의 기록이 없다.
  *     동사 기록은 bind 가 그 변수인 뷰의 호출(view 선언 제외)이면 기록으로 친다.
  *     중괄호 없는 한 줄 본문 안의 쓰기는 기록을 둘 자리가 없어 세지 않는다.
- *     매개변수 있는 함수 본문 안의 쓰기도 세지 않는다(보조 함수의 내부 갱신).
+ *     기록 없는 보조 함수(이름 있고 매개변수 있고 본문에 기록이 없는 함수, 예: 유니온 파인드 find) 본문 안의 쓰기도 세지 않는다.
+ *     그런 함수 안의 갱신은 호출한 쪽의 기록이 보여 준다.
  * 두 위반 모두 변수 선언과 반복문 머리의 쓰기는 대상이 아니다. 그 이름의 첫 기록보다 앞에 있고 그 기록과 같은 반복문 안이 아닌 쓰기(입력 읽기, 초기화)도 뺀다.
- * 이름 가림(같은 이름의 안쪽 변수)과 사용자 함수 안에서 일어나는 변경은 구분하지 않는다.
+ * 이름 가림(같은 이름의 안쪽 변수)은 구분하지 않는다. 사용자 함수 안의 변경은 위의 기록 없는 보조 함수만 따로 다룬다.
  */
 const PLACEMENT_SKIP = new Set(['view', 'begin', 'end', 'call', 'ret', 'child', 'enter', 'exit'])
 const MUTATORS = new Set(['push', 'pop', 'shift', 'unshift', 'splice', 'sort', 'reverse', 'fill', 'set', 'add', 'delete', 'clear', 'copyWithin'])
@@ -712,6 +713,18 @@ function functionName(node, parent) {
   return ''
 }
 
+/*
+ * 기록 없는 보조 함수면 그 이름, 아니면 null. 이름이 있고(functionName 이 '' 가 아님) 매개변수가 하나 이상이고,
+ * 본문(여는 줄부터 닫는 줄 앞까지)에 기록 줄(recLines 의 afterLine)이 하나도 없는 함수다
+ */
+function unrecordedHelper(node, parent, recLines) {
+  if (!node.params || !node.params.length) return null
+  const name = functionName(node, parent)
+  if (!name) return null
+  for (const l of recLines) if (l >= node.loc.start.line && l < node.loc.end.line) return null
+  return name
+}
+
 /* 풀이 코드를 파싱해 줄별 쓰기와 쓰기 목록을 만든다. recLines: 기록이 있는 줄 */
 function writeMap(source, recLines) {
   const prog = parse(source, { ...PARSE_OPTS, locations: true })
@@ -724,7 +737,7 @@ function writeMap(source, recLines) {
   }
   // 줄 -> 그 줄에서 끝나는 문장 묶음의 첫 줄
   const fromLine = new Map()
-  // 쓰기 목록: { name, decl, head, line(문장 끝 줄 = 기록을 둘 줄), loop: { start, end } | null, fn: 그 쓰기를 감싼 가장 안쪽의 매개변수 있는 함수 이름(이름 없는 함수는 '', 그런 함수 밖이면 null) }
+  // 쓰기 목록: { name, decl, head, line(문장 끝 줄 = 기록을 둘 줄), loop: { start, end } | null, fn: 그 쓰기를 감싼 기록 없는 보조 함수의 이름(unrecordedHelper, 그런 함수 밖이면 null) }
   const writes = []
   const walk = (node, parent, stmtEnd, loop, head, fn) => {
     const list = node.type === 'Program' || node.type === 'BlockStatement' || node.type === 'StaticBlock'
@@ -736,8 +749,9 @@ function writeMap(source, recLines) {
     let seg = new Set()
     let segFrom = null
     for (const c of children(node)) {
-      // 매개변수가 없는 함수(풀이 전체를 감싼 main, solve 등)는 함수 밖과 같이 본다
-      if (FUNCTIONS.has(c.type)) { walk(c, node, stmtEnd, null, false, c.params && c.params.length ? functionName(c, node) : fn); continue }
+      // 기록 없는 보조 함수(이름 있고 매개변수 있고 본문에 기록이 하나도 없는 함수, 예: 유니온 파인드 find)만 표시한다.
+      // 풀이를 감싼 함수(solve(input), main(lines)), 재귀 본체, 콜백·메서드처럼 기록이 있거나 이름 없는 함수는 함수 밖과 같이 본다
+      if (FUNCTIONS.has(c.type)) { walk(c, node, stmtEnd, null, false, unrecordedHelper(c, node, recLines) || fn); continue }
       let cEnd = stmtEnd, cLoop = loop, cHead = head
       if (list && list.includes(c)) {
         cEnd = c.loc.end.line
@@ -851,7 +865,7 @@ function placementOf(source, items, plan, opts, kit) {
   for (const w of map.writes) {
     // 중괄호 없는 한 줄 본문의 쓰기는 반복문 안에 기록을 둘 자리가 없어 세지 않는다
     if (!w.loop || w.line >= w.loop.end || !binds.has(w.name) || !target(w)) continue
-    // 매개변수 있는 함수 본문 안의 쓰기는 대상이 아니다(유니온 파인드 find 의 경로 압축처럼 호출마다 도는 보조 함수의 내부 갱신).
+    // 기록 없는 보조 함수 본문 안의 쓰기는 대상이 아니다(유니온 파인드 find 의 경로 압축처럼 호출마다 도는 내부 갱신).
     // 2026-12-21 저장 실행의 첫 계측 376건에서 이 위반 73건 중 30건이 이 경우였고(29건이 find), 눈 검토 정답지에서 이 위반만 있던 3문제는 모두 볼 만함이었다
     if (w.fn !== null && w.fn !== undefined) continue
     const key = `${w.name}:${w.line}`

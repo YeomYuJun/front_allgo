@@ -2091,7 +2091,11 @@ export function latestOfScale(outRoot, scale, dryRun, exclude) {
 }
 
 /* 같은 규모 직전 실행과의 비교 절. 반환: { text, drops } */
-function scaleCompare(o, outDir, meta, cfg) {
+export function scaleCompare(o, outDir, meta, cfg) {
+  // 구독 CLI 실행은 출력 상한·캐시가 운영 호출과 달라 API 실행과 자동으로 비교하지 않는다(--baseline 으로 고른 실행과는 비교한다)
+  if (meta.modelSource === 'cli' && !o.baseline) {
+    return { text: [`## 같은 규모 직전 실행과 비교 (${meta.scale})`, '', '- 구독 CLI 실행이라 API 실행과 비교하지 않았다. 비교하려면 --baseline 으로 실행 폴더를 준다.', ''].join('\n'), drops: [] }
+  }
   const base = o.baseline ? { dir: o.baseline, m: existsSync(path.join(o.baseline, 'metrics.json')) ? JSON.parse(readFileSync(path.join(o.baseline, 'metrics.json'), 'utf8')) : null } : latestOfScale(path.join(ROOT, 'eval', 'out'), meta.scale, meta.dryRun, outDir)
   const lines = [`## 같은 규모 직전 실행과 비교 (${meta.scale})`, '']
   if (!base) {
@@ -2132,6 +2136,7 @@ async function main() {
   if (o.rescore) return rescore(o)
   // 스모크 규모: dry-run(API 호출 없음), 카탈로그는 고치지 않는다. --problems 가 없으면 dry-run 문제 폴더(eval-set/problems)
   if (o.scale === 'smoke') {
+    if (o.cli) throw new Error('--model-source cli cannot be used with --scale smoke (smoke runs on the fake gateway)')
     o.dryRun = true
     o.catalog = null
     if (!o.problemsGiven) {

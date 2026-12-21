@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { createTracer } from '../runtime.js'
 import { validateTrace } from '../schema.js'
+import { initState, applyOp, isNoOp } from '../state.js'
 
 const codeOf = (fn) => { try { fn() } catch (e) { return e.code } return null }
 
@@ -159,6 +160,15 @@ describe('records that do not change the view state', () => {
     expect(lines(env)).toEqual(['2:array1d.set', '3:group', '3:group', '2:array1d.set', '5:array1d.mark', '5:array1d.mark'])
     expect(env.frames[2].args.ops).toHaveLength(2)
     expect(env.frames[5].args.tag).toBe('done')
+  })
+
+  it('tells NaN, Infinity and null apart inside a repeated object value', () => {
+    const decl = { id: 'vars', type: 'scalars' }
+    const st = initState(decl)
+    applyOp(decl, st, 'set', { v: 'vars', name: 'xs', value: [null, 1] }, 0)
+    expect(isNoOp(decl, st, 'set', { v: 'vars', name: 'xs', value: [null, 1] })).toBe(true)
+    expect(isNoOp(decl, st, 'set', { v: 'vars', name: 'xs', value: [NaN, 1] })).toBe(false)
+    expect(isNoOp(decl, st, 'set', { v: 'vars', name: 'xs', value: [Infinity, 1] })).toBe(false)
   })
 
   it('reaches the same final state as the calls it skipped', () => {

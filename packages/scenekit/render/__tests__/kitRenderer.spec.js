@@ -224,24 +224,25 @@ describe('unused tail cells of a legacy array or grid', () => {
     return line.props(r.at(r.total), { k: r.total, ops: [] })
   }
 
-  it('finds the used range from values, marks, pointers and swaps, and skips fill, null and blank strings', () => {
+  it('finds the used range from values (fill values included), marks, pointers and swaps, and skips null and blank strings', () => {
     const views = [{ id: 'a', type: 'array1d', size: 100, fill: -1 }, { id: 'g', type: 'array2d', rows: 128, cols: 128, fill: 9 }]
     const frames = [
       { op: 'group', args: { ops: [
         { op: 'array1d.set', args: { v: 'a', at: 0, value: 5 } },
         { op: 'array1d.set', args: { v: 'a', at: 40, value: ' ' } },
-        { op: 'array1d.set', args: { v: 'a', at: 50, value: -1 } },
+        { op: 'array1d.set', args: { v: 'a', at: 50, value: null } },
       ] } },
       { op: 'array1d.pointer', args: { v: 'a', name: 'i', at: 6 } },
       { op: 'array1d.pointer', args: { v: 'a', name: 'end', at: 100 } },
       { op: 'array1d.mark', args: { v: 'a', at: 3, tag: 'active' } },
       { op: 'array2d.set', args: { v: 'g', at: [2, 10], value: 1 } },
       { op: 'array2d.mark', args: { v: 'g', at: [6, 1], tag: 'done' } },
-      { op: 'array2d.set', args: { v: 'g', at: [90, 90], value: 9 } },
+      { op: 'array2d.set', args: { v: 'g', at: [90, 90], value: '' } },
     ]
     const e = usedExtents(views, frames)
-    expect(e.get('a')).toEqual({ n: 7 })
-    expect(e.get('g')).toEqual({ rows: 7, cols: 11 })
+    // 쓰인 색인 0, 3, 6 과 행 2, 6·열 1, 10 은 빈틈이 있어 sparse 다
+    expect(e.get('a')).toEqual({ n: 7, sparse: true })
+    expect(e.get('g')).toEqual({ rows: 7, cols: 11, sparse: true })
   })
 
   it('draws a padded 100-cell array with its 3 used cells and drops the pointer past the cut', () => {
@@ -260,9 +261,10 @@ describe('unused tail cells of a legacy array or grid', () => {
 
   it('crops a 128x128 grid to the rows and columns that were written', () => {
     const env = {
-      meta: { views: [{ id: 'g', type: 'array2d', rows: 128, cols: 128, fill: 0 }] },
+      meta: { views: [{ id: 'g', type: 'array2d', rows: 128, cols: 128, fill: 1000000000 }] },
       frames: [
-        { op: 'array2d.set', args: { v: 'g', at: [0, 0], value: 1 } },
+        // 테스트 입력 5x9 를 앞에서부터 채운 격자
+        { op: 'group', args: { ops: [...Array(45).keys()].map((k) => ({ op: 'array2d.set', args: { v: 'g', at: [Math.floor(k / 9), k % 9], value: 1 } })) } },
         { op: 'array2d.set', args: { v: 'g', at: [4, 8], value: 7 } },
         { op: 'array2d.mark', args: { v: 'g', at: [4, 8], tag: 'active' } },
       ],
@@ -282,5 +284,47 @@ describe('unused tail cells of a legacy array or grid', () => {
     const line = linesOf(small.meta, null).find((l) => l.title === 'a')
     const r = replayOf(small)
     expect(line.props(r.at(1), { k: 1, ops: [] }).values).toHaveLength(TRIM_MIN_SIZE)
+  })
+  it('keeps a tail cell whose computed value equals the fill value', () => {
+    // 채움값 -1 인 dp 의 마지막 칸에 계산 결과 -1 을 넣은 기록. 답이 그 칸이면 잘려서는 안 된다
+    const env = {
+      meta: { views: [{ id: 'dp', type: 'array1d', size: 30, fill: -1 }] },
+      frames: [
+        { op: 'array1d.set', args: { v: 'dp', at: 0, value: 4 } },
+        { op: 'array1d.set', args: { v: 'dp', at: 29, value: -1 } },
+      ],
+    }
+    expect(usedExtents(env.meta.views, env.frames).get('dp').n).toBe(30)
+    expect(propsAt(env, 'dp').values).toHaveLength(30)
+  })
+
+  it('does not cut an array whose used indices skip cells, like a bitmask dp', () => {
+    // 4비트 마스크 중 인접 비트가 없는 것만 쓰는 dp(크기 16 은 실제 크기). 쓰인 끝은 10(0b1010)이지만 앞쪽에도 빈 색인이 있다
+    const masks = [...Array(16).keys()].filter((m) => !(m & (m >> 1)))
+    const env = {
+      meta: { views: [{ id: 'dp', type: 'array1d', size: 32, fill: -1 }] },
+      frames: masks.map((m) => ({ op: 'array1d.set', args: { v: 'dp', at: m, value: 1 } })),
+    }
+    expect(usedExtents(env.meta.views, env.frames).get('dp')).toEqual({ n: 11, sparse: true })
+    expect(propsAt(env, 'dp').values).toHaveLength(32)
+    // 격자도 한 축에 빈틈이 있으면 자르지 않는다
+    const grid = {
+      meta: { views: [{ id: 'g', type: 'array2d', rows: 20, cols: 20, fill: -1 }] },
+      frames: [0, 1, 2].flatMap((r) => [0, 2].map((c) => ({ op: 'array2d.set', args: { v: 'g', at: [r, c], value: 1 } }))),
+    }
+    expect(usedExtents(grid.meta.views, grid.frames).get('g').sparse).toBe(true)
+    const p = propsAt(grid, 'g')
+    expect([p.rows, p.cols]).toEqual([20, 20])
+  })
+
+  it('does not crop a view whose fill value is 0, since input zeros leave no record', () => {
+    // sync 는 채움값과 같은 칸에 set 을 내지 않는다. 아래쪽 행이 전부 0 인 입력 격자와 쓰이지 않은 칸을 구별할 수 없다
+    const env = {
+      meta: { views: [{ id: 'g', type: 'array2d', rows: 30, cols: 30, fill: 0 }] },
+      frames: [{ op: 'array2d.set', args: { v: 'g', at: [2, 3], value: 1 } }],
+    }
+    expect(usedExtents(env.meta.views, env.frames).has('g')).toBe(false)
+    const p = propsAt(env, 'g')
+    expect([p.rows, p.cols]).toEqual([30, 30])
   })
 })

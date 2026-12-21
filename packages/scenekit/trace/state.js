@@ -181,7 +181,9 @@ export function applyOp(decl, st, verb, a, k) {
   }
 }
 
-const sameValue = (x, y) => Object.is(x, y) || (x !== null && y !== null && typeof x === 'object' && typeof y === 'object' && JSON.stringify(x) === JSON.stringify(y))
+// JSON.stringify 는 NaN·Infinity·undefined 를 null 로 바꾸므로 그 값은 따로 이름을 붙여 비교한다([NaN] 과 [null] 은 다른 값)
+const exactJson = (v) => JSON.stringify(v, (_, x) => (x === undefined ? '\u0000undefined' : typeof x === 'number' && !Number.isFinite(x) ? `\u0000${x}` : x))
+const sameValue = (x, y) => Object.is(x, y) || (x !== null && y !== null && typeof x === 'object' && typeof y === 'object' && exactJson(x) === exactJson(y))
 
 /*
  * 이 op 를 적용해도 뷰 상태가 그대로인가(scalars·map 의 같은 값, 같은 표시의 mark, 같은 자리의 pointer, 이미 있는 정점·간선의 재선언).

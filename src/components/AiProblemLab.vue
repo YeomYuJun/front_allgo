@@ -572,7 +572,12 @@ const vizStructure = computed(() => (S.structureMissing && S.structureMissing.st
 const verifiedMeaning = computed(() => {
   const B = S.gates.B
   if (!B) return ''
-  if (B.examplesOnly) return '예제로만 확인했습니다. 무작위 입력으로는 확인하지 못해 다른 입력에서도 맞는지는 알 수 없습니다.'
+  if (B.examplesOnly) {
+    const n = B.stats ? B.stats.stressExecuted : 0
+    return n > 0
+      ? `예제와 무작위 입력 ${n}건으로 확인했습니다. 무작위 대조 수가 통과 기준에 못 미쳐 다른 입력에서도 맞는지는 알 수 없습니다.`
+      : '예제로만 확인했습니다. 무작위 입력으로는 확인하지 못해 다른 입력에서도 맞는지는 알 수 없습니다.'
+  }
   const ran = B.stats && B.stats.maxRuns > 0
   const slow = (B.warnings || []).some((w) => w.kind === 'slow')
   const max = !ran ? ' 최대 크기 입력은 만들거나 실행하지 못해 시간 검사를 하지 않았습니다.'
@@ -619,6 +624,8 @@ const pyCount = computed(() => {
 })
 
 // ---------- 검증 이력 ----------
+// 예제만 통과한 풀이의 대조 범위. 무작위 대조를 했어도 그 수가 통과 기준(입력 조건 통과 입력이 30건 미만, 완전탐색 시간 초과, 입력 생성 실패)에 못 미치면 예제만 통과로 남는다
+const fewCompared = (st) => (st && st.stressExecuted > 0 ? `예제 대조와 무작위 입력 ${st.stressExecuted}건 일치(통과 기준 미달)` : '예제 대조만')
 const history = computed(() => {
   const rows = []
   const A = S.gates.A, B = S.gates.B, C = S.gates.C
@@ -628,12 +635,12 @@ const history = computed(() => {
   if (B && B.ok) {
     const st = B.stats
     const fix = S.repairs.solve ? `, 수정 ${S.repairs.solve}회` : ''
-    rows.push({ cls: '', name: '풀이', text: B.examplesOnly ? `예제 대조만${fix}` : `완전탐색과 ${st.stressExecuted}건을 비교해 모두 일치${fix}` })
+    rows.push({ cls: '', name: '풀이', text: B.examplesOnly ? `${fewCompared(st)}${fix}` : `완전탐색과 ${st.stressExecuted}건을 비교해 모두 일치${fix}` })
   } else if (B) {
     rows.push({ cls: 'f', name: '풀이', text: `${B.failed === 'stress' ? `무작위 입력 ${B.stats.stressExecuted}건 중 불일치` : '검사 실패'}, 수정 ${S.repairs.solve}/${MAX_REPAIRS}회 사용` })
   } else rows.push({ cls: 'x', name: '풀이', text: S.phase === 'running' ? '진행 중' : '만들지 않음' })
   const V = S.vizGate
-  if (S.vizSolution && V) rows.push({ cls: '', name: '시각화용 풀이', text: V.examplesOnly ? '예제 대조만, 시간 검사 안 함' : `완전탐색과 ${V.stats.stressExecuted}건을 비교해 모두 일치, 시간은 검사하지 않음` })
+  if (S.vizSolution && V) rows.push({ cls: '', name: '시각화용 풀이', text: V.examplesOnly ? `${fewCompared(V.stats)}, 시간 검사 안 함` : `완전탐색과 ${V.stats.stressExecuted}건을 비교해 모두 일치, 시간은 검사하지 않음` })
   if (S.phase === 'done' && S.grade === 'NONE') rows.push({ cls: 'x', name: '기록', text: '만들지 않음, 코드만 표시' })
   else if (C && C.ok) rows.push({ cls: '', name: '기록', text: '풀이와 출력이 같고, 같은 입력을 두 번 실행한 기록도 같음' })
   else rows.push({ cls: 'x', name: '기록', text: S.phase === 'running' ? '진행 중' : '만들지 않음' })
@@ -662,7 +669,7 @@ const vhead = computed(() => {
   const B = S.gates.B
   if (S.phase === 'done' && B) {
     const ic = intCheck.value
-    const base = `예제 ${B.stats.examples}/${n}${B.examplesOnly ? ', 예제 대조만' : `, 무작위 입력 ${B.stats.stressExecuted}건 일치`}`
+    const base = `예제 ${B.stats.examples}/${n}${B.examplesOnly ? `, ${fewCompared(B.stats)}` : `, 무작위 입력 ${B.stats.stressExecuted}건 일치`}`
     if (ic === 'mismatch') return { tone: 'warn', text: `확인 필요. ${base}${INT_CHECK_TEXT[ic]}` }
     // 예제만 대조한 풀이는 무작위 대조까지 한 풀이와 머리말을 나눈다
     if (B.examplesOnly) return { tone: 'warn', text: `예제만 통과. ${base}${ic ? INT_CHECK_TEXT[ic] : ''}` }
@@ -683,10 +690,10 @@ const WARN_TEXT = {
   'big-not-compared': 'Python 번역이 최대 크기 입력에서 시간 안에 끝나지 않아 그 입력은 대조하지 못했습니다.',
   'frame-limit': '일부 예제는 실행 기록이 너무 길거나 커서 재생 목록에서 뺐습니다.',
   'no-frames': '일부 예제는 기록할 단계가 없어 재생 목록에서 뺐습니다.',
-  'constraint-check-few': '입력 조건 검사를 통과한 무작위 입력이 적어 예제 대조만 했습니다.',
+  'constraint-check-few': '입력 조건 검사를 통과한 무작위 입력이 30건보다 적어, 통과한 입력만 대조하고 예제만 통과로 남겼습니다.',
   'max-input-filtered': '최대 크기 입력 일부가 입력 조건 검사를 통과하지 못해 실행하지 않았습니다.',
-  'brute-too-slow': '확인용 완전탐색 코드가 줄인 입력에서도 시간 안에 끝나지 않아 예제 대조만 했습니다.',
-  'generator-failed': '문제 분석 결과로 무작위 입력을 만들지 못해 예제 대조만 했습니다.',
+  'brute-too-slow': '확인용 완전탐색 코드가 줄인 입력에서도 시간 안에 끝나지 않아 무작위 대조를 기준만큼 하지 못했습니다.',
+  'generator-failed': '문제 분석 결과로 무작위 입력을 만들지 못해 무작위 대조를 기준만큼 하지 못했습니다.',
 }
 const warnings = computed(() => {
   const seen = new Set()

@@ -286,6 +286,34 @@ describe('record placement', () => {
     expect(p.violations).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'WRITE_UNRECORDED', name: 'dp', writeLine: 4 })]))
   })
 
+  it('still asks for a record inside a function with parameters that has a record of its own, or has no name', () => {
+    const dpViews = [{ id: 'dp', type: 'array1d', bind: 'dp' }]
+    const insDp = (lines) => ({ insertions: [{ afterLine: 1, call: "__t.view('dp', 'array1d')" }, { afterLine: 1, call: "__t.sync('dp', dp)" }, ...lines.map((l) => ({ afterLine: l, call: "__t.sync('dp', dp)" }))], views: dpViews })
+    // 풀이를 감싼 solve(n): 본문에 기록(2번 줄 뒤)이 있으므로 보조 함수가 아니다. 4번 줄의 쓰기는 같은 반복문에서 기록이 없다
+    const SOLVE = [
+      'const dp = [0, 0, 0, 0];',
+      'function solve(n) {',
+      '  for (let i = 1; i < n; i++) {',
+      '    dp[i] = dp[i - 1] + i;',
+      '  }',
+      '}',
+      'solve(4);',
+      'console.log(dp[3]);',
+    ].join('\n')
+    expect(checkPlacement(SOLVE, insDp([2])).violations).toEqual([expect.objectContaining({ code: 'WRITE_UNRECORDED', name: 'dp', writeLine: 4 })])
+    // 이름 없는 콜백: 기록이 없어도 보조 함수로 보지 않는다
+    const CALLBACK = [
+      'const dp = [0, 0, 0, 0];',
+      '[1, 2, 3].forEach((x) => {',
+      '  for (let i = x; i < 4; i++) {',
+      '    dp[i] = dp[i] + x;',
+      '  }',
+      '});',
+      'console.log(dp[3]);',
+    ].join('\n')
+    expect(checkPlacement(CALLBACK, insDp([6])).violations).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'WRITE_UNRECORDED', name: 'dp', writeLine: 4 })]))
+  })
+
   it('skips input reading before the first record and verbs calls covered by the view bind', () => {
     const p = checkPlacement(SRC, { insertions: [
       { afterLine: 5, call: "__t.view('dp', 'array1d', { size: 3 })" },
