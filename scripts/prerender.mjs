@@ -1,6 +1,6 @@
 // vite build 산출물에 라우트별 정적 HTML을 덧씌운다.
-// 산출 키는 확장자 없이 쓴다. CloudFront가 error-response fallback을 쓰므로
-// dist/fractal/index.html 로 두면 /fractal 요청이 빈 껍데기로 폴백된다.
+// 산출 키는 확장자 없이 쓴다. S3 웹사이트는 /fractal 요청에 키 fractal 을 그대로 찾는다.
+// dist/fractal/index.html 로 두면 그 키가 없어 404 와 함께 오류 문서(index.html, 홈의 껍데기)가 나간다.
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
