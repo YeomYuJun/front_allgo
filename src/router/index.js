@@ -9,6 +9,7 @@ import { setPrefetchRouter } from './prefetch.js';
 import { pageEntered, startPageSwap } from '../lib/pageSwap.js';
 import { sendPageview } from '../services/telemetry.js';
 import { applyPageMeta } from '../composables/usePageMeta.js';
+import { clearFailure, onRouteLoadError } from '../lib/pageFailure.js';
 
 const PROBLEM_PARENTS = { knapsack: '/dynamic-programming', classroom: '/greedy' };
 
@@ -124,11 +125,11 @@ const routes = [
     name: 'Privacy',
     component: () => import('../components/LegalPage.vue'),
   },
-  // Catch-all route for undefined paths - must be at the end
+  // 없는 경로. 맨 끝에 둔다. 호스팅(S3 웹사이트의 오류 문서)이 이 경로에 index.html 을 404 로 준다
   {
     path: '/:pathMatch(.*)*',
     name: 'NotFound',
-    redirect: '/',
+    component: () => import('../components/NotFound.vue'),
   },
 ];
 
@@ -160,6 +161,10 @@ router.afterEach((to, from) => {
     sendPageview(to.matched[0]?.path ?? to.path);
   }
 });
+
+// 라우트의 코드 파일을 받지 못하면 한 번 새로 고치고, 그래도 안 되면 실패 화면을 띄운다
+router.onError((err, to) => { onRouteLoadError(err, to.fullPath); });
+router.beforeEach(() => { clearFailure(); });
 
 setPrefetchRouter(router);
 
