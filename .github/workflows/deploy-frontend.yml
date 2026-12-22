@@ -14,6 +14,10 @@ on:
       - '.github/workflows/deploy-frontend.yml'
   workflow_dispatch: # 수동 실행 가능
 
+# 이 워크플로의 GITHUB_TOKEN 은 저장소를 읽기만 한다
+permissions:
+  contents: read
+
 env:
   NODE_VERSION: '18'
   S3_BUCKET: ${{ secrets.S3_BUCKET }}
