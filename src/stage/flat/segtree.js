@@ -15,7 +15,8 @@ export const depthOf = (id) => Math.floor(Math.log2(id))
 
 /* 무대 w x h 에 원소 n 개의 배열과 nodes 의 트리를 놓는다. 좌표는 CSS px */
 export function fitSegTree(w, h, dpr, n, nodes) {
-  const [top, bottom, side] = textRoom(w), snap = (v) => Math.round(v * dpr) / dpr
+  // 좁은 무대에서는 판독값 네 개와 두 줄짜리 상태 글이 아래 여백을 더 쓴다
+  const [top, low, side] = textRoom(w), bottom = low + (w < 800 ? 28 : 0), snap = (v) => Math.round(v * dpr) / dpr
   const rows = nodes.length ? Math.max(...nodes.map((x) => depthOf(x.id))) + 1 : 0
   const labels = w >= 800
   const room = h - top - bottom - (labels ? LABEL : 0)

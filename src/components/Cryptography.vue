@@ -306,6 +306,9 @@ const reads = computed(() => {
     { k: '달라진 비트', v: s.phase === 'done' && r.other ? `${r.changedBits} / 256` : '-' }]
 })
 
+// 숫자 뒤의 조사. 끝자리를 읽은 소리의 받침으로 고른다(1, 7, 8 은 ㄹ 받침이라 '로')
+const eul = (v) => (/[013678]$/.test(String(v)) ? '을' : '를')
+const ro = (v) => (/[036]$/.test(String(v)) ? '으로' : '로')
 function curveStatus(s, r) {
   const now = s.now
   if (s.phase === 'ready') return 'kP 계산하기를 누르면 P 에서 시작합니다'
@@ -323,23 +326,23 @@ function curveStatus(s, r) {
 function rsaStatus(s, r) {
   const now = s.now
   if (s.phase === 'ready') return '암호화하고 복호화하기를 누르면 m 에서 시작합니다'
-  if (s.phase === 'done') return `m = ${r.m} 을 ${r.e}제곱한 나머지가 c = ${r.c} 이고, c 를 ${r.d}제곱한 나머지는 다시 ${r.m} 입니다`
+  if (s.phase === 'done') return `m = ${r.m} ${eul(r.m)} ${r.e}제곱한 나머지가 c = ${r.c} 이고, c 를 ${r.d}제곱한 나머지는 다시 ${r.m} 입니다`
   if (!now) return ''
   const base = now.part === 'encrypt' ? 'm' : 'c', head = now.part === 'encrypt' ? '암호화' : '복호화'
   return now.op === 'square'
-    ? `${head}: ${now.prev} 을 제곱해 ${r.n} 으로 나눈 나머지는 ${now.value} 입니다(${base} 의 ${now.exponent}제곱)`
-    : `${head}: ${now.prev} 에 ${base} 를 곱해 ${r.n} 으로 나눈 나머지는 ${now.value} 입니다(${base} 의 ${now.exponent}제곱)`
+    ? `${head}: ${now.prev} ${eul(now.prev)} 제곱해 ${r.n} ${ro(r.n)} 나눈 나머지는 ${now.value} 입니다(${base} 의 ${now.exponent}제곱)`
+    : `${head}: ${now.prev} 에 ${base} 를 곱해 ${r.n} ${ro(r.n)} 나눈 나머지는 ${now.value} 입니다(${base} 의 ${now.exponent}제곱)`
 }
 function shaStatus(s, r) {
   const now = s.now
   if (s.phase === 'ready') return '해시 계산하기를 누르면 처음 상태에서 시작합니다'
   if (s.phase === 'done') {
     return r.other && r.other.hex !== r.digest.hex
-      ? `입력이 바뀌어 해시 256비트 중 ${r.changedBits}비트가 달라졌습니다. 해시는 ${r.digest.hex.slice(0, 16)} 로 시작합니다`
-      : `해시는 ${r.digest.hex.slice(0, 16)} 로 시작합니다`
+      ? `입력이 바뀌어 해시 256비트 중 ${r.changedBits}비트가 달라졌습니다. 해시의 앞 16자리는 ${r.digest.hex.slice(0, 16)} 입니다`
+      : `해시의 앞 16자리는 ${r.digest.hex.slice(0, 16)} 입니다`
   }
   if (!now) return ''
-  return now.final ? '마지막 상태에 처음 상태를 더해 해시를 만듭니다' : `라운드 ${now.round} 의 상태는 ${now.hex.slice(0, 16)} 로 시작합니다`
+  return now.final ? '마지막 상태에 처음 상태를 더해 해시를 만듭니다' : `라운드 ${now.round} 의 상태의 앞 16자리는 ${now.hex.slice(0, 16)} 입니다`
 }
 const status = computed(() => {
   if (failed.value) return '서버에서 결과를 받지 못했습니다'

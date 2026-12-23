@@ -95,16 +95,18 @@ const reads = computed(() => {
   ]
 })
 
+// 숫자 뒤의 조사. 끝자리를 읽은 소리의 받침으로 고른다(1, 7, 8 은 ㄹ 받침이라 '로')
+const ro = (v) => (/[036]$/.test(String(v)) ? '으로' : '로')
 function bellmanStep({ u, v, check, candidate, updated, before }) {
   const U = nameOf(u), V = nameOf(v)
   if (candidate === null) return `${U}에 아직 닿지 못해 ${U}에서 ${V}로 가는 간선은 거리를 고치지 못합니다`
   if (check) {
     return updated
-      ? `확인 라운드에서도 ${U}에서 ${V}로 가는 간선이 거리를 ${before}에서 ${candidate}(으)로 줄입니다`
+      ? `확인 라운드에서도 ${U}에서 ${V}로 가는 간선이 거리를 ${before}에서 ${candidate}${ro(candidate)} 줄입니다`
       : `확인 라운드: ${U}에서 ${V}로 가는 간선은 거리를 줄이지 않습니다`
   }
   return updated
-    ? `${U}를 거치면 ${candidate}입니다. ${V}의 거리를 ${show(before)}에서 ${candidate}(으)로 고칩니다`
+    ? `${U}를 거치면 ${candidate}입니다. ${V}의 거리를 ${show(before)}에서 ${candidate}${ro(candidate)} 고칩니다`
     : `${U}를 거치면 ${candidate}입니다. ${V}의 거리 ${show(before)}보다 작지 않아 그대로 둡니다`
 }
 function floydStep(s) {
@@ -118,7 +120,7 @@ function bellmanEnd(s) {
   if (s.wrong.length) {
     const list = s.wrong.map((x) => `${nameOf(x.v)} ${show(x.got)}`).join(', ')
     const right = s.wrong.map((x) => `${nameOf(x.v)} ${show(x.right)}`).join(', ')
-    return `Dijkstra는 확정한 노드를 다시 고치지 않아 ${list}(으)로 답합니다. 최단 거리는 ${right}입니다`
+    return `Dijkstra는 확정한 노드를 다시 고치지 않아 ${list}${ro(show(s.wrong.at(-1).got))} 답합니다. 최단 거리는 ${right}입니다`
   }
   return s.check
     ? `${s.rounds}라운드를 모두 돌았고 확인 라운드에서 거리를 줄이는 간선이 없습니다`
@@ -154,7 +156,7 @@ const hint = `빈 곳을 누르면 노드가 생깁니다. 노드 ${MAX_NODES}�
 <template>
   <AlgorithmLayout :title="content.heading" :subtitle="content.subtitle">
     <template #stage>
-      <StageSlot ref="stageRef" draws flat :eq="eq" :domain="domain" :hint="hint" :reads="reads" :status="status" :tone="tone" :label="label" />
+      <StageSlot ref="stageRef" class="bf-slot" draws flat :eq="eq" :domain="domain" :hint="hint" :reads="reads" :status="status" :tone="tone" :label="label" />
       <StageBar more-label="그래프 설정">
         <template #pick><SegControl :model-value="algo" :options="ALGOS" label="알고리즘" @update:model-value="setAlgo" /></template>
         <template #acts><AppButton @click="runner.run">{{ failed ? '다시 시도' : '최단 거리 계산' }}</AppButton></template>
@@ -179,3 +181,8 @@ const hint = `빈 곳을 누르면 노드가 생깁니다. 노드 ${MAX_NODES}�
     </template>
   </AlgorithmLayout>
 </template>
+
+<style scoped>
+/* 좁은 화면에서는 그래프와 표를 위아래로 놓으므로 무대를 높인다 */
+@media (max-width:860px){ .slot.bf-slot{height:78dvh;min-height:560px;} }
+</style>

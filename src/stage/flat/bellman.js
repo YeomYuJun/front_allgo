@@ -8,7 +8,7 @@ import { paintGraph } from './graph.js'
 
 const FRONT = 4.35 // 방금 고친 칸에 쓰는 seenTone 의 값. 이 칸의 숫자는 어두운 색으로 쓴다
 const WIDEST = 56 // 표 한 칸의 가장 큰 변
-const NARROW = 800 // 무대가 이보다 좁으면 표가 폭의 56% 까지 쓴다
+const NARROW = 800 // 무대가 이보다 좁으면 그래프를 위에, 표를 아래에 놓는다
 const CAPTION = 22 // 표 위의 설명 한 줄이 쓰는 높이
 const FONT = "Pretendard, 'Archivo', sans-serif"
 
@@ -17,12 +17,12 @@ const show = (v) => (v === null || v === undefined ? '∞' : String(v))
 /* 표의 자리. 칸의 변은 화면 화소에 맞춘다 */
 function fitTable(n, w, h, dpr) {
   const [top, bottom, side] = textRoom(w), narrow = w < NARROW, wide = w - side * 2, tall = h - top - bottom
-  const k = Math.max(1, Math.floor(Math.min(WIDEST, (tall - CAPTION) / (n + 1), wide * (narrow ? 0.56 : 0.42) / (n + 1)) * dpr)) / dpr
+  const k = Math.max(1, Math.floor((narrow ? Math.min(WIDEST, wide / (n + 1), (tall * 0.48 - CAPTION) / (n + 1)) : Math.min(WIDEST, (tall - CAPTION) / (n + 1), wide * 0.42 / (n + 1))) * dpr)) / dpr
   const snap = (v) => Math.round(v * dpr) / dpr, gap = Math.max(1, Math.round(k * 0.05 * dpr)) / dpr
-  const x0 = snap(w - side - k * (n + 1)), y0 = snap(top + CAPTION + (tall - CAPTION - k * (n + 1)) / 2)
+  const x0 = snap(narrow ? (w - k * (n + 1)) / 2 : w - side - k * (n + 1)), y0 = snap(narrow ? top + tall - k * (n + 1) : top + CAPTION + (tall - CAPTION - k * (n + 1)) / 2)
   return {
     k, gap, x0, y0, narrow,
-    graph: { x: side, y: top, w: Math.max(40, x0 - side - (narrow ? 4 : 32)), h: tall },
+    graph: narrow ? { x: side, y: top, w: wide, h: Math.max(40, y0 - CAPTION - top - 8) } : { x: side, y: top, w: Math.max(40, x0 - side - 32), h: tall },
     left: (col) => x0 + col * k,
     up: (row) => y0 + row * k,
   }
