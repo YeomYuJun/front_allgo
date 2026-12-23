@@ -28,7 +28,7 @@ const MORE = [
 const route = useRoute()
 const router = useRouter()
 const trackRef = ref(null), listRef = ref(null), sheetRef = ref(null), howRef = ref(null)
-const scene = ref(0) // motion 의 장면. 0 은 첫 장면, 1~18 은 실험
+const scene = ref(0) // motion 의 장면. 0 은 첫 장면, 1~23 은 실험
 const leaving = ref(false)
 const hole = ref('none')
 const view = computed(() => homeNav.view)
@@ -300,7 +300,7 @@ h1,h2{font-size:48px;line-height:1.25;letter-spacing:-.02em;font-weight:700;}
 .pick{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:64px;min-height:100dvh;padding:80px 0 40px;}
 .pick h2{font-size:36px;margin-bottom:12px;}
 .pick h3{margin:8px 0 4px 12px;font-size:14px;font-weight:500;color:var(--fg-mute);}
-.row{display:flex;align-items:center;height:clamp(32px,(100dvh - 222px)/18,60px);padding:0 12px;border-radius:var(--r-ctrl);font-size:18px;font-weight:600;color:var(--fg-dim);transition:background .2s,color .2s,padding .3s var(--ease);}
+.row{display:flex;align-items:center;height:clamp(32px,(100dvh - 222px)/23,60px);padding:0 12px;border-radius:var(--r-ctrl);font-size:18px;font-weight:600;color:var(--fg-dim);transition:background .2s,color .2s,padding .3s var(--ease);}
 .row.on{background:var(--row-on);color:var(--fg);padding-left:24px;}
 /* 목록이 화면보다 아래로 이어져도 고른 것의 이름과 버튼은 화면 안에 남는다 */
 .info{position:sticky;bottom:40px;align-self:end;}

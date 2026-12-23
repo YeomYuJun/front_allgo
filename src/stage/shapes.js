@@ -1,4 +1,4 @@
-// 홈에서 쓰는 그림 17개(첫 화면 하나와 실험 16종)를 점 N개로 계산한다. 점마다 x, y, z, 밝기(0~1), 선 위의 위치(0~1, 빛이 흐르는 방향).
+// 홈에서 쓰는 그림 24개(첫 화면 하나와 실험 23종)를 점 N개로 계산한다. 점마다 x, y, z, 밝기(0~1), 선 위의 위치(0~1, 빛이 흐르는 방향).
 // 좌표는 화면 높이의 절반을 1 로 본다. 모두 그 실험이 실제로 계산하는 식이다.
 export function createShapes(N) {
   let sd = 7
@@ -221,6 +221,32 @@ export function createShapes(N) {
     for (const p of pts) P.push({ w: 0.55, f: () => [p[0] + (rnd() - 0.5) * 0.035, p[1] + (rnd() - 0.5) * 0.035, p[2] + (rnd() - 0.5) * 0.035, 0.95, rnd()] })
     return parts(P)
   }
+
+  // 아래 다섯은 페이지를 만드는 세션이 다시 그릴 임시 그림이다
+  S.crypto = () => lines(3, (l, t) => {
+    // 곡선 y² = x³ − x + 1 의 위아래 가지와 두 점을 잇는 직선
+    if (l === 2) return [-1.7 + 3.6 * t, -0.62 + 1.5 * t, 0, 0.5, t]
+    const x = -1.3247 + 3.1 * t * t, y = Math.sqrt(Math.max(0, x * x * x - x + 1)) * 0.5
+    return [x, l ? -y : y, 0, 0.85, t]
+  })
+
+  S.segtree = () => {
+    // 다섯 층의 완전 이진 트리
+    const P = [], at = (d, i) => [((i + 0.5) / 2 ** d * 2 - 1) * 1.9, 0.9 - d * 0.45]
+    for (let d = 0; d < 4; d++) for (let i = 0; i < 2 ** d; i++) for (const c of [0, 1]) { const [x0, y0] = at(d, i), [x1, y1] = at(d + 1, i * 2 + c); P.push(seg(x0, y0, 0, x1, y1, 0, 0.8 - d * 0.12, d / 4)) }
+    return parts(P)
+  }
+
+  S.backtracking = () => parts(board(8, 8, 0.3, 0.6, 1))
+
+  const web = (n, skip) => {
+    // 원 위의 노드 n 개를 이웃과 잇고 skip 칸 건너의 노드와도 잇는다
+    const P = [], at = (i) => [Math.cos(i / n * TAU) * 1.3, Math.sin(i / n * TAU) * 0.95]
+    for (let i = 0; i < n; i++) for (const k of [1, skip]) { const [x0, y0] = at(i), [x1, y1] = at((i + k) % n); P.push(seg(x0, y0, 0, x1, y1, 0, k === 1 ? 0.85 : 0.4, i / n)) }
+    return parts(P)
+  }
+  S.mst = () => web(9, 4)
+  S.bellman = () => web(6, 2)
 
   S.sorting = () => {
     // 병합 정렬이 끝날 때까지 값마다 자리를 옮긴 흔적

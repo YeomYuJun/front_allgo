@@ -7,14 +7,19 @@ const ROUTES = [
   '/flow', '/cellular-automata', '/lissajous', '/double-pendulum', '/voronoi',
   '/breadth-first-search', '/dynamic-programming', '/depth-first-search', '/greedy',
   '/fourier-transform', '/sorting', '/dijkstra-a-star', '/octree',
+  '/cryptography',
+  '/bellman-ford-floyd-warshall',
+  '/segment-tree',
+  '/backtracking',
+  '/kruskal-prim',
 ]
 
 describe('landingAlgorithms', () => {
-  it('lists every lab once with the classic five at the end', () => {
+  it('lists every lab once with the classic nine at the end', () => {
     expect(ALL_LABS.map((a) => a.route).sort()).toEqual([...ROUTES].sort())
     expect(new Set(ALL_LABS.map((a) => a.key)).size).toBe(ALL_LABS.length)
-    expect(ALL_LABS.slice(-5).map((a) => a.key)).toEqual(['bfs', 'pathfinding', 'dp', 'dfs', 'greedy'])
-    expect(ALL_LABS.filter((a) => a.classic)).toHaveLength(5)
+    expect(ALL_LABS.slice(-9).map((a) => a.key)).toEqual(['bfs', 'pathfinding', 'bellman', 'dp', 'segtree', 'dfs', 'backtracking', 'greedy', 'mst'])
+    expect(ALL_LABS.filter((a) => a.classic)).toHaveLength(9)
   })
 
   it('home views follow the list order after the hero', () => {

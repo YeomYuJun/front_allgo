@@ -81,9 +81,19 @@ const routes = [
     component: () => import('../components/DijkstraAStar.vue'),
   },
   {
+    path: '/bellman-ford-floyd-warshall',
+    name: 'BellmanFordFloydWarshall',
+    component: () => import('../components/BellmanFordFloydWarshall.vue'),
+  },
+  {
     path: '/octree',
     name: 'Octree',
     component: () => import('../components/Octree.vue'),
+  },
+  {
+    path: '/cryptography',
+    name: 'Cryptography',
+    component: () => import('../components/Cryptography.vue'),
   },
   {
     path: '/dynamic-programming',
@@ -91,14 +101,29 @@ const routes = [
     component: () => import('../components/DynamicProgramming.vue'),
   },
   {
+    path: '/segment-tree',
+    name: 'SegmentTree',
+    component: () => import('../components/SegmentTree.vue'),
+  },
+  {
     path: '/depth-first-search',
     name: 'DepthFirstSearch',
     component: () => import('../components/DepthFirstSearch.vue'),
   },
   {
+    path: '/backtracking',
+    name: 'Backtracking',
+    component: () => import('../components/Backtracking.vue'),
+  },
+  {
     path: '/greedy',
     name: 'Greedy',
     component: () => import('../components/Greedy.vue'),
+  },
+  {
+    path: '/kruskal-prim',
+    name: 'KruskalPrim',
+    component: () => import('../components/KruskalPrim.vue'),
   },
   {
     path: '/fourier-transform',

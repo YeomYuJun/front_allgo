@@ -1,5 +1,5 @@
 // 앱 전체에 하나만 있는 점 무대. 캔버스는 MainLayout 의 StageCanvas 가 붙이고, 화면마다 드라이버 하나가 그림을 정한다.
-// 그림 이름은 홈의 17개는 shapes.js 의 이름, 실험 페이지는 stage.nextLabKey() 가 주는 이름이다.
+// 그림 이름은 홈의 24개는 shapes.js 의 이름, 실험 페이지는 stage.nextLabKey() 가 주는 이름이다.
 import { reactive } from 'vue'
 import { colorsOf, rgb01 } from '../lib/palette.js'
 import { prefersReducedMotion } from '../lib/motion.js'
