@@ -231,9 +231,22 @@ export function createShapes(N) {
   })
 
   S.segtree = () => {
-    // 다섯 층의 완전 이진 트리
-    const P = [], at = (d, i) => [((i + 0.5) / 2 ** d * 2 - 1) * 1.9, 0.9 - d * 0.45]
-    for (let d = 0; d < 4; d++) for (let i = 0; i < 2 ** d; i++) for (const c of [0, 1]) { const [x0, y0] = at(d, i), [x1, y1] = at(d + 1, i * 2 + c); P.push(seg(x0, y0, 0, x1, y1, 0, 0.8 - d * 0.12, d / 4)) }
+    // 16칸 배열의 세그먼트 트리. 노드는 맡은 구간의 폭만큼의 가로선이고, 구간 2~13 의 질의가 값을 쓰는 노드만 밝다
+    const P = [], n = 16, L = 2, R = 13, X = (i) => (i / n * 2 - 1) * 1.9
+    const node = (lo, hi, d) => {
+      const used = L <= lo && hi <= R, met = hi >= L && lo <= R, y = 0.95 - d * 0.42
+      P.push(seg(X(lo) + 0.03, y, 0, X(hi + 1) - 0.03, y, 0, used ? 0.95 : met ? 0.4 : 0.16, d / 5))
+      if (lo === hi) return used
+      const m = (lo + hi) >> 1
+      for (const [a, b] of [[lo, m], [m + 1, hi]]) {
+        // 구간이 걸친 노드에서만 자식으로 내려가는 선이 밝다
+        const x = (X(a) + X(b + 1)) / 2; P.push(seg(x, y, 0, x, y - 0.42, 0, met && !used && b >= L && a <= R ? 0.4 : 0.12, d / 5))
+        node(a, b, d + 1)
+      }
+    }
+    node(0, n - 1, 0)
+    // 맨 아래는 배열. 묻는 구간의 칸이 밝다
+    for (let i = 0; i < n; i++) P.push(seg(X(i) + 0.03, -0.95, 0, X(i + 1) - 0.03, -0.95, 0, i >= L && i <= R ? 0.7 : 0.16, 1))
     return parts(P)
   }
 
