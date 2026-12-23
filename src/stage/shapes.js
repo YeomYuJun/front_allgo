@@ -128,6 +128,25 @@ export function createShapes(N) {
     P.push(...trail(path, X, Z, () => 0.03, 1.02, 1.22, 1)); return parts(P)
   }
 
+  S.pathfinding = () => {
+    // 드문 벽 사이에서 A* 가 확정한 칸을 확정한 순서대로 켠다. 확정한 영역은 도착점 쪽으로 좁게 뻗는다
+    const C = 33, R = 21, e = 0.082, w = new Uint8Array(C * R), st = (R >> 1) * C + 3, goal = (R >> 1) * C + C - 4
+    for (let i = 0; i < C * R; i++) { const x = i % C, y = Math.floor(i / C); w[i] = x === 0 || y === 0 || x === C - 1 || y === R - 1 ? 1 : 0 }
+    for (const [x, y0, y1] of [[10, 4, 13], [18, 8, 17], [25, 3, 12]]) for (let y = y0; y <= y1; y++) w[y * C + x] = 1
+    const far = (i) => Math.abs(i % C - goal % C) + Math.abs(Math.floor(i / C) - Math.floor(goal / C))
+    const G = new Int16Array(C * R).fill(-1), done = new Uint8Array(C * R), pr = [], open = [st], seen = []; G[st] = 0
+    while (open.length) {
+      let k = 0; open.forEach((c, j) => { const a = G[c] + far(c), b = G[open[k]] + far(open[k]); if (a < b || (a === b && far(c) < far(open[k]))) k = j })
+      const c = open.splice(k, 1)[0]; if (done[c]) continue
+      done[c] = 1; seen.push(c); if (c === goal) break
+      for (const [a, b] of DIR) { const n = c + a + b * C; if (!w[n] && !done[n] && (G[n] < 0 || G[c] + 1 < G[n])) { G[n] = G[c] + 1; pr[n] = c; open.push(n) } }
+    }
+    const { P, X, Z } = mazeParts(w, C, R, e), path = []
+    for (let c = goal; c !== undefined; c = pr[c]) path.unshift([c % C, Math.floor(c / C)])
+    seen.forEach((i, k) => { const x = i % C, y = Math.floor(i / C), s = k / seen.length; P.push({ w: 1, f: (j, n) => { const [a, b] = tile(j, n); return [X(x + 0.08 + a * 0.84), 0, Z(y + 0.08 + b * 0.84), 0.42 + 0.22 * s, s] } }) })
+    P.push(...trail(path, X, Z, () => 0.03, 1.02, 1.22, 1)); return parts(P)
+  }
+
   S.dfs = () => {
     // 들어간 때와 되돌아 나온 때를 함께 담는다. 되돌아 나온 칸은 어두워진다.
     // 도착점 반대쪽부터 살펴보고, 되돌아 나온 칸이 절반쯤 되는 미로가 나올 때까지 다시 만든다
@@ -183,6 +202,24 @@ export function createShapes(N) {
       o.set([x, y, P[k][2] * 0.4 - 0.2 - a * 0.5, clamp(0.16 + P[k][2] * 0.2 + 0.75 * Math.exp(-e * 60)), a * 2], i * 5); i++
     }
     return comb(o)
+  }
+
+  S.octree = () => {
+    // 점이 몰린 곳일수록 잘게 쪼개진 정육면체의 모서리와 그 안의 점. 상자에 점이 3개를 넘으면 여덟으로 쪼갠다
+    const pts = [], P = [], put = (c, r, n) => { for (let i = 0; i < n; i++) pts.push(c.map((v) => clamp(v + (rnd() * 2 - 1) * r, -0.97, 0.97))) }
+    put([-0.5, 0.4, 0.35], 0.3, 26); put([0.55, -0.4, -0.3], 0.24, 20); put([0.25, 0.5, -0.6], 0.2, 8); put([0, 0, 0], 0.95, 10)
+    const split = (c, h, d, list) => {
+      const v = 0.5 - d * 0.09, s0 = rnd()
+      for (let ax = 0; ax < 3; ax++) for (const u of [-1, 1]) for (const t of [-1, 1]) {
+        const a = [0, 0, 0], b = [0, 0, 0]; a[ax] = -h; b[ax] = h; a[(ax + 1) % 3] = b[(ax + 1) % 3] = u * h; a[(ax + 2) % 3] = b[(ax + 2) % 3] = t * h
+        P.push(seg(c[0] + a[0], c[1] + a[1], c[2] + a[2], c[0] + b[0], c[1] + b[1], c[2] + b[2], v, (k) => s0 + k * 0.25))
+      }
+      if (list.length <= 3 || d >= 4) return
+      for (let o = 0; o < 8; o++) { const m = [0, 1, 2].map((k) => c[k] + (o >> k & 1 ? h / 2 : -h / 2)); split(m, h / 2, d + 1, list.filter((p) => p.every((x, k) => (x >= c[k]) === !!(o >> k & 1)))) }
+    }
+    split([0, 0, 0], 1, 0, pts)
+    for (const p of pts) P.push({ w: 0.55, f: () => [p[0] + (rnd() - 0.5) * 0.035, p[1] + (rnd() - 0.5) * 0.035, p[2] + (rnd() - 0.5) * 0.035, 0.95, rnd()] })
+    return parts(P)
   }
 
   S.sorting = () => {

@@ -40,7 +40,9 @@ export function useLabStage(slotRef, plot) {
   function view() {
     if (flat) return (shown = fillView(share, POINTS))
     const v = plot.view(), [w, h] = stage.size()
-    shown = [v[0] + orbit[0], clamp(v[1] + orbit[1], ...TILT), v[2] * Math.min(1, w / h / (plot.wide || 1.7)), v[3], v[4], v[5]]
+    // 돌릴 수 없는 그림은 view 가 준 각도를 자르지 않는다. 정면(각도 0)에서 보는 평면 그림이 기울지 않는다
+    const tilt = plot.orbit ? clamp(v[1] + orbit[1], ...TILT) : v[1] + orbit[1]
+    shown = [v[0] + orbit[0], tilt, v[2] * Math.min(1, w / h / (plot.wide || 1.7)), v[3], v[4], v[5]]
     return shown
   }
   const size = () => { const el = slotRef.value.ink; return [el.clientWidth, el.clientHeight] }

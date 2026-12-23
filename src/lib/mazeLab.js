@@ -37,6 +37,8 @@ export function createMaze(n) {
       walls = lines.flatMap((line) => [...line].flatMap((h) => [8, 4, 2, 1].map((bit) => (parseInt(h, 16) & bit) > 0)))
     },
     clear() { walls = new Array(rows * cols).fill(false) },
+    /* 벽 배열을 통째로 바꾼다. 길이는 rows * cols 여야 한다 */
+    put(next) { walls = next },
     /* 누른 칸이 벽이면 이번에 끄는 동안 지우고, 아니면 그린다 */
     begin(u) { filling = !walls[u] },
     /* 도구를 칸 하나에 쓴다. 바뀐 것이 있으면 true */

@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { fill, num, tile } from '../points.js'
 import { createSurface, describeDescent, pathPoint, plotterPoints } from '../plots/plotter.js'
 import { createFourierPlot } from '../plots/fourier.js'
+import { octreePoints, octreeProgress, perPoint } from '../plots/octree.js'
 
 const R = 2, n = 16
 const f = (x, y) => x * x - y * y
@@ -61,5 +62,19 @@ describe('fourier points', () => {
     p.set([{ n: 1, a: 1 }, { n: 3, a: 1 / 3 }], 'square')
     expect(p.sum(Math.PI / 2)).toBeCloseTo(2 / 3, 10)
     expect([...p.build()].every(Number.isFinite)).toBe(true)
+  })
+})
+
+describe('octree points', () => {
+  it('lights a fixed number of stage points per data point in insertion order', () => {
+    const pts = Array.from({ length: 50 }, (_, i) => [i / 50, 0.5, 0.25])
+    const N = 2000, out = octreePoints(N, pts, 3), per = perPoint(N, pts.length)
+    expect(out).toHaveLength(N * 5)
+    const lit = Array.from({ length: N }, (_, i) => out[i * 5 + 4]).filter((s) => s >= 0)
+    expect(lit).toHaveLength(pts.length * per)
+    expect(Math.min(...lit)).toBeCloseTo(1.02, 5)
+    expect(Math.max(...lit)).toBeLessThan(1.62)
+    expect(octreeProgress(25, 50, false)).toBeCloseTo(1.32, 6)
+    expect(octreeProgress(25, 50, true)).toBe(3)
   })
 })

@@ -76,6 +76,16 @@ const routes = [
     component: () => import('../components/BreadthFirstSearch.vue'),
   },
   {
+    path: '/dijkstra-a-star',
+    name: 'DijkstraAStar',
+    component: () => import('../components/DijkstraAStar.vue'),
+  },
+  {
+    path: '/octree',
+    name: 'Octree',
+    component: () => import('../components/Octree.vue'),
+  },
+  {
     path: '/dynamic-programming',
     name: 'DynamicProgramming',
     component: () => import('../components/DynamicProgramming.vue'),

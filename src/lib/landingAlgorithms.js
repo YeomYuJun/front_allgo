@@ -1,4 +1,4 @@
-// 실험 16종의 이름, 경로, 한 줄 설명, 식. 홈의 목록과 소개 장면, 실험 페이지의 이전과 다음이 이 순서를 쓴다.
+// 실험 18종의 이름, 경로, 한 줄 설명, 식. 홈의 목록과 소개 장면, 실험 페이지의 이전과 다음이 이 순서를 쓴다.
 // eq 는 v-html 로 그리는 정적 문자열이다. classic 은 목록에서 "기본 알고리즘" 으로 묶는다.
 export const ALL_LABS = [
   { key: 'plotter', name: '3D Function Plotter', route: '/plotter',
@@ -23,10 +23,14 @@ export const ALL_LABS = [
     desc: '처음 각도가 조금만 달라도 궤적이 갈라집니다', eq: 'θ″ = f(θ, θ′)' },
   { key: 'voronoi', name: 'Voronoi Diagram', route: '/voronoi',
     desc: '평면을 어느 점에 가장 가까운지에 따라 나눕니다', eq: '|x − p<sub>i</sub>| ≤ |x − p<sub>j</sub>|' },
+  { key: 'octree', name: 'Octree Nearest Neighbor', route: '/octree',
+    desc: '공간을 여덟 상자로 거듭 쪼개 두고, 닿지 않는 상자는 열지 않고 가장 가까운 점을 찾습니다', eq: 'dist(q, B) &lt; r' },
   { key: 'sorting', name: 'Sorting', route: '/sorting',
     desc: '원소가 제자리로 옮겨 가는 과정을 정렬마다 비교합니다', eq: 'n<sup>2</sup>, n log n' },
   { key: 'bfs', name: 'Breadth-First Search', route: '/breadth-first-search', classic: true,
     desc: '가까운 칸부터 한 겹씩 넓혀 최단 경로를 찾습니다', eq: 'dist(v) = dist(u) + 1' },
+  { key: 'pathfinding', name: 'Dijkstra and A*', route: '/dijkstra-a-star', classic: true,
+    desc: '비용이 적은 칸부터 확인해 가장 싼 길을 찾고, 남은 거리를 더해 확인할 칸을 줄입니다', eq: 'f(v) = g(v) + h(v)' },
   { key: 'dp', name: 'Dynamic Programming', route: '/dynamic-programming', classic: true,
     desc: '표를 한 칸씩 채우고 거꾸로 따라가 최적 경로를 찾습니다',
     eq: 'd<sub>r,c</sub> = a<sub>r,c</sub> + max(d<sub>r−1,c</sub>, d<sub>r,c−1</sub>)' },

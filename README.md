@@ -2,7 +2,7 @@
 
 **Site**: [https://allgomath.com](https://allgomath.com/)
 
-수학·알고리즘 시각화 SPA. 알고리즘 페이지 16개와 AI Problem Lab(붙여 넣은 문제의 풀이를 검증하고 실행 기록을 재생)으로 이루어진다.
+수학·알고리즘 시각화 SPA. 알고리즘 페이지 18개와 AI Problem Lab(붙여 넣은 문제의 풀이를 검증하고 실행 기록을 재생)으로 이루어진다.
 
 **Tech Stack**: Vue 3 + Vite + Vue Router + Axios, 그림은 자체 WebGL2 점 무대(`src/stage/`) | **Backend**: [AllgoMath API](https://github.com/YeomYuJun/allgomath)
 
@@ -26,7 +26,9 @@ UI 는 `src/components/ui/` 의 자체 컴포넌트로 만든다. UI 프레임�
 | `/fourier` | 푸리에 급수 |
 | `/fourier-transform` | 푸리에 변환 |
 | `/plotter` | 곡면과 경사하강 |
+| `/octree` | 옥트리 최근접 탐색 |
 | `/breadth-first-search` | 미로 BFS |
+| `/dijkstra-a-star` | 비용이 있는 격자의 Dijkstra 와 A* |
 | `/depth-first-search` | 미로 DFS |
 | `/dynamic-programming` | 격자 경로 DP |
 | `/greedy` | 인터벌 스케줄링 |
