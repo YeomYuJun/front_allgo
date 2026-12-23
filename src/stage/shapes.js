@@ -223,12 +223,21 @@ export function createShapes(N) {
   }
 
   // 아래 다섯은 페이지를 만드는 세션이 다시 그릴 임시 그림이다
-  S.crypto = () => lines(3, (l, t) => {
-    // 곡선 y² = x³ − x + 1 의 위아래 가지와 두 점을 잇는 직선
-    if (l === 2) return [-1.7 + 3.6 * t, -0.62 + 1.5 * t, 0, 0.5, t]
-    const x = -1.3247 + 3.1 * t * t, y = Math.sqrt(Math.max(0, x * x * x - x + 1)) * 0.5
-    return [x, l ? -y : y, 0, 0.85, t]
-  })
+  S.crypto = () => {
+    // 곡선 y² = x³ − x + 1 위의 두 점 P, Q 를 잇는 직선이 곡선과 다시 만나는 점을 x축에 대칭하면 P + Q 다
+    const f = (x) => x * x * x - x + 1, X0 = -1.3247, X1 = 2.05, k = 0.36, at = (x, y) => [(x - 0.36) * k * 1.6, y * k]
+    const P = [-1.2, Math.sqrt(f(-1.2))], Q = [0.4, -Math.sqrt(f(0.4))], m = (Q[1] - P[1]) / (Q[0] - P[0])
+    const rx = m * m - P[0] - Q[0], ry = P[1] + m * (rx - P[0]), line = (x) => P[1] + m * (x - P[0])
+    // 가지는 x축과 만나는 쪽에서 점이 촘촘하다. 그쪽이 화면에서 가장 많이 휜다
+    const branch = (up) => ({ w: 5, f: (j, n) => { const t = (j + 0.5) / n, x = X0 + (X1 - X0) * t * t, y = Math.sqrt(Math.max(0, f(x))); return [...at(x, up * y), 0, 0.8, t] } })
+    const blob = (p, v) => ({ w: 0.5, f: () => { const r = 0.045 * Math.sqrt(rnd()), a = rnd() * TAU, q = at(p[0], p[1]); return [q[0] + r * Math.cos(a), q[1] + r * Math.sin(a), 0, v, rnd()] } })
+    return parts([
+      branch(1), branch(-1),
+      seg(...at(-1.75, line(-1.75)), 0, ...at(X1, line(X1)), 0, 0.42, (t) => t),
+      seg(...at(rx, ry), 0, ...at(rx, -ry), 0, 0.42, (t) => 1 + t * 0.3),
+      blob(P, 0.95), blob(Q, 0.95), blob([rx, ry], 0.7), blob([rx, -ry], 1),
+    ])
+  }
 
   S.segtree = () => {
     // 다섯 층의 완전 이진 트리
