@@ -222,7 +222,6 @@ export function createShapes(N) {
     return parts(P)
   }
 
-  // 아래 다섯은 페이지를 만드는 세션이 다시 그릴 임시 그림이다
   S.crypto = () => {
     // 곡선 y² = x³ − x + 1 위의 두 점 P, Q 를 잇는 직선이 곡선과 다시 만나는 점을 x축에 대칭하면 P + Q 다
     const f = (x) => x * x * x - x + 1, X0 = -1.3247, X1 = 2.05, k = 0.36, at = (x, y) => [(x - 0.36) * k * 1.6, y * k]
@@ -278,12 +277,6 @@ export function createShapes(N) {
     return parts(P)
   }
 
-  const web = (n, skip) => {
-    // 원 위의 노드 n 개를 이웃과 잇고 skip 칸 건너의 노드와도 잇는다
-    const P = [], at = (i) => [Math.cos(i / n * TAU) * 1.3, Math.sin(i / n * TAU) * 0.95]
-    for (let i = 0; i < n; i++) for (const k of [1, skip]) { const [x0, y0] = at(i), [x1, y1] = at((i + k) % n); P.push(seg(x0, y0, 0, x1, y1, 0, k === 1 ? 0.85 : 0.4, i / n)) }
-    return parts(P)
-  }
   S.mst = () => {
     // 가까운 노드끼리 이은 그래프. 짧은 간선부터 살펴 사이클이 생기지 않는 것만 고른다(Kruskal). 고른 간선은 밝고 굵다
     const V = [[-1.5, 0.55], [-0.75, 0.85], [0.1, 0.6], [0.95, 0.9], [1.55, 0.35], [-1.2, -0.4], [-0.35, -0.15], [0.55, -0.5], [1.3, -0.75]], E = [], P = []
@@ -294,7 +287,21 @@ export function createShapes(N) {
     for (const [x, y] of V) P.push({ w: 0.45, f: (j, n) => { const t = j / n * TAU; return [x + Math.cos(t) * 0.07, y + Math.sin(t) * 0.07, 0, 0.95, 1] } })
     return parts(P)
   }
-  S.bellman = () => web(6, 2)
+  S.bellman = () => {
+    // 왼쪽은 방향 간선이 있는 그래프, 오른쪽은 모든 쌍의 거리 행렬. 경유 노드의 행과 열이 밝다
+    const V = [[-1.75, 0.1], [-1.1, 0.75], [-1.05, -0.65], [-0.35, 0.05], [0.05, 0.7]], E = [[0, 1], [0, 2], [1, 3], [2, 1], [2, 3], [3, 4], [1, 4]], P = [], n = 5, k = 2, c = 0.3, x0 = 0.4, y0 = 0.75
+    E.forEach(([a, b], i) => {
+      const [ax, ay] = V[a], [bx, by] = V[b], d = Math.hypot(bx - ax, by - ay), ux = (bx - ax) / d, uy = (by - ay) / d, ex = bx - ux * 0.1, ey = by - uy * 0.1
+      P.push(seg(ax + ux * 0.1, ay + uy * 0.1, 0, ex, ey, 0, 0.7, i / E.length))
+      for (const s of [-1, 1]) P.push(seg(ex, ey, 0, ex - ux * 0.14 - uy * 0.07 * s, ey - uy * 0.14 + ux * 0.07 * s, 0, 0.9, i / E.length))
+    })
+    for (const [x, y] of V) P.push({ w: 0.45, f: (j, m) => { const t = j / m * TAU; return [x + Math.cos(t) * 0.08, y + Math.sin(t) * 0.08, 0, 0.95, 1] } })
+    for (let r = 0; r < n; r++) for (let q = 0; q < n; q++) {
+      const v = r === k || q === k ? 0.8 : (r + q) % 3 === 0 ? 0.45 : 0.18
+      P.push({ w: 0.5, f: (j, m) => { const [a, b] = tile(j, m); return [x0 + (q + 0.08 + a * 0.84) * c, y0 - (r + 0.08 + b * 0.84) * c, 0, v, (r * n + q) / (n * n)] } })
+    }
+    return parts(P)
+  }
 
   S.sorting = () => {
     // 병합 정렬이 끝날 때까지 값마다 자리를 옮긴 흔적

@@ -207,7 +207,7 @@ const vRise = {
         </div>
       </section>
       <section ref="listRef" class="pick w">
-        <div>
+        <div class="list">
           <h2 lang="en">Algorithm List</h2>
           <template v-for="g in groups" :key="g.title">
             <h3 v-if="g.title">{{ g.title }}</h3>
@@ -277,7 +277,7 @@ h1,h2{font-size:48px;line-height:1.25;letter-spacing:-.02em;font-weight:700;}
 .say .agm-eq{margin-bottom:8px;}
 .say p,.hero p,.info p{font-size:18px;line-height:1.7;color:var(--fg-dim);text-wrap:pretty;}
 .idx{position:absolute;right:32px;top:50%;transform:translateY(-50%);display:grid;justify-items:end;}
-.idx button:not(.all){display:flex;align-items:center;height:min(34px,4dvh);padding:0 4px;font-size:14px;color:var(--fg-dim);transition:transform .3s var(--ease),color .2s;}
+.idx button:not(.all){display:flex;align-items:center;height:min(34px,3.3dvh);padding:0 4px;font-size:14px;color:var(--fg-dim);transition:transform .3s var(--ease),color .2s;}
 .idx button:not(.all):hover{color:var(--fg);}
 .idx button.on{color:var(--fg);font-weight:600;transform:translateX(-16px);}
 .idx .all{margin-bottom:12px;background:var(--panel);}
@@ -307,6 +307,17 @@ h1,h2{font-size:48px;line-height:1.25;letter-spacing:-.02em;font-weight:700;}
 .info .words{height:172px;}
 .info b{font-size:32px;line-height:1.3;letter-spacing:-.01em;font-weight:700;}
 .info .go{margin-top:16px;}
+/* 한 열에 23줄이 들어가지 않는 높이에서는 기본 알고리즘을 둘째 열에 놓는다 */
+@media (min-width:1180px) and (max-height:957px){
+  .pick{grid-template-columns:minmax(0,7fr) minmax(0,5fr);}
+  .list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:auto auto 1fr;gap:0 16px;align-content:start;}
+  .list h2{grid-column:1/-1;}
+  .list .grp:first-of-type{grid-column:1;grid-row:2/span 2;}
+  .list h3{grid-column:2;grid-row:2;margin-top:0;}
+  .list .grp:last-of-type{grid-column:2;grid-row:3;}
+  .row{height:clamp(32px,(100dvh - 222px)/14,60px);}
+  .info .words{height:216px;}
+}
 .sheet{position:relative;overflow:clip;border-radius:var(--r-sheet) var(--r-sheet) 0 0;}
 /* 면의 바탕. 이용 방법의 창 자리를 --hole 로 도려낸다 */
 .face{position:absolute;inset:0;clip-path:var(--hole);}
