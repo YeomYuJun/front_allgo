@@ -7,3 +7,11 @@ import apiClient from './api'
 export function searchGrid(payload, config) {
   return apiClient.post('/algorithms/pathfinding/grid', payload, config).then((r) => r.data)
 }
+
+/**
+ * @param {{nodes:number, edges:{u:number, v:number, w:number}[], source:number}} payload  방향 간선. w 는 -9~9
+ * @returns {Promise<{bellmanFord:object, floydWarshall:object, dijkstra:(number|null)[]}>}  닿지 못한 거리는 null
+ */
+export function searchGraph(payload, config) {
+  return apiClient.post('/algorithms/pathfinding/graph', payload, config).then((r) => r.data)
+}
