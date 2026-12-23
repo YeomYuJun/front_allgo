@@ -245,7 +245,16 @@ export function createShapes(N) {
     for (let i = 0; i < n; i++) for (const k of [1, skip]) { const [x0, y0] = at(i), [x1, y1] = at((i + k) % n); P.push(seg(x0, y0, 0, x1, y1, 0, k === 1 ? 0.85 : 0.4, i / n)) }
     return parts(P)
   }
-  S.mst = () => web(9, 4)
+  S.mst = () => {
+    // 가까운 노드끼리 이은 그래프. 짧은 간선부터 살펴 사이클이 생기지 않는 것만 고른다(Kruskal). 고른 간선은 밝고 굵다
+    const V = [[-1.5, 0.55], [-0.75, 0.85], [0.1, 0.6], [0.95, 0.9], [1.55, 0.35], [-1.2, -0.4], [-0.35, -0.15], [0.55, -0.5], [1.3, -0.75]], E = [], P = []
+    for (let a = 0; a < V.length; a++) for (let b = a + 1; b < V.length; b++) { const d = Math.hypot(V[a][0] - V[b][0], V[a][1] - V[b][1]); if (d < 1.2) E.push([a, b, d]) }
+    E.sort((p, q) => p[2] - q[2])
+    const top = V.map((_, i) => i), find = (i) => { while (top[i] !== i) i = top[i]; return i }
+    E.forEach(([a, b], k) => { const x = find(a), y = find(b), ok = x !== y; if (ok) top[x] = y; const q = seg(V[a][0], V[a][1], 0, V[b][0], V[b][1], 0, ok ? 0.9 : 0.16, k / E.length); q.w *= ok ? 2.4 : 0.7; P.push(q) })
+    for (const [x, y] of V) P.push({ w: 0.45, f: (j, n) => { const t = j / n * TAU; return [x + Math.cos(t) * 0.07, y + Math.sin(t) * 0.07, 0, 0.95, 1] } })
+    return parts(P)
+  }
   S.bellman = () => web(6, 2)
 
   S.sorting = () => {
