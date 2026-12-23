@@ -30,10 +30,10 @@ const VIEWS = {
 }
 
 export const HOME_KEYS = Object.keys(VIEWS)
-export const HOME_MODES = { life: MODE.generation, bfs: MODE.order, pathfinding: MODE.order, greedy: MODE.order, dfs: MODE.backtrack, dp: MODE.rise }
+export const HOME_MODES = { life: MODE.generation, bfs: MODE.order, pathfinding: MODE.order, greedy: MODE.order, dfs: MODE.backtrack, backtracking: MODE.backtrack, dp: MODE.rise }
 
 // 칸을 채운 그림은 작아질수록 점이 겹쳐 밝아지므로 어둡게 한다
-const CELLS = new Set(['life', 'bfs', 'pathfinding', 'dp', 'dfs', 'greedy'])
+const CELLS = new Set(['life', 'bfs', 'pathfinding', 'dp', 'dfs', 'backtracking', 'greedy'])
 const mix = (a, b, t) => a + (b - a) * t
 
 /* side 는 0 이면 화면 전체를 쓰는 배치, 1 이면 목록 옆의 배치. asp 는 무대의 가로세로 비 */

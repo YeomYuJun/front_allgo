@@ -237,7 +237,24 @@ export function createShapes(N) {
     return parts(P)
   }
 
-  S.backtracking = () => parts(board(8, 8, 0.3, 0.6, 1))
+  S.backtracking = () => {
+    // 8 x 8 판에서 첫 해를 찾을 때까지 퀸을 놓았다 뗀 칸. 뗀 칸은 어두워지고, 해의 퀸 여덟과 그 퀸이 공격하는 줄은 끝에 켜져 남는다
+    const n = 8, e = 0.3, col = [], tried = [], P = board(n, n, e, 0.2, 0.5), X = (v) => (v - n / 2) * e; let t = 0
+    const free = (r, c) => col.every((q, i) => q !== c && Math.abs(q - c) !== r - i)
+    const go = (r) => { if (r === n) return true; for (let c = 0; c < n; c++) { if (!free(r, c)) continue; const k = [r, c, t++, -1]; tried.push(k); col.push(c); if (go(r + 1)) return true; col.pop(); k[3] = t++ } return false }
+    go(0)
+    for (const [r, c, on, off] of tried) {
+      const o = off < 0 ? 1.9 : off / t, s = 1.02 + 0.2 * r / n
+      P.push({ w: 1, f: (j, m) => { const [p, q] = tile(j, m); return [X(c + 0.1 + p * 0.8), 0, X(r + 0.1 + q * 0.8), 0.62 + Math.floor(o * 200), on / t] } })
+      if (off >= 0) continue
+      P.push({ w: 1.4, f: (j, m) => [X(c + 0.5) + (j % 3 - 1) * 0.012, 0.34 * (j + 0.5) / m, X(r + 0.5) + (Math.floor(j / 3) % 3 - 1) * 0.012, 380.95, s] })
+      for (const [a, b] of [[0, 1], [1, 0], [1, 1], [1, -1], [0, -1], [-1, 0], [-1, -1], [-1, 1]]) {
+        let k = 0; while (r + a * (k + 1) >= 0 && r + a * (k + 1) < n && c + b * (k + 1) >= 0 && c + b * (k + 1) < n) k++
+        if (k) P.push({ ...seg(X(c + 0.5), 0.004, X(r + 0.5), X(c + 0.5 + b * k), 0.004, X(r + 0.5 + a * k), 380.3, s), w: k * e * 0.5 })
+      }
+    }
+    return parts(P)
+  }
 
   const web = (n, skip) => {
     // 원 위의 노드 n 개를 이웃과 잇고 skip 칸 건너의 노드와도 잇는다
