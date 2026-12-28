@@ -14,8 +14,8 @@ import { useLabHotkeys } from '../composables/useLabHotkeys.js'
 import { useLabStage } from '../composables/useLabStage.js'
 import { curve as fetchCurve, rsa as fetchRsa, sha as fetchSha } from '../services/cryptoApi.js'
 import {
-  CURVE_PRIMES, RSA_PRIMES, camOf, clipBytes, createCryptoLab, curveTrack, easeCam, exponentsFor, nearestOnCurve, nudgeText,
-  rsaTrack, shaTrack, singular, targetFrame, toData, toScreen,
+  CURVE_PRIMES, RSA_PRIMES, camOf, clipBytes, createCryptoLab, curveTrack, exponentsFor, nearestOnCurve, nudgeText,
+  rsaTrack, sees, shaTrack, singular, stepCam, targetFrame, toData, toScreen, viewOf,
 } from '../lib/cryptoLab.js'
 import { stage } from '../stage/stage.js'
 import { clamp, num } from '../stage/points.js'
@@ -31,7 +31,10 @@ const TABS = [
   { value: 'sha', label: 'SHA-256' },
 ]
 const RUN = { curve: 'kP 계산하기', rsa: '암호화하고 복호화하기', sha: '해시 계산하기' }
-const CAM_RATE = 3.2 // 시점이 목표와의 차이를 1초에 e^-3.2 로 줄인다
+const START_HOLD = 0.6 // 재생을 시작할 때 전체를 보인 채 기다리는 시간(초)
+// 다음 단계의 자리가 화면에 다 들어오고 시점이 그 구간의 배율의 1/NEAR_ZOOM 까지 좁혀지면 다음 단계로 넘어간다.
+// 그때까지 재생은 단계의 끝에서 기다린다. 길어도 STEP_WAIT 초
+const STEP_WAIT = 3.5, NEAR_ZOOM = 1.6
 const PICK_NEAR = 28 // 유한체에서 누른 자리와 점 사이의 거리(px)의 상한
 
 const stageRef = ref(null)
@@ -69,28 +72,49 @@ const exponents = computed(() => exponentsFor(RSA_PRIMES[rsaP.value], RSA_PRIMES
 const exponent = computed(() => exponents.value[Math.min(expAt.value, exponents.value.length - 1)])
 
 /* ---- 그림 ---- */
-let cam = null, held = false, fontOn = false, entered = false
+let cam = null, held = false, fontOn = false, entered = false, opened = 0, waited = 0, lastPos = 0
 let basePoint = null // 유한체에서 고른 P. null 이면 서버가 고른다
 let lastMessage = null // 바로 앞에 해시를 구한 입력
 
 const sizeOf = () => { const el = stageRef.value?.ink; return el ? [el.clientWidth, el.clientHeight] : stage.size() }
+const opening = () => lab.isPlaying() && lab.view.pos === 0 && opened < START_HOLD
 function camTarget() {
   const d = data.value
   if (!d) return null
   const [w, h] = sizeOf()
-  return camOf(targetFrame(d.track, lab.view, follow.value), w, h, textRoom(w))
+  return camOf(targetFrame(d.track, { ...lab.view, opening: opening() }, follow.value), w, h, textRoom(w))
+}
+/* 곧 시작할 단계를 지금 시점으로 볼 수 있는가. 재생은 이것이 참이 될 때까지 단계의 끝에서 기다린다 */
+function nextInSight() {
+  const d = data.value, pos = lab.view.pos, n = Number.isInteger(pos) ? pos : Math.floor(pos) + 1
+  const view = d && follow.value && n < d.track.legs.length ? viewOf(d.track, n) : null
+  if (!view || !cam) return true
+  const [w, h] = sizeOf(), room = textRoom(w)
+  return sees(cam, w, h, room, d.track.legs[n].frame) && cam.k * NEAR_ZOOM >= camOf(view.frame, w, h, room).k
 }
 
 const plot = useLabStage(stageRef, {
   lab: 'crypto',
   tick(dt, calm) {
-    // 점이 자리를 잡은 뒤에 재생한다
-    if (stage.state.m >= 1 && stage.state.docked) lab.tick(dt, calm)
+    // 점이 자리를 잡은 뒤에 재생한다. 첫 단계를 떠나기 전에는 전체를 보인 채 잠깐 기다린다
+    // 재생 위치가 뒤로 갔으면(다시 실행, 처음으로, 새 응답) 첫머리부터 다시 센다
+    if (lab.view.pos < lastPos) { opened = 0; waited = 0 }
+    if (stage.state.m >= 1 && stage.state.docked && lab.isPlaying()) {
+      if (lab.view.pos > 0) opened = START_HOLD
+      if (!calm && opening()) opened += dt
+      else {
+        const wait = !calm && waited < STEP_WAIT && !nextInSight(), before = lab.view.pos
+        lab.tick(dt, calm, wait)
+        waited = wait && lab.view.pos === before ? waited + dt : 0
+      }
+    }
+    lastPos = lab.view.pos
     const to = camTarget()
     // 끌고 있는 동안 시점이 움직이면 손가락 아래의 좌표가 달라지므로 멈춰 둔다
     if (!to || held) return null
     if (!cam || calm) { cam = to; return null }
-    cam = easeCam(cam, to, 1 - Math.exp(-dt * CAM_RATE))
+    const [w, h] = sizeOf()
+    cam = stepCam(cam, to, dt, Math.min(w, h))
     // 차이가 화면 화소 하나보다 작아지면 목표에 맞춰 다시 그리기를 멈춘다
     if (Math.abs(cam.k / to.k - 1) < 1e-4 && Math.hypot(cam.x - to.x, cam.y - to.y) * to.k < 0.05) cam = to
     return null
@@ -175,11 +199,13 @@ async function load() {
   try {
     const result = await req.send({ quiet: true })
     if (gone) return
-    data.value = { tab: req.tab, result, track: req.track(result) }
     if (req.tab === 'sha') lastMessage = result.message
     if (req.tab === 'curve' && result.field === 'finite') basePoint = result.base
+    const tabChanged = data.value?.tab !== req.tab || data.value.result.field !== result.field
+    data.value = { tab: req.tab, result, track: req.track(result) }
     lab.setTrack(data.value.track, play)
-    cam = cam || camTarget()
+    // 탭이나 체(실수, 유한체)가 바뀌면 좌표의 크기가 수십에서 수백 배 달라진다. 옮겨 가지 않고 새 그림의 목표에 바로 둔다
+    if (!cam || tabChanged) cam = camTarget()
     failed.value = false
   } catch (e) {
     console.error('Cryptography request failed:', e)
