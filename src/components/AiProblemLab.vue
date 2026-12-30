@@ -540,7 +540,17 @@ const stepText = computed(() => {
 const stageStatus = computed(() => {
   if (hoverText.value) return `출처 ${hoverText.value}`
   if (!stat.value.frame) return '재생 전 상태입니다. 재생이나 다음 단계를 누르면 첫 단계부터 그립니다.'
-  return lineNote.value || stat.value.log || ''
+  // 그 단계에 기록된 근거 문장(규칙을 실제 값으로 채운 것)이 줄에 붙은 고정 설명보다 앞선다
+  return stat.value.why || lineNote.value || stat.value.log || ''
+})
+// 재생 앞에 읽는 풀이 설명. 내용이 하나도 없으면 판을 그리지 않는다
+const idea = computed(() => {
+  const d = S.record === 'kit' && S.composition ? S.composition.idea : null
+  if (!d || typeof d !== 'object') return null
+  const text = (v) => (typeof v === 'string' ? v.trim() : '')
+  const defs = (Array.isArray(d.defs) ? d.defs : []).map((x) => ({ name: text(x && x.name), text: text(x && x.text) })).filter((x) => x.name && x.text)
+  const out = { gist: text(d.gist), rule: text(d.rule), answer: text(d.answer), defs }
+  return out.gist || out.rule || out.answer || defs.length ? out : null
 })
 
 // 기록 줄을 단계가 기록한 값을 쓴 줄로 바꾼다(한 자리에서 두 값을 기록하면 앞 값의 단계에 뒤 줄이 보이는 것을 막는다)
@@ -929,7 +939,7 @@ onBeforeUnmount(() => {
                 <div class="low">
                   <Readout :items="reads" inline />
                   <div class="now">
-                    <p v-if="stageStatus" :class="{ idle: !stat.frame }" :title="stageStatus">{{ stageStatus }}</p>
+                    <p v-if="stageStatus" :class="{ idle: !stat.frame, why: !!stat.why && !!stat.frame && !hoverText }" :title="stageStatus">{{ stageStatus }}</p>
                     <p v-if="stepText && !hoverText" class="chg" :title="stepText">{{ stepText }}</p>
                     <code v-if="nowLine" :title="nowLine">{{ nowLine }}</code>
                   </div>
@@ -984,6 +994,14 @@ onBeforeUnmount(() => {
         </section>
 
         <div class="col main">
+          <AiPanel v-if="canReplay && idea" title="풀이 설명">
+            <p v-if="idea.gist" class="re">{{ idea.gist }}</p>
+            <dl class="facts idea">
+              <div v-if="idea.rule"><dt>규칙</dt><dd class="rule">{{ idea.rule }}</dd></div>
+              <div v-for="d in idea.defs" :key="d.name"><dt><code>{{ d.name }}</code></dt><dd>{{ d.text }}</dd></div>
+              <div v-if="idea.answer"><dt>답</dt><dd>{{ idea.answer }}</dd></div>
+            </dl>
+          </AiPanel>
           <section class="tabs">
             <Tabs v-model="tab" :options="tabOptions" label="문제와 코드">
               <template #default="{ value }">
@@ -1235,6 +1253,9 @@ pre.dim{color:var(--fg-mute);}
 .facts>div{display:grid;grid-template-columns:72px minmax(0,1fr);gap:8px;}
 .facts dt{font-weight:600;}
 .facts dd{margin:0;color:var(--fg-dim);}
+.facts.idea>div{grid-template-columns:96px minmax(0,1fr);}
+.facts.idea dt code{font-family:var(--mono);font-weight:600;overflow-wrap:anywhere;}
+.facts.idea dd.rule{font-family:var(--mono);color:var(--fg);overflow-wrap:anywhere;}
 .go~.facts{margin-top:12px;padding-top:24px;border-top:1px solid var(--line);}
 .checks>div{grid-template-columns:96px minmax(0,1fr);}
 .checks .f dt,.checks .f dd{color:var(--danger);}
@@ -1275,7 +1296,8 @@ pre.dim{color:var(--fg-mute);}
 .now{display:grid;justify-items:end;gap:4px;min-width:0;}
 .now p,.now code{overflow:hidden;max-width:100%;font-size:14px;line-height:1.6;text-overflow:ellipsis;white-space:nowrap;}
 .now p{color:var(--fg-dim);}
-.now p.chg{font-family:var(--mono);font-variant-numeric:tabular-nums;color:var(--fg);}
+.now p.chg{font-family:var(--mono);font-variant-numeric:tabular-nums;}
+.now p.why{font-size:16px;font-weight:600;color:var(--fg);}
 .now code{font-family:var(--mono);white-space:pre;color:var(--fg);}
 .skel{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:24px;padding:0 16px;font-size:14px;line-height:1.6;text-align:center;font-variant-numeric:tabular-nums;color:var(--fg-dim);}
 .board{display:grid;grid-template-columns:repeat(5,44px);gap:8px;}

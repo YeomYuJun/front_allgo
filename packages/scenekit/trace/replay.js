@@ -48,6 +48,9 @@ export function createReplay(envelope) {
       if (o.op === 'rec') { for (const n of Object.keys(o.args.set || {})) names.add(n) }
       else if (declsById.has(o.args.v)) views.add(o.args.v)
     }
+    // 근거로 읽은 칸의 이름도 이 프레임이 다룬 이름이다(연출 계층이 그 줄을 흐리게 하지 않는다)
+    const from = frame && frame.why && frame.why.from
+    if (from && typeof from === 'object') for (const n of Object.keys(from)) names.add(n)
     return { views, names }
   }
 

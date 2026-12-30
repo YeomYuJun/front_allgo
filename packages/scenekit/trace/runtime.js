@@ -2,7 +2,7 @@
 // Worker 안에서 돈다: schema.js, state.js 만 import 하고 DOM 을 참조하지 않는다.
 
 import {
-  SCHEMA_ID, LIMITS, FATAL_CODES, VERB_NAMES, TraceViolation, REC_NAME,
+  SCHEMA_ID, LIMITS, FATAL_CODES, VERB_NAMES, TraceViolation, REC_NAME, WHY_KEY, FROM_KEY, normalizeWhy,
   buildViewDecl, mergeViewDecl, buildArgs, violationRecord,
 } from './schema.js'
 import {
@@ -137,9 +137,11 @@ export function createTracer(opts = {}) {
   }
 
   /* op 목록을 기록한다. 묶음 안이면 묶음에 넣고, 밖이면 op 1개는 그대로, 2개 이상은 group 프레임 하나로 */
-  function emit(ops, fromSync) {
+  /* why: 이 기록의 근거({ text, from }) 또는 null. 프레임(묶음 안이면 묶음 프레임)의 why 가 된다. 묶음 안에서 여러 번 주면 마지막 것이 남는다 */
+  function emit(ops, fromSync, why = null) {
     if (!ops.length) return
     if (group) {
+      if (why) group.frame.why = why
       if (!fromSync && group.calls >= LIMITS.maxGroupOps) {
         throw new TraceViolation('GROUP_TOO_LARGE', `more than ${LIMITS.maxGroupOps} calls between __t.begin and __t.end`)
       }
@@ -153,6 +155,7 @@ export function createTracer(opts = {}) {
     }
     const frame = ops.length === 1 ? ops[0] : { op: 'group', args: { ops } }
     if (line !== null) frame.line = line
+    if (why) frame.why = why
     pushFrame(frame)
     markSeen(ops, line)
     applyLive(ops)
@@ -209,7 +212,10 @@ export function createTracer(opts = {}) {
     const set = {}
     const pending = []
     let added = 0
+    // __why, __from 은 값이 아니라 이 기록의 근거다. 프레임이 나갈 때만 프레임의 why 로 붙는다
+    const why = normalizeWhy(obj[WHY_KEY], obj[FROM_KEY])
     for (const name of Object.keys(obj)) {
+      if (name === WHY_KEY || name === FROM_KEY) continue
       try {
         if (!REC_NAME.test(name)) throw new TraceViolation('REC_FORM', `rec name '${name}' must match ${REC_NAME.source}`)
         const prev = recValues.get(name)
@@ -236,7 +242,7 @@ export function createTracer(opts = {}) {
       }
     }
     if (!pending.length) return
-    emit([{ op: 'rec', args: { set } }], false)
+    emit([{ op: 'rec', args: { set } }], false, why)
     for (const [name, next] of pending) recValues.set(name, next)
     if (claims.length) {
       if (group) claimsDirty = true

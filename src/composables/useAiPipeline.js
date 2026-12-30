@@ -987,7 +987,9 @@ export function useAiPipeline({ api = aiApi(), runner = null, pollMs = 1500, act
     const list = (x) => (Array.isArray(x) ? x : [])
     // rationale, gaps 는 서버 디버그 기록(debug.explain)이다. 그대로 싣고 판정에는 쓰지 않는다
     // custom 은 모델이 쓴 구성 요소. 직접 입력 재생의 노드를 만들 때와 결과 행(승격 스크립트)에서 읽는다
-    state.composition = { scene: g.scene, insertions: list(comp.insertions), notes, notShown, claims: list(comp.claims), rationale: list(comp.rationale), gaps: list(comp.gaps), custom: list(comp.custom) }
+    // idea 는 재생 앞에 보이는 풀이 설명({ gist, defs, rule, answer }). 없는 산출물(앞 버전)은 null
+    const idea = comp.idea && typeof comp.idea === 'object' ? comp.idea : null
+    state.composition = { scene: g.scene, insertions: list(comp.insertions), notes, notShown, claims: list(comp.claims), idea, rationale: list(comp.rationale), gaps: list(comp.gaps), custom: list(comp.custom) }
     state.gates.C = g
     state.envelopes = g.envelopes
     state.notes = notes

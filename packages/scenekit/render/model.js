@@ -11,7 +11,7 @@ import { getComponent, byLegacyType, makeReader, makeEnv } from '../scene/regist
 import { parseLine } from '../scene/compose.js'
 import { buildScene, layoutBoxes, TWO_COL_MIN_W } from '../scene/layout.js'
 import { titleNodes, emptyNode, sentinelOver } from '../scene/common.js'
-import { changedKeys, decorate } from '../scene/emphasis.js'
+import { changedKeys, decorate, applyWhy } from '../scene/emphasis.js'
 import { customComponent, customProps } from '../scene/custom.js'
 import { findMoves } from './transition.js'
 import { boundsOf } from './metrics.js'
@@ -391,6 +391,9 @@ export function createSceneModel() {
         for (const n of cur) if (n.flow === 'shift' && from.has(n.key)) changed.delete(n.key)
         nodes = decorate(cur, changed)
       }
+      // 이 프레임에 적힌 근거 칸(값을 만드는 데 읽은 칸)을 칠하고 바뀐 칸으로 화살표를 긋는다
+      const why = c.frames[head - 1] && c.frames[head - 1].why
+      if (why && why.from) nodes = applyWhy(nodes, why.from)
     }
     c.deco = { k: head, W, H, nodes }
     return nodes
@@ -603,6 +606,7 @@ export function createSceneModel() {
         line: frame && Number.isInteger(frame.line) ? frame.line : null,
         op: frame ? frame.op : null,
         note: frame && frame.note ? frame.note : null,
+        why: frame && frame.why && typeof frame.why.text === 'string' ? frame.why.text : null,
         values,
         changes: c.changes.list,
         log,

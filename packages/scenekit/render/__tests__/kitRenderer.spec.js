@@ -66,7 +66,7 @@ describe('kit renderer on a legacy envelope', () => {
       expect(checkScene(r.sceneAt(k))).toEqual([])
     }
     const s = r.stat(view(LEGACY, 5))
-    expect(Object.keys(s).sort()).toEqual(['changes', 'frame', 'legend', 'line', 'log', 'note', 'op', 'phase', 'total', 'unverifiedViews', 'values'].sort())
+    expect(Object.keys(s).sort()).toEqual(['changes', 'frame', 'legend', 'line', 'log', 'note', 'op', 'phase', 'total', 'unverifiedViews', 'values', 'why'].sort())
     expect(s.values).toEqual([{ name: 'sum', value: '4' }])
     expect(s.log).toBe('pushed')
     expect(s.legend).toEqual(['active'])

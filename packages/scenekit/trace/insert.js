@@ -3,7 +3,7 @@
 // 계측 코드에서 삽입한 줄을 빼면 풀이 코드와 같다.
 
 import { parse } from 'acorn'
-import { CALLABLE, KIT_CALLABLE, REC_NAME, LIMITS, VIEW_TYPES, TAGS, SYNC_TYPES, paramsOf } from './schema.js'
+import { CALLABLE, KIT_CALLABLE, REC_NAME, WHY_KEY, FROM_KEY, LIMITS, VIEW_TYPES, TAGS, SYNC_TYPES, paramsOf } from './schema.js'
 
 const PARSE_OPTS = { ecmaVersion: 'latest', sourceType: 'script', allowHashBang: true }
 
@@ -778,7 +778,11 @@ function recordedNames(it, viewTypes) {
   if (PLACEMENT_SKIP.has(it.method)) return null
   const out = new Set()
   if (it.method === 'rec') {
-    for (const p of it.args[0].properties) valueRoots(p.value, out)
+    // 근거를 적는 두 이름(__why, __from)은 기록 값이 아니다
+    for (const p of it.args[0].properties) {
+      const key = p.key.type === 'Identifier' ? p.key.name : strLit(p.key)
+      if (key !== WHY_KEY && key !== FROM_KEY) valueRoots(p.value, out)
+    }
     return out
   }
   if (it.method === 'sync') { valueRoots(it.args[1], out); return out }

@@ -34,6 +34,35 @@ export const LIMITS = {
 
 // __t.rec 의 이름 규칙과 값 종류
 export const REC_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,39}$/
+
+// __t.rec 객체에서 값이 아니라 그 기록의 근거를 적는 두 이름.
+// __why: 그 단계에서 규칙을 실제 값으로 채운 문장. __from: 그 값을 만드는 데 읽은 칸 { 기록 이름: [색인 경로, ...] }
+export const WHY_KEY = '__why', FROM_KEY = '__from'
+export const WHY_LIMITS = { text: 200, names: 6, cells: 64, depth: 3 }
+
+/*
+ * __why, __from 의 실행 값을 프레임의 why({ text, from? })로 다듬는다. 형식이 맞지 않는 부분은 버린다. 문장이 없으면 null.
+ * 색인 경로는 정수 하나(배열 칸)이거나 정수 배열(표 칸 [행, 열], 3축 [층, 행, 열])이고 from 에는 늘 배열로 담는다
+ */
+export function normalizeWhy(text, from) {
+  if (typeof text !== 'string' || !text.trim()) return null
+  const out = { text: text.trim().slice(0, WHY_LIMITS.text) }
+  if (!from || typeof from !== 'object' || Array.isArray(from)) return out
+  const cells = {}
+  for (const name of Object.keys(from).slice(0, WHY_LIMITS.names)) {
+    if (!REC_NAME.test(name) || !Array.isArray(from[name])) continue
+    const list = []
+    for (const p of from[name]) {
+      const path = Array.isArray(p) ? p : [p]
+      if (!path.length || path.length > WHY_LIMITS.depth || !path.every((i) => Number.isInteger(i) && i >= 0)) continue
+      list.push(path.slice())
+      if (list.length >= WHY_LIMITS.cells) break
+    }
+    if (list.length) cells[name] = list
+  }
+  if (Object.keys(cells).length) out.from = cells
+  return out
+}
 // cube 는 3단 배열(층, 행, 칸), refs 는 객체 참조로 이어진 구조를 노드와 간선으로 펼친 값
 export const REC_KINDS = ['scalar', 'list', 'table', 'dict', 'records', 'cube', 'refs']
 

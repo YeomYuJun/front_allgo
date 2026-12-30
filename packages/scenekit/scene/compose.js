@@ -3,7 +3,7 @@
 // 정적 검사 코드: SCENE_PARSE, SCENE_CALL, SCENE_ARG, SCENE_OPTION, SCENE_REF, SCENE_EMPTY.
 
 import { parse } from 'acorn'
-import { TAGS, REC_NAME } from '../trace/schema.js'
+import { TAGS, REC_NAME, WHY_KEY, FROM_KEY } from '../trace/schema.js'
 import { getComponent, makeReader, parsePath, PATH_RE } from './registry.js'
 
 export const MAX_LINES = 8
@@ -171,7 +171,7 @@ export function recNamesOf(insertions) {
     for (const p of obj.properties) {
       if (p.type !== 'Property' || p.computed) continue
       const key = p.key.type === 'Identifier' ? p.key.name : p.key.type === 'Literal' ? String(p.key.value) : null
-      if (key && REC_NAME.test(key)) names.add(key)
+      if (key && REC_NAME.test(key) && key !== WHY_KEY && key !== FROM_KEY) names.add(key)
     }
   }
   return names

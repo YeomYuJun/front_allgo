@@ -180,6 +180,7 @@ export function createGenericRenderer() {
         line: frame && Number.isInteger(frame.line) ? frame.line : null,
         op: frame ? frame.op : null,
         note: frame && frame.note ? frame.note : null,
+        why: null,
         values,
         changes: [],
         log: lv ? log.stat(states.get(lv.id)) : null,

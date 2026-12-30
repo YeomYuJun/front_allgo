@@ -550,7 +550,8 @@ export function createStageRenderer(opts = {}) {
       lastT = now
       // 같은 장면이면 같은 배열을 넘겨 스프링이 다시 계산하지 않게 한다
       const deco = model.decorated(head, view.W, view.H)
-      if (deco !== liftedFor) { liftedFor = deco; lifted = emphasisLift(deco) }
+      // 다른 구성 줄로 건너가는 노드(span)는 줄마다 판이 따로라 그리지 않는다
+      if (deco !== liftedFor) { liftedFor = deco; lifted = emphasisLift(deco.some((n) => n.span) ? deco.filter((n) => !n.span) : deco) }
       const scene = lifted
       // 여러 칸이 한 번에 바뀌면 포인터 아래 자리에서 먼 칸일수록 늦게 바뀐다
       let at = null
