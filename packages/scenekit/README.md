@@ -27,7 +27,7 @@ import 규칙(`__tests__/boundary.spec.js` 가 검사한다):
 
 ### 엔진 `gfx/engine.js`
 
-`createEngine(canvas)` 은 렌더러, 장면, 프레임 루프를 만든다. 렌더러는 `WebGPURenderer` 이고 WebGPU 가 없으면 WebGL2 백엔드로 그린다.
+`createEngine(canvas)` 은 렌더러, 장면, 프레임 루프를 만든다. 렌더러는 `WebGPURenderer` 이고 WebGPU 가 없으면 WebGL2 백엔드로 그린다. 모듈을 읽을 때 `probeCanvasPresent()` 가 WebGPU 로 작은 캔버스에 한 색을 그려 읽어 보고, 결과가 `'ok'` 가 아니면(캔버스가 비는 환경 `'blank'`, 확인이 끝나기 전에 엔진을 만든 경우) WebGL2 백엔드를 쓴다.
 
 | 멤버 | 뜻 |
 |---|---|

@@ -29,12 +29,59 @@ export function releaseDevice(renderer) {
   }
 }
 
+// WebGPU 캔버스 출력 확인 결과: 'ok' | 'blank'(그렸는데 캔버스가 빔) | 'none'(WebGPU 없음 또는 장치를 얻지 못함) | null(확인 전)
+let present = null
+let presentProbe = null
+
+/*
+ * WebGPU 로 캔버스에 한 색을 그리고 같은 태스크 안에서 2차원 캔버스로 옮겨 읽는다.
+ * 일부 브라우저·드라이버 조합은 장치와 화면 밖 텍스처는 정상인데 캔버스에는 아무것도 올리지 않고 오류도 내지 않는다(Chrome 159, Intel UHD 750 에서 확인).
+ * 그 경우 'blank' 이고 createEngine 이 WebGL2 백엔드로 그린다. 결과는 페이지에서 한 번만 구한다.
+ */
+export function probeCanvasPresent() {
+  if (presentProbe) return presentProbe
+  presentProbe = (async () => {
+    if (typeof navigator === 'undefined' || !navigator.gpu || typeof document === 'undefined') return 'none'
+    let device = null
+    try {
+      const adapter = await navigator.gpu.requestAdapter()
+      device = adapter ? await adapter.requestDevice() : null
+      if (!device) return 'none'
+      const c = document.createElement('canvas')
+      c.width = 4; c.height = 4
+      const ctx = c.getContext('webgpu')
+      if (!ctx) return 'none'
+      ctx.configure({ device, format: navigator.gpu.getPreferredCanvasFormat(), alphaMode: 'premultiplied' })
+      const enc = device.createCommandEncoder()
+      enc.beginRenderPass({ colorAttachments: [{ view: ctx.getCurrentTexture().createView(), clearValue: { r: 0, g: 1, b: 0, a: 1 }, loadOp: 'clear', storeOp: 'store' }] }).end()
+      device.queue.submit([enc.finish()])
+      const t = document.createElement('canvas')
+      t.width = 4; t.height = 4
+      const x = t.getContext('2d', { willReadFrequently: true })
+      if (!x) return 'ok'
+      x.drawImage(c, 0, 0)
+      const px = x.getImageData(2, 2, 1, 1).data
+      return px[1] > 200 && px[3] > 200 ? 'ok' : 'blank'
+    } catch (e) {
+      console.warn('gfx: WebGPU canvas check failed', e)
+      return 'none'
+    } finally {
+      if (device) device.destroy()
+    }
+  })().then((v) => { present = v; if (v === 'blank') console.warn('gfx: WebGPU draws nothing on a canvas here, using the WebGL2 backend'); return v })
+  return presentProbe
+}
+
+// 모듈을 읽을 때 확인을 시작해 첫 엔진을 만들기 전에 결과가 나와 있게 한다
+if (typeof navigator !== 'undefined' && navigator.gpu) probeCanvasPresent()
+
 /*
  * canvas: 그릴 캔버스(크기는 CSS 크기를 따른다). 렌더러는 WebGPURenderer 이고 WebGPU 가 없으면 WebGL2 백엔드로 그린다.
+ * WebGPU 캔버스 출력 확인(probeCanvasPresent)이 'ok' 가 아니면(빈 출력, 확인이 아직 안 끝남) WebGL2 백엔드를 쓴다.
  * 초기화가 비동기라 끝나기 전에는 그리지 않는다(ready, isReady).
  */
 export function createEngine(canvas) {
-  const renderer = new WebGPURenderer({ canvas, antialias: true, alpha: true })
+  const renderer = new WebGPURenderer({ canvas, antialias: true, alpha: true, forceWebGL: present !== 'ok' })
   renderer.setClearColor(0x000000, 0)
   let ready = false
   let dirty = true, alive = true, raf = null, last = 0
