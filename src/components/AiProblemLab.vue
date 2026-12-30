@@ -16,6 +16,7 @@ import { useLabHotkeys } from '../composables/useLabHotkeys.js'
 import { RECENT_MAX } from '../lib/recentProblems.js'
 import { createFrameLab } from '../lib/frameLab.js'
 import { createStepLines } from '@allgomath/scenekit/trace/stepLine.js'
+import { fmt } from '@allgomath/scenekit/scene/text.js'
 import { createAutoRenderer, rendererSetting } from '@allgomath/scenekit/render/kitRenderer.js'
 import { supportsLiveDom } from '@allgomath/scenekit/render/stage3d/liveDom.js'
 import AiExtras from './ai/AiExtras.vue'
@@ -522,6 +523,19 @@ const lineNote = computed(() => {
   const note = Number.isInteger(line) ? S.notes.find((n) => n.afterLine === line) : null
   return note ? note.text : ''
 })
+// 지금 단계가 바꾼 값을 적은 줄(칸 이름, 앞 값, 새 값). 칸 4개까지 적고 나머지는 수로 적는다
+const STEP_CELLS = 4
+const stepText = computed(() => {
+  const list = stat.value.changes || []
+  if (!stat.value.frame || !list.length) return ''
+  const one = (c) => {
+    const where = `${c.name}${(c.at || []).map((i) => `[${i}]`).join('')}`
+    if (c.whole) return `${where} 전체를 새로 기록(길이 ${c.size})`
+    return c.from === undefined || c.from === null ? `${where} = ${fmt(c.to)}` : `${where} ${fmt(c.from)} → ${fmt(c.to)}`
+  }
+  const more = list.length - STEP_CELLS
+  return list.slice(0, STEP_CELLS).map(one).join(', ') + (more > 0 ? ` 외 ${more}곳` : '')
+})
 // 무대 오른쪽 아래의 상태 줄. 가리킨 칸의 출처가 있으면 그것, 없으면 줄의 설명, 그것도 없으면 기록이 남긴 글을 쓴다
 const stageStatus = computed(() => {
   if (hoverText.value) return `출처 ${hoverText.value}`
@@ -916,6 +930,7 @@ onBeforeUnmount(() => {
                   <Readout :items="reads" inline />
                   <div class="now">
                     <p v-if="stageStatus" :class="{ idle: !stat.frame }" :title="stageStatus">{{ stageStatus }}</p>
+                    <p v-if="stepText && !hoverText" class="chg" :title="stepText">{{ stepText }}</p>
                     <code v-if="nowLine" :title="nowLine">{{ nowLine }}</code>
                   </div>
                 </div>
@@ -1260,6 +1275,7 @@ pre.dim{color:var(--fg-mute);}
 .now{display:grid;justify-items:end;gap:4px;min-width:0;}
 .now p,.now code{overflow:hidden;max-width:100%;font-size:14px;line-height:1.6;text-overflow:ellipsis;white-space:nowrap;}
 .now p{color:var(--fg-dim);}
+.now p.chg{font-family:var(--mono);font-variant-numeric:tabular-nums;color:var(--fg);}
 .now code{font-family:var(--mono);white-space:pre;color:var(--fg);}
 .skel{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:24px;padding:0 16px;font-size:14px;line-height:1.6;text-align:center;font-variant-numeric:tabular-nums;color:var(--fg-dim);}
 .board{display:grid;grid-template-columns:repeat(5,44px);gap:8px;}

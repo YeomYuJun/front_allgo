@@ -181,6 +181,7 @@ export function createGenericRenderer() {
         op: frame ? frame.op : null,
         note: frame && frame.note ? frame.note : null,
         values,
+        changes: [],
         log: lv ? log.stat(states.get(lv.id)) : null,
         legend: c.legend,
         unverifiedViews: Array.isArray(c.meta?.unverifiedViews) ? c.meta.unverifiedViews : [],

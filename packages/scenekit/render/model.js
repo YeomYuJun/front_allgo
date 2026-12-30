@@ -4,6 +4,7 @@
 
 import { TAGS } from '../trace/schema.js'
 import { createReplay } from '../trace/replay.js'
+import { stepChanges } from '../trace/stepChanges.js'
 import { arrangeViews } from '../scene/layoutRules.js'
 import { fmt, TITLE_H } from '../scene/text.js'
 import { getComponent, byLegacyType, makeReader, makeEnv } from '../scene/registry.js'
@@ -574,6 +575,8 @@ export function createSceneModel() {
       prepare(view)
       const head = Math.min(view.head || 0, c.replay.total)
       const frame = c.frames[head - 1] || null
+      // 이 프레임이 바꾼 값(직전 상태와 대조). 같은 단계에서는 다시 구하지 않는다
+      if (!c.changes || c.changes.k !== head) c.changes = { k: head, list: head > 0 ? stepChanges(frame, c.replay.at(head - 1).values) : [] }
       const st = c.replay.at(head)
       const recent = { k: head, ops: opsOf(frame) }
       let values = [], log = null
@@ -601,6 +604,7 @@ export function createSceneModel() {
         op: frame ? frame.op : null,
         note: frame && frame.note ? frame.note : null,
         values,
+        changes: c.changes.list,
         log,
         legend: c.legend,
         unverifiedViews: Array.isArray(c.meta.unverifiedViews) ? c.meta.unverifiedViews : [],

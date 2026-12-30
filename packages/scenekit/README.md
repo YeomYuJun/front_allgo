@@ -12,7 +12,7 @@ trace -> scene -> render -> gfx
 
 | 층 | 하는 일 |
 |---|---|
-| `trace/` | 풀이에 기록 호출을 넣어 실행하고, 기록된 값을 시간 순으로 재생한다. `trace/stepLine.js` 의 `createStepLines(code, insertions)` 는 프레임의 기록 줄을 그 단계가 기록한 값을 쓴 줄로 바꾸는 `lineOf(line, names)` 를 돌려준다(재생 화면의 코드 줄 강조) |
+| `trace/` | 풀이에 기록 호출을 넣어 실행하고, 기록된 값을 시간 순으로 재생한다. `trace/stepLine.js` 의 `createStepLines(code, insertions)` 는 프레임의 기록 줄을 그 단계가 기록한 값을 쓴 줄로 바꾸는 `lineOf(line, names)` 를 돌려준다(재생 화면의 코드 줄 강조). `trace/stepChanges.js` 의 `stepChanges(frame, prev)` 는 rec 프레임이 바꾼 칸과 값(`{ name, at, from, to }`)의 목록을 돌려주고, 렌더러의 `stat(view).changes` 로 나간다(재생 화면의 바뀐 값 줄) |
 | `scene/` | 구성 요소(`scene/components/*`, 목록은 `scene/registry.js`)가 기록 값을 장면 노드(`rect`, `circle`, `text`, `line`, `arrow`, `path`, `box`, `ball`)로 바꾼다. `scene/node.js` 가 노드 필드를 검사하고 `scene/compose.js` 가 구성 줄을 읽는다 |
 | `render/` | 장면 노드를 그린다. `render/kitRenderer.js` 가 2차원 렌더러와 3차원 무대(`render/stage3d/stageRenderer.js`) 중 하나를 고른다 |
 | `gfx/` | 장면 노드와 기록 값을 모르는 그래픽 기본 요소 |
