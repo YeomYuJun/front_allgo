@@ -260,6 +260,37 @@ node scripts/ai-quality.mjs eval/out/<실행 폴더> --replay eval/out/review/qu
 - `usdPerProblem`: 파이프라인 금액(감사 제외) 합 / `n`. `secPerProblem`: 하네스가 잰 문제당 시간(`result.ms`)의 평균(초).
 - 결과 행에는 `render: { pass, why, error, outside, overlaps }` 로 남는다. `why` 는 `error`, `outside`, `overlaps`, `cramped` 중 나온 것, 통과하지 못한 행은 `not-pass`, 판정하지 못한 행은 `not-drawn` 또는 `no-metrics` 다. 문제 표의 "렌더링", "정답 표시" 칸 값은 `O`, `X(사유)`, `X`, `?`, `-` 다.
 
+## 지표표
+
+`scripts/ai-scorecard.mjs` 는 결과 폴더의 `results.json` 과 `<설정>/envelopes` 를 읽어 항목별 지표를 다시 센다. Claude API 를 부르지 않는다.
+
+```powershell
+node scripts/ai-scorecard.mjs eval/out/<실행 폴더> [--config baseline] [--label 이름]
+```
+
+- 출력: `<실행 폴더>/scorecard.md`(항목별 통과 수와 조건, 중앙값, 유형별 표, 지표마다 실패한 문제), `scorecard.json`(전체 `all`, 유형별 `byCategory`, 문제별 `rows`).
+- 묶음과 지표(문제 하나의 통과 조건은 스크립트의 `METRICS`, 기준 값은 `LIMITS`):
+  - 풀이: 생성 성공, 풀이 검증 통과(게이트 B), 무작위 대조까지 통과, 수정 없이 풀이 통과, 알고리즘 유형 일치(계획의 유형에 문제 파일의 유형이 있음), 코드 모양(줄 수, 블록 깊이, 함수 길이).
+  - 렌더링: 렌더링 성공, 화면 값 대조 통과(게이트 C, 대조하지 못한 뷰 없음), 정답 표시.
+  - 가시성: 등급 FULL, 기대 구조가 화면에 있음, 재생 품질 통과, 주 구조가 단계마다 바뀜.
+  - 설명: 값이 든 근거 문장이 프레임의 절반 이상, 근거 칸이 있고 모두 범위 안, 풀이 설명 네 항목, 문장 없는 단계 없음.
+  - 진행: 단계 수 범위, 한 번에 많이 바뀌는 단계의 비율.
+- 통과하지 못한 문제는 풀이 묶음 밖의 지표에서 실패로 센다. 통과했지만 판정하지 못한 문제는 "모름" 으로 따로 센다.
+- 설명과 진행 지표는 첫 예제의 봉투로 센다. 근거 문장(`frame.why`)은 키트 방식 기록에만 있다.
+
+## 기록 채점
+
+`scripts/ai-judge-cli.mjs` 는 숫자로 세기 어려운 여섯 항목(알고리즘 적절성, 코드 가독성, 핵심 상태가 화면에 있음, 설명이 사실임, 설명으로 이해됨, 진행이 자연스러움)을 모델에게 1~5 점으로 채점받는다. 모델 호출은 구독으로 로그인한 Claude Code CLI(`claude -p`)이고 API 청구가 없다.
+
+```powershell
+node scripts/ai-judge-cli.mjs eval/out/<실행 폴더> --set sample-main --concurrency 3
+```
+
+- 모델이 받는 것: 문제 파일의 제목과 요약, 풀이 코드와 복잡도, 화면 구성(구성 줄 또는 계획의 뷰), 풀이 설명, 줄 설명, 첫 예제의 단계 표(줄, 바뀐 값, 근거 문장. `--steps` 보다 길면 앞뒤 절반). 그림은 보지 않는다.
+- 출력: `<실행 폴더>/judge.md`(항목별 평균과 분포, 문제별 점수와 가장 큰 걸림돌, 3점 이하의 사유), `judge.json`. 이미 채점한 문제는 건너뛴다(`--redo` 로 다시).
+- 통과하지 못했거나 봉투가 없는 문제는 채점하지 않는다. 채점 모델은 `--model`(기본 `claude-opus-5-5`), 실행 파일은 환경 변수 `AGM_JUDGE_CLI_BIN` 또는 PATH 의 `claude`.
+- 채점 모델과 산출물을 만든 모델이 같은 계열이다. 사람 판정과의 일치는 재지 않았다.
+
 ## 실행 규모
 
 `--scale` 로 정한다. 규모와 세트 목록은 `results.json` 의 `meta.scale`, `meta.sets` 와 `metrics.json` 에 남는다.
