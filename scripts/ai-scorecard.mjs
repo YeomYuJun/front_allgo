@@ -1,14 +1,16 @@
 // 평가 결과 폴더(ai-eval.mjs 의 results.json 과 <설정>/envelopes)를 읽어 항목별 지표표를 만든다. Claude API 를 부르지 않는다.
 // 항목: 풀이(성공, 검증 강도, 한 번에 성공, 유형 일치, 코드 모양), 렌더링(성공, 값 대조, 정답 표시), 가시성(등급, 기대 구조, 재생 품질, 주 구조 변화),
 //       설명(근거 문장, 근거 칸, 풀이 설명), 진행(단계 수, 한 번에 많이 바뀌는 단계), 운영(시간, 금액, 수정 요청).
-// 사용: node scripts/ai-scorecard.mjs <결과 폴더> [--config baseline] [--out <파일.md>] [--label 이름]
+// 사용: node scripts/ai-scorecard.mjs <결과 폴더> [--config baseline] [--out <파일.md>] [--label 이름] [--append <파일.json>] [--set 세트 이름]
 // 출력: <결과 폴더>/scorecard.md 와 scorecard.json(전체, 유형별, 문제별 행). 지표의 정의와 통과 기준은 아래 METRICS 와 eval/README.md 의 "지표표" 절.
+//       --append 를 주면 그 파일의 runs[] 에 이 실행의 행을 더한다(같은 runId 는 바꾼다). 실행별 이력이다.
 
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { parse } from 'acorn'
 import { createReplay } from '../packages/scenekit/trace/replay.js'
 import { stepChanges } from '../packages/scenekit/trace/stepChanges.js'
+import { viewsMatchOf } from './ai-eval.mjs'
 
 // 문제 하나의 통과 기준에 쓰는 값
 export const LIMITS = {
@@ -44,12 +46,14 @@ export const METRICS = [
 ]
 
 function parseArgs(argv) {
-  const o = { dir: null, config: null, out: null, label: null }
+  const o = { dir: null, config: null, out: null, label: null, append: null, set: null }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     if (a === '--config') o.config = argv[++i]
     else if (a === '--out') o.out = path.resolve(argv[++i])
     else if (a === '--label') o.label = argv[++i]
+    else if (a === '--append') o.append = path.resolve(argv[++i])
+    else if (a === '--set') o.set = argv[++i]
     else if (!a.startsWith('--')) o.dir = path.resolve(a)
   }
   return o
@@ -171,7 +175,8 @@ export function scoreRow(row, envelope) {
     exact: onlyIfPass(!!(g.C && g.C.ok) && (kit || (verified.length > 0 && verified.every((v) => v && v.ok)))),
     answer: row.quality && typeof row.quality.answer === 'boolean' ? onlyIfPass(row.quality.answer) : pass ? null : false,
     full: onlyIfPass(res.grade === 'FULL'),
-    views: typeof row.viewsMatch === 'boolean' ? onlyIfPass(row.viewsMatch) : null,
+    // 저장된 row.viewsMatch 는 쓰지 않고 다시 센다(2026-12-31 전의 결과는 a|b 대안을 실패로, 빈 기대 뷰를 통과로 적었다). 기대 뷰가 비었으면 판정하지 않는다
+    views: (() => { const v = viewsMatchOf(row.expected && row.expected.views, res.viewTypes); return v === null ? null : onlyIfPass(v) })(),
     quality: row.quality ? onlyIfPass(!!row.quality.pass) : pass ? null : false,
     mainMoves: mainShare === null ? (pass ? null : false) : onlyIfPass(mainShare >= LIMITS.mainChange),
     whyHalf: es ? onlyIfPass(es.frames > 0 && es.valued / es.frames >= LIMITS.whyShare) : pass ? null : false,
@@ -216,11 +221,39 @@ function tally(rows) {
 }
 
 export function scorecard(results, configName, envelopeOf) {
-  const cfg = configName ? results.configs.find((c) => c.name === configName) : results.configs[0]
+  const cfg = configName ? results.configs.find((c) => (c.label || c.name) === configName) : results.configs[0]
   if (!cfg) throw new Error(`config ${configName} not found`)
   const rows = cfg.rows.filter((r) => r.category !== 'negative' && r.category !== 'retired').map((r) => scoreRow(r, envelopeOf(r.id)))
   const cats = [...new Set(rows.map((r) => r.category))].sort()
-  return { config: cfg.name || 'baseline', n: rows.length, all: tally(rows), byCategory: Object.fromEntries(cats.map((c) => [c, tally(rows.filter((r) => r.category === c))])), rows }
+  return { config: cfg.label || cfg.name || 'baseline', n: rows.length, all: tally(rows), byCategory: Object.fromEntries(cats.map((c) => [c, tally(rows.filter((r) => r.category === c))])), rows }
+}
+
+/*
+ * 실행 하나의 이력 행. 지표마다 { pass, unknown, n, rate }, 중앙값, 그리고 문제 유형이 25개 유형에 드는 묶음(typed)과
+ * 그 밖의 묶음(other)의 같은 집계(두 묶음이 모두 있을 때만). judge, predict 는 그 실행 폴더에 채점·예측 결과가 있으면 요약을 싣는다
+ */
+export function historyRow(card, meta, { runId, label, set, judge = null, predict = null }) {
+  const pick = (t) => ({ n: t.gen.n, kit: t.kit, repairs: t.repairs, metrics: Object.fromEntries(METRICS.map(([, key]) => [key, { pass: t[key].pass, unknown: t[key].unknown, rate: t[key].rate }])), medians: t.medians })
+  const typed = card.rows.filter((r) => r.category !== 'other')
+  const other = card.rows.filter((r) => r.category === 'other')
+  return {
+    runId, label, at: meta.startedAt || null, set: set || (Array.isArray(meta.sets) && meta.sets.length ? meta.sets.join(',') : null),
+    scene: meta.scene || null, modelSource: meta.modelSource || null, feHead: meta.feHead || null, aiHead: meta.aiHead || null,
+    ...pick(card.all),
+    groups: typed.length && other.length ? { typed: pick(tally(typed)), other: pick(tally(other)) } : null,
+    judge, predict,
+  }
+}
+
+/* 이력 파일 { updatedAt, metrics, runs } 에 행을 더한다. 같은 runId 의 행은 바꾸고 시각 순으로 둔다 */
+export function appendHistory(file, row) {
+  const cur = existsSync(file) ? readJson(file) : { runs: [] }
+  const runs = (Array.isArray(cur.runs) ? cur.runs : []).filter((r) => r.runId !== row.runId)
+  runs.push(row)
+  runs.sort((a, b) => String(a.at || '').localeCompare(String(b.at || '')) || String(a.runId).localeCompare(String(b.runId)))
+  const out = { updatedAt: new Date().toISOString(), metrics: METRICS.map(([group, key, name, rule]) => ({ group, key, name, rule })), runs }
+  writeFileSync(file, `${JSON.stringify(out, null, 2)}\n`, 'utf8')
+  return out
 }
 
 const pct = (v) => (v === null || v === undefined ? '-' : `${Math.round(v * 1000) / 10}%`)
@@ -273,6 +306,14 @@ async function main() {
   writeFileSync(out, toMarkdown(card, label), 'utf8')
   writeFileSync(out.replace(/\.md$/i, '.json'), `${JSON.stringify({ label, limits: LIMITS, metrics: METRICS.map(([group, key, name, rule]) => ({ group, key, name, rule })), ...card }, null, 2)}\n`, 'utf8')
   console.log(`scorecard: ${out}`)
+  if (o.append) {
+    // 같은 폴더의 기록 채점(judge.json)과 예측(predict.json) 요약을 함께 싣는다
+    const side = (name, f) => { const p = path.join(o.dir, name); return existsSync(p) ? f(readJson(p)) : null }
+    const judge = side('judge.json', (j) => ({ model: j.model, judged: j.summary.judged, items: j.summary.items.map((it) => ({ key: it.key, name: it.name, n: it.n, mean: it.mean, low: it.low })) }))
+    const predict = side('predict.json', (p) => p.summary || null)
+    appendHistory(o.append, historyRow(card, results.meta || {}, { runId: path.basename(o.dir), label, set: o.set, judge, predict }))
+    console.log(`history: ${o.append}`)
+  }
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'))) main()

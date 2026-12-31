@@ -11,6 +11,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createReplay } from '../packages/scenekit/trace/replay.js'
 import { stepChanges } from '../packages/scenekit/trace/stepChanges.js'
+import { existingProblemIds } from './ai-eval.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -177,6 +178,7 @@ async function main() {
   const outFile = path.join(o.dir, 'judge.json')
   const prior = !o.redo && existsSync(outFile) ? new Map(readJson(outFile).rows.filter((r) => r.scores).map((r) => [r.id, r])) : new Map()
   const todo = cfg.rows.filter((r) => r.category !== 'negative' && r.category !== 'retired' && (!ids || ids.has(r.id)))
+  const where = existingProblemIds([o.problems])
   const dir = mkdtempSync(path.join(os.tmpdir(), 'agm-judge-'))
   const rows = new Array(todo.length)
   let next = 0, seq = 0
@@ -197,8 +199,8 @@ async function main() {
       if (!(row.judge && row.judge.pass) || !existsSync(envFile)) { rows[i] = { ...base, skip: '통과하지 못했거나 재생 기록이 없음' }; continue }
       const e = readJson(envFile)
       const env = Array.isArray(e) ? e[0] : e
-      const pf = path.join(o.problems, `${row.id}.json`)
-      const problem = existsSync(pf) ? readJson(pf) : {}
+      // 세트 목록의 dir 폴더(하위 폴더)에 있는 문제 파일도 찾는다
+      const problem = where.has(row.id) ? readJson(path.join(where.get(row.id), `${row.id}.json`)) : {}
       try {
         const scores = await callCli(o, dir, ++seq, promptFor(row, env, problem, o.steps))
         rows[i] = { ...base, scores }

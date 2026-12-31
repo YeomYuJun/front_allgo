@@ -21,6 +21,8 @@ export const CATEGORIES = [
   'mst', 'topo-sort', 'union-find', 'range-tree', 'stack', 'queue-deque', 'heap', 'string', 'number-theory', 'backtracking',
 ]
 const NEGATIVE = 'negative'
+// 25개 유형에 들지 않는 문제(검증 세트의 그 밖의 유형). 세트 목록의 dir 폴더에만 두므로 주 세트 집계와 카탈로그의 유형 목록에는 들어가지 않는다
+const OTHER = 'other'
 // 교체해 평가 세트에서 뺀 문제. 실행과 집계에서 빼고 카탈로그 이력에만 남긴다
 const RETIRED = 'retired'
 const SOURCES = ['operator', 'licensed', 'boj']
@@ -157,7 +159,7 @@ function parseArgs(argv) {
   for (const s of o.sets) if (!/^[a-z0-9][a-z0-9-]{0,40}$/.test(s)) throw new Error(`set name ${s} must match ^[a-z0-9][a-z0-9-]{0,40}$`)
   if (!MISTAKES.includes(o.mistake)) throw new Error(`--mistake must be ${MISTAKES.join(', ')}`)
   if (o.custom !== 'off' && o.custom !== 'on') throw new Error('--custom must be off or on')
-  for (const c of o.category || []) if (c !== NEGATIVE && !CATEGORIES.includes(c)) throw new Error(`unknown category ${c}`)
+  for (const c of o.category || []) if (c !== NEGATIVE && c !== OTHER && !CATEGORIES.includes(c)) throw new Error(`unknown category ${c}`)
   for (const t of o.tier || []) if (!TIERS.includes(t)) throw new Error(`--tier must be ${TIERS.join(' or ')}`)
   if (o.importBoj) {
     if (!o.importBoj.every((n) => /^\d{1,6}$/.test(n))) throw new Error('--import-boj takes problem numbers separated by commas')
@@ -186,7 +188,7 @@ export function checkProblem(p, file) {
   const e = p.expected || {}
   if (!GRADES.includes(e.grade)) errs.push(`${file}: expected.grade must be one of ${GRADES.join(', ')}`)
   if (!Array.isArray(e.views) || e.views.some((v) => typeof v !== 'string' || !v.split('|').every((x) => VIEW_TYPES.includes(x)))) errs.push(`${file}: expected.views must list view types (${VIEW_TYPES.join(', ')}), alternatives joined by |`)
-  if (p.category != null && p.category !== NEGATIVE && p.category !== RETIRED && !CATEGORIES.includes(p.category)) errs.push(`${file}: category must be one of the category ids, "${NEGATIVE}" or "${RETIRED}"`)
+  if (p.category != null && p.category !== NEGATIVE && p.category !== RETIRED && p.category !== OTHER && !CATEGORIES.includes(p.category)) errs.push(`${file}: category must be one of the category ids, "${OTHER}", "${NEGATIVE}" or "${RETIRED}"`)
   if (p.tier != null && !TIERS.includes(p.tier)) errs.push(`${file}: tier must be ${TIERS.join(' or ')}`)
   return errs
 }
@@ -657,6 +659,16 @@ export function randomCompared(r) {
 // negative 분류와, 분류 없이 기대 등급이 NONE 인 문제는 등급 일치만 본다
 function isNegative(row) {
   return row.category === NEGATIVE || (row.category == null && row.expected.grade === 'NONE')
+}
+
+/*
+ * 기대 뷰 유형이 그려졌는가. 원소 "a|b" 는 대안 중 하나가 있으면 된다. 기대 뷰가 비어 있으면 판정하지 않는다(null).
+ * types 는 결과의 뷰 유형 목록(result.viewTypes). 결과가 없으면 false
+ */
+export function viewsMatchOf(expectedViews, types) {
+  if (!Array.isArray(expectedViews) || !expectedViews.length) return null
+  if (!Array.isArray(types)) return false
+  return expectedViews.every((v) => String(v).split('|').some((x) => types.includes(x)))
 }
 
 // 문제 하나의 통과 판정 { pass, reason, undetermined }. 기준은 eval/README.md 의 "통과 기준".
@@ -1720,15 +1732,43 @@ export function catalogProblems(o, dir = null) {
   return loadProblems(dir || o.problems)
 }
 
+/*
+ * 세트 목록의 dir 폴더 문제만 돌린 실행(검증 세트 등)의 카탈로그 실행 항목. 문제별 이력은 카탈로그에 넣지 않고 실행 한 줄만 둔다.
+ * set 은 세트 목록 이름(예: holdout-1), ids 는 비운다(문제별 이력이 없어 직전 실행과의 문제별 비교를 하지 않는다). 세트 목록 없이 돈 실행이면 null
+ */
+export function setRunOf({ rows, meta, outDir, usdSpent }) {
+  const sets = Array.isArray(meta.sets) ? meta.sets : []
+  if (!sets.length || !rows.length) return null
+  const live = rows.filter((r) => r.category !== RETIRED)
+  for (const r of live) if (!r.judge) r.judge = judgeRow(r)
+  return {
+    runId: path.basename(outDir), at: meta.startedAt, outDir: path.relative(ROOT, outDir).replace(/\\/g, '/'),
+    set: sets.join('+'), problems: rows.length,
+    pass: live.filter((r) => r.judge.pass).length, judged: live.length, usd: usdSpent,
+    tiers: tierSummary(live.filter((r) => !isNegative(r))), quality: qualitySummary(live), metrics: metricsSummary(live),
+    scale: meta.scale || null, baseline: meta.code ? meta.code === 'baseline' : path.resolve(meta.feRoot || ROOT) !== ROOT,
+    feHead: meta.feHead || null, aiHead: meta.aiHead || null, ids: [],
+  }
+}
+
 function updateCatalog(o, input, problemsDir = null) {
   if (!o.catalog) return
   const all = catalogProblems(o, problemsDir)
   const x = catalogRunOf(all, input)
+  const jsonFile = catalogJsonPath()
   if (!x) {
-    console.log(`catalog: no result for problems in ${problemsDir || o.problems}, not updated`)
+    // 하위 폴더 세트만 돌린 실행: 실행 기록에 한 줄만 더한다
+    const run = setRunOf(input)
+    const cur = existsSync(jsonFile) ? JSON.parse(readFileSync(jsonFile, 'utf8').replace(/^﻿/, '')) : null
+    if (!run || !cur) {
+      console.log(`catalog: no result for problems in ${problemsDir || o.problems}, not updated`)
+      return
+    }
+    cur.runs = [...(cur.runs || []).filter((r) => r.runId !== run.runId), run].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))
+    cur.updatedAt = new Date().toISOString()
+    writeCatalog(o, cur)
     return
   }
-  const jsonFile = catalogJsonPath()
   const prev = existsSync(jsonFile) ? JSON.parse(readFileSync(jsonFile, 'utf8').replace(/^﻿/, '')) : null
   writeCatalog(o, mergeCatalog(prev, { problems: all, rows: x.rows, run: x.run, docSummaries: docSummaries(o) }))
 }
@@ -1740,17 +1780,22 @@ function rebuildCatalog(o) {
   const dirs = new Set([...prev.runs.map((r) => path.resolve(ROOT, r.outDir)), ...o.rebuildCatalog])
   const all = catalogProblems(o)
   const items = []
+  // 하위 폴더 세트만 돌린 실행(검증 세트)은 실행 기록 한 줄로만 남긴다
+  const setRuns = []
   for (const dir of dirs) {
     const data = readResults(dir)
     if (data.meta.dryRun || data.meta.modelSource === 'cli') continue
-    const x = catalogRunOf(all, { rows: data.configs[0].rows, meta: data.meta, outDir: dir, usdSpent: spentIn(dir) })
+    const input = { rows: data.configs[0].rows, meta: data.meta, outDir: dir, usdSpent: spentIn(dir) }
+    const x = catalogRunOf(all, input)
     if (x) items.push(x)
+    else { const run = setRunOf(input); if (run) setRuns.push(run) }
   }
   items.sort((a, b) => (a.run.at < b.run.at ? -1 : 1))
   let cat = null
   const sums = docSummaries(o)
   for (const x of items) cat = mergeCatalog(cat, { problems: all, rows: x.rows, run: x.run, docSummaries: sums })
   if (!cat) throw new Error('no real run results to build the catalog from')
+  cat.runs = [...cat.runs, ...setRuns].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))
   writeCatalog(o, cat)
   console.log(`catalog rebuilt from ${items.length} run(s)`)
 }
@@ -1831,7 +1876,7 @@ function extractExemplars(o) {
 // ---------- 백준 가져오기 ----------
 
 // 여러 프로세스가 동시에 가져와도 백준 요청 간격을 지키도록 잠금 파일과 마지막 요청 시각을 쓴다
-async function withBojSlot(fn) {
+export async function withBojSlot(fn) {
   const dir = path.join(ROOT, 'eval', 'out')
   mkdirSync(dir, { recursive: true })
   const lock = path.join(dir, '.boj-fetch.lock')
@@ -1860,7 +1905,30 @@ async function withBojSlot(fn) {
   }
 }
 
-/* --import-boj: allgomath-ai 의 백준 파서로 문제를 받아 eval/problems/boj-<번호>.json 을 만든다. 있는 파일은 두고 건너뛴다 */
+/*
+ * 이미 있는 문제 파일의 id -> 그 파일이 있는 폴더. 이 저장소의 eval/problems 와 dir(가져올 폴더)의 부모 폴더 각각에서
+ * 최상위와 바로 아래 하위 폴더를 본다(세트 목록의 dir 폴더가 하위 폴더다). 가져오기가 다른 세트에 이미 있는 문제를 다시 넣지 않게 한다
+ */
+export function existingProblemIds(dirs) {
+  const out = new Map()
+  const scan = (d) => {
+    if (!existsSync(d)) return
+    for (const ent of readdirSync(d, { withFileTypes: true })) {
+      if (ent.isFile() && ent.name.endsWith('.json')) {
+        const id = ent.name.slice(0, -5)
+        if (!out.has(id)) out.set(id, d)
+      }
+    }
+  }
+  for (const root of dirs) {
+    if (!existsSync(root)) continue
+    scan(root)
+    for (const ent of readdirSync(root, { withFileTypes: true })) if (ent.isDirectory()) scan(path.join(root, ent.name))
+  }
+  return out
+}
+
+/* --import-boj: allgomath-ai 의 백준 파서로 문제를 받아 <--problems>/boj-<번호>.json 을 만든다. 있는 파일과 다른 세트 폴더에 이미 있는 번호는 건너뛴다 */
 async function importBoj(o) {
   const fetcherJs = path.join(o.aiDir, 'dist', 'fetch', 'fetcher.js')
   if (!existsSync(fetcherJs)) throw new Error(`${fetcherJs} not found. Run npm run build in ${o.aiDir}`)
@@ -1878,11 +1946,19 @@ async function importBoj(o) {
   const tier = [...o.tier][0]
   mkdirSync(o.problems, { recursive: true })
   const failed = []
+  const duplicate = []
+  const known = existingProblemIds([...new Set([path.join(ROOT, 'eval', 'problems'), path.dirname(o.problems)])])
   for (const n of o.importBoj) {
     const id = `boj-${n}`
     const file = path.join(o.problems, `${id}.json`)
     if (existsSync(file)) {
       console.log(`${id}: exists, skipped`)
+      continue
+    }
+    const where = known.get(id)
+    if (where && path.resolve(where) !== path.resolve(o.problems)) {
+      duplicate.push(n)
+      console.log(`${id}: already in ${where}, skipped`)
       continue
     }
     const url = `https://www.acmicpc.net/problem/${n}`
@@ -1908,6 +1984,7 @@ async function importBoj(o) {
     writeFileSync(file, JSON.stringify(p, null, 2) + '\n', { encoding: 'utf8', flag: 'wx' })
     console.log(`${id}: ${r.title} (${p.samples.length} samples) -> ${file}`)
   }
+  if (duplicate.length) console.log(`duplicate: ${duplicate.join(',')}`)
   if (failed.length) {
     process.exitCode = 1
     console.log(`failed: ${failed.join(',')}`)
@@ -1978,7 +2055,7 @@ async function runOne(o, page, p, server) {
   }
   const r = row.result
   row.gatesPassed = !!(r && r.phase === 'done' && r.gates.A && r.gates.A.ok && r.gates.B && r.gates.B.ok && (!r.gates.C || r.gates.C.ok))
-  row.viewsMatch = !!(r && p.expected.views.every((v) => r.viewTypes.includes(v)))
+  row.viewsMatch = viewsMatchOf(p.expected.views, r ? r.viewTypes : null)
   row.cost = r && r.hash ? costsFor(readAudit(server.logDir), r.hash, row.audit && row.audit.runId) : { pipeline: { usd: 0, calls: [] }, audit: { usd: 0, calls: [] } }
   row.judge = judgeRow(row)
   row.classify = classifyOf(row)

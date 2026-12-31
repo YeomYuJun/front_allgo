@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { mkdtempSync, writeFileSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { judgeRow, passSummary, compareRuns, ledgerTotal, collectCodes, mergeCatalog, renderCatalog, trendRows, retryDelayOf, qualityOf, consistencyOf, replaySeeds, exemplarOf, loadSummary, tierOf, tierSummary, usedVizSolution, claimsText, regradeKit, metricsSummary, metricDrops, rowRender, parseSetFile, capReached, catalogProblems, scaleCompare } from '../../../scripts/ai-eval.mjs'
+import { judgeRow, passSummary, compareRuns, ledgerTotal, collectCodes, mergeCatalog, renderCatalog, trendRows, retryDelayOf, qualityOf, consistencyOf, replaySeeds, exemplarOf, loadSummary, tierOf, tierSummary, usedVizSolution, claimsText, regradeKit, metricsSummary, metricDrops, rowRender, parseSetFile, capReached, catalogProblems, scaleCompare, viewsMatchOf, checkProblem, existingProblemIds } from '../../../scripts/ai-eval.mjs'
 
 const NO_COST = { pipeline: { usd: 0, calls: [] }, audit: { usd: 0, calls: [] } }
 
@@ -311,6 +311,33 @@ describe('ai-eval run limits and problem folders', () => {
     expect(catalogProblems({ problems: dir }).map((x) => x.id)).toEqual(['boj-1000'])
     expect(catalogProblems({ problems: path.join(dir, 'none') }, dir).map((x) => x.id)).toEqual(['boj-1000'])
     expect(() => catalogProblems({ problems: path.join(dir, 'none') })).toThrow(/problem folder not found/)
+  })
+})
+
+describe('expected views, the other category and import duplicates', () => {
+  it('passes an a|b element when one alternative was drawn and does not judge an empty list', () => {
+    expect(viewsMatchOf(['array2d|array1d', 'scalars'], ['array1d', 'scalars'])).toBe(true)
+    expect(viewsMatchOf(['array2d|array1d'], ['graph'])).toBe(false)
+    expect(viewsMatchOf(['graph'], ['graph', 'queue'])).toBe(true)
+    expect(viewsMatchOf([], ['graph'])).toBe(null)
+    expect(viewsMatchOf(['graph'], null)).toBe(false)
+  })
+
+  it('accepts category other in a problem file', () => {
+    const p = { id: 'x1', source: 'operator', statement: 's', samples: [{ input: '1\n', output: '1\n' }], expected: { grade: 'FULL', views: [] }, category: 'other' }
+    expect(checkProblem(p, 'x1.json')).toEqual([])
+    expect(checkProblem({ ...p, category: 'geometry' }, 'x1.json')).toHaveLength(1)
+  })
+
+  it('finds a problem id in the top folder and in set folders', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'agm-dup-'))
+    writeFileSync(path.join(dir, 'x1.json'), '{}')
+    mkdirSync(path.join(dir, 'set-a'))
+    writeFileSync(path.join(dir, 'set-a', 'x2.json'), '{}')
+    const known = existingProblemIds([dir, path.join(dir, 'none')])
+    expect(known.get('x1')).toBe(dir)
+    expect(known.get('x2')).toBe(path.join(dir, 'set-a'))
+    expect(known.has('x3')).toBe(false)
   })
 })
 

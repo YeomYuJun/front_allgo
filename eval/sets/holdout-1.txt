@@ -1,0 +1,137 @@
+dir: holdout-1
+# 검증 세트 holdout-1: 25개 유형에 드는 문제 50개(유형마다 실버 구간 1, 골드 구간 1)와 그 밖의 유형 10개에서 5문제씩 50개. 추첨 절차는 eval/README.md 의 "검증 세트" 절
+# impl-sim
+boj-1158
+boj-2016
+# sorting
+boj-25426
+boj-32029
+# binary-search
+boj-20551
+boj-16434
+# parametric-search
+boj-1477
+boj-23830
+# two-pointers
+boj-10025
+boj-3151
+# sliding-window
+boj-27496
+boj-24453
+# prefix-sum
+boj-17357
+boj-16210
+# greedy
+boj-20310
+boj-32986
+# dp-1d
+boj-17520
+boj-25427
+# dp-2d
+boj-21735
+boj-17953
+# dp-knapsack
+boj-25958
+boj-17208
+# dp-interval
+boj-1823
+boj-1509
+# grid-search
+boj-31575
+boj-19952
+# graph-traversal
+boj-34926
+boj-12893
+# shortest-path
+boj-1058
+boj-1956
+# mst
+boj-6497
+boj-14950
+# topo-sort
+boj-16169
+boj-5021
+# union-find
+boj-10216
+boj-34548
+# range-tree
+boj-28099
+boj-14427
+# stack
+boj-28278
+boj-1863
+# queue-deque
+boj-18258
+boj-1464
+# heap
+boj-1417
+boj-1374
+# string
+boj-9322
+boj-34051
+# number-theory
+boj-10407
+boj-13206
+# backtracking
+boj-15655
+boj-10421
+# other: geometry
+boj-3000
+boj-17386
+boj-14401
+boj-18187
+boj-28683
+# other: string-adv
+boj-14426
+boj-7432
+boj-13507
+boj-13502
+boj-5052
+# other: dp-bitmask
+boj-1029
+boj-1311
+boj-17491
+boj-2098
+boj-15882
+# other: dp-tree
+boj-1949
+boj-14267
+boj-35541
+boj-12978
+boj-25515
+# other: lca-scc
+boj-24955
+boj-11437
+boj-1471
+boj-1761
+boj-1506
+# other: matching-flow
+boj-9576
+boj-6086
+boj-2367
+boj-14433
+boj-1298
+# other: combinatorics
+boj-12024
+boj-34064
+boj-12907
+boj-32206
+boj-32781
+# other: game-theory
+boj-4370
+boj-33011
+boj-34124
+boj-34035
+boj-19595
+# other: divide-conquer
+boj-17297
+boj-6576
+boj-5904
+boj-4779
+boj-6580
+# other: sweeping
+boj-15922
+boj-2024
+boj-32945
+boj-1911
+boj-34156

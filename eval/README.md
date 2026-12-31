@@ -107,6 +107,8 @@ node scripts/ai-eval.mjs --dry-run
 
 결과 폴더에는 `report.md`(첫머리의 실패 분류, 표, 통과 기준 집계, 지표, 금액, 실패 상세), `results.json`, `metrics.json`(실행 규모, 세트 목록, 첫 설정의 지표와 문제 id. 같은 규모의 직전 실행을 찾는 데 쓴다), 설정별 `logs/`(감사 로그), 설정별 `envelopes/<id>.json`(문제마다 프레임이 있는 첫 예제의 재생 봉투. 재생 품질 판정에 쓰고 `--rescore` 가 다시 읽는다), `*.metrics.prom`(종료 직전 `/metrics`)이 생긴다. `eval/out/` 은 git 에 올리지 않는다. Vite 의 HMR 은 끈 채로 띄우므로, 실행 중 다른 작업이 `src/` 를 고쳐도 페이지가 다시 불러와지지 않는다(이미 불러온 코드로 끝까지 돈다).
 
+실행 도중 PC 절전이나 네트워크 단절로 일부 행이 infra 실패(`ended.error`, `harness-error`)로 끝났으면, 그 행만 `--only <id,...>`(세트 폴더 문제는 `--set` 과 함께)로 다른 결과 폴더에 다시 돌린 뒤 `node scripts/ai-merge-rows.mjs <원래 결과 폴더> <다시 돌린 결과 폴더>` 로 행과 재생 봉투를 바꿔 넣는다. 원래 `results.json` 은 `results.before-merge.json` 으로 남고 `meta.merged` 에 가져온 폴더와 문제 id 가 적힌다. `report.md` 와 `metrics.json` 은 다시 쓰지 않으므로 지표는 `ai-scorecard.mjs` 로 다시 센다. 구독 CLI 실행은 호출 하나의 제한 시간이 10분이라, 실행 중 PC 가 절전에 들어가면 깨어난 뒤의 행이 모두 실패한다.
+
 ## 저장 결과 재실행
 
 `scripts/ai-replay.mjs` 는 결과 폴더의 `results.json` 에서 통과 행(저장된 `judge.pass`)을 골라, Claude API 없이 Vite 개발 서버(기본 포트 5176)의 `eval/replay.html` 에서 게이트 C 와 렌더러를 다시 돌린다(`--all` 이면 통과하지 않은 행도). 렌더러별 그림을 나란히 놓아 비교하는 데 쓴다. 재실행 여부와 무관하게 결과 행마다 과정 보고서를 쓴다.
@@ -278,6 +280,32 @@ node scripts/ai-scorecard.mjs eval/out/<실행 폴더> [--config baseline] [--la
 - 통과하지 못한 문제는 풀이 묶음 밖의 지표에서 실패로 센다. 통과했지만 판정하지 못한 문제는 "모름" 으로 따로 센다.
 - 설명과 진행 지표는 첫 예제의 봉투로 센다. 근거 문장(`frame.why`)은 키트 방식 기록에만 있다.
 
+`--append <파일.json>` 을 주면 그 파일의 `runs[]` 에 이 실행의 행을 더한다(같은 `runId` 의 행은 바꾼다). 실행별 이력은 `eval/out/scorecards.json` 에 쌓는다.
+
+```powershell
+node scripts/ai-scorecard.mjs eval/out/<실행 폴더> --append eval/out/scorecards.json --set main100
+```
+
+- 행: `runId`, `label`, `at`, `set`(`--set` 값, 없으면 실행의 세트 목록), `scene`, `modelSource`, `feHead`, `aiHead`, `n`, `kit`, `repairs`, `metrics`(지표마다 `{ pass, unknown, rate }`), `medians`, `groups`(문제 유형이 25개 유형에 드는 묶음 `typed` 와 `category` 가 `other` 인 묶음 `other` 의 같은 집계. 두 묶음이 모두 있을 때만), `judge`·`predict`(같은 폴더에 `judge.json`, `predict.json` 이 있으면 그 요약).
+- 채점과 예측을 지표표보다 나중에 돌렸으면 `--append` 를 한 번 더 실행해 행을 바꾼다.
+- "기대 구조가 화면에 있음" 은 저장된 `viewsMatch` 를 쓰지 않고 `viewsMatchOf` 로 다시 센다. `a|b` 는 대안 중 하나가 그려졌으면 통과, 기대 뷰가 비었으면 판정하지 않음(모름)이다. 2026-12-31 전의 지표표는 `a|b` 를 실패로, 빈 기대 뷰를 통과로 세었으므로 이 지표는 그 날짜 앞뒤로 이어 비교하지 않는다.
+
+## 예측 정답률
+
+`scripts/ai-predict-cli.mjs` 는 재생을 본 사람이 다음 값을 맞힐 수 있는지를 잰다. 모델 호출은 구독으로 로그인한 Claude Code CLI(`claude -p`)이고 API 청구가 없다.
+
+```powershell
+node scripts/ai-predict-cli.mjs eval/out/<실행 폴더> --concurrency 6
+node scripts/ai-predict-cli.mjs eval/out/<실행 폴더> --dry
+```
+
+- 문항: 첫 예제의 봉투에서 값 판의 칸이 1~3개 바뀌는 단계. 키트 기록은 배열 칸(변수는 빼고, 배열 전체를 새로 기록한 단계도 뺀다), 옛 방식 기록은 `array1d.set`, `array2d.set`, `heap.set`, `map.put` 이 값을 바꾼 칸이다. 문제당 최대 8개(`--max-questions`)를 앞·가운데·뒤에서 고르게 고른다.
+- 모델이 받는 것: 지문(1500자까지), 재생한 예제의 입력, 그 단계 전의 화면 값, 직전 14단계의 바뀐 값. 풀이 코드와 코드 줄은 주지 않는다. "설명 있음" 조건에는 풀이 설명(`idea`), 직전 단계들의 근거 문장(없는 단계는 줄 설명), 값 대입 식(`frame.expr`)을 더한다. 묻는 단계 자신의 문장은 주지 않는다.
+- 채점: 모델이 답한 칸(판 이름과 색인 경로)과 값이 바뀐 칸 전부와 같으면 정답이다. 칸만 맞은 비율을 따로 적는다.
+- 출력: `<실행 폴더>/predict.md`(세트 전체와 기록 방식별, 25개 유형에 드는 문제와 그 밖의 유형 문제별 정답률, 설명 이득, 95% 구간의 반폭), `predict.json`. 이미 답을 받은 문항은 건너뛴다(`--redo` 로 다시).
+- 설명 이득은 "설명 있음" 정답률에서 "설명 없음" 정답률을 뺀 값이다. 세트 전체 값으로만 본다(문제별 문항은 8개 이하다).
+- 읽는 모델은 `--model`(기본 `claude-haiku-5-5`)이다. 산출물을 만든 모델보다 낮은 등급을 쓴다. `--dry` 는 모델을 부르지 않고 문항 수와 첫 문항의 두 조건 입력을 출력한다.
+
 ## 기록 채점
 
 `scripts/ai-judge-cli.mjs` 는 숫자로 세기 어려운 여섯 항목(알고리즘 적절성, 코드 가독성, 핵심 상태가 화면에 있음, 설명이 사실임, 설명으로 이해됨, 진행이 자연스러움)을 모델에게 1~5 점으로 채점받는다. 모델 호출은 구독으로 로그인한 Claude Code CLI(`claude -p`)이고 API 청구가 없다.
@@ -303,6 +331,25 @@ node scripts/ai-judge-cli.mjs eval/out/<실행 폴더> --set sample-main --concu
 
 - 세트 목록 파일 `eval/sets/<이름>.txt`: 줄마다 문제 id 하나, `#` 뒤는 주석. `dir: <폴더>` 줄이 있으면 그 세트의 문제 파일은 `--problems` 아래 그 하위 폴더에 있고 도구가 함께 읽는다. 하위 폴더 문제는 기본 실행, 주 세트 집계, 카탈로그(`--problems` 최상위 문제만 다룬다)에 들어가지 않고 `--set <이름>` 으로만 돈다. `--set` 으로 고른 문제는 `tier` 가 `hard` 여도 돈다.
 - 비교: 결과 폴더의 `metrics.json` 을 `eval/out` 바로 아래 폴더에서 찾아, 규모와 dry-run 여부가 같은 가장 최근 실행을 기준으로 삼는다(`--baseline` 을 주면 그 폴더). 구독 CLI 실행(`--model-source cli`)은 기준으로 고르지 않고, 구독 CLI 실행 자신은 `--baseline` 이 없으면 비교하지 않는다. 보고서의 "같은 규모 직전 실행과 비교" 절에 기준 폴더, 통과에서 실패로·실패에서 통과로 바뀐 문제, 지표 표를 적는다. 생성·렌더링·재생 품질·정답 표시 지표가 기준보다 `--tolerance` 보다 더 내려가면 종료 코드 2 로 끝난다. 렌더링·재생 품질·정답 표시는 두 실행 모두 판정한 문제가 있을 때만 비교한다. 같은 규모의 직전 실행이 없으면 비교하지 않고 0 으로 끝난다.
+
+## 검증 세트
+
+조정 세트(주 세트와 보조 세트)는 프롬프트와 규칙을 쓸 때 실패 사례를 보는 세트이고, 검증 세트는 변경을 받아들일지 정할 때만 돌리는 세트다. 문제 파일은 `eval/problems/holdout-<판>`(git 밖), 목록은 `eval/sets/holdout-<판>.txt`(`dir:` 줄이 있어 `--set holdout-<판>` 으로만 돈다)다.
+
+- 규칙: 검증 세트의 문제별 산출물(풀이, 구성, 재생 기록, 채점 사유)을 보고 프롬프트나 규칙을 쓰지 않는다. 보는 것은 지표, 실패 분류, 유형별 집계다.
+- 한 판에서 문제별 산출물을 연 문제가 20개를 넘거나, 그 판으로 내린 받아들임·버림 결정이 10번을 넘으면 그 판을 조정 세트로 내리고 새 시드로 다음 판을 뽑는다. 결정과 열람은 `eval/out/holdout-ledger.md` 에 한 줄씩 적는다.
+- 구성: 25개 유형에 드는 문제 50개(유형마다 실버 5~3 에서 1, 골드 5~4 에서 1)와 그 밖의 유형 10개(기하, KMP·트라이, 비트마스크 DP, 트리 DP, 최소 공통 조상·강한 연결 요소, 이분 매칭·플로, 조합론, 게임 이론, 분할 정복, 스위핑)에서 5문제씩 50개(`category: other`, 실버 3~골드 1). `expected.views` 는 앞의 50개는 유형의 필수 뷰, 뒤의 50개는 빈 목록이다.
+
+뽑는 절차(1판은 2026-12-31, 시드 20261231):
+
+1. 브라우저(로그인한 solved.ac 탭)에서 칸(유형 x 등급 구간)마다 검색 결과를 문제 번호 순으로 읽는다. 검색식은 `*<등급 구간> #<태그> %ko` 다. solved.ac API 는 바깥에서 부르면 자격 증명이 필요해 탭 안에서 읽는다.
+2. 칸마다 `mulberry32(시드 + 칸 번호)` 의 Fisher-Yates 로 순서를 섞는다. 기존 세트의 문제 번호와 백준 번호가 아닌 문제(100000 이상)를 빼고 앞에서부터 후보 파일 `candidates.txt` 에 적는다(형식은 `scripts/ai-holdout-pick.mjs` 의 `parseCandidates`).
+3. 칸의 검색 결과가 0 이면 등급 구간의 위 끝을 한 등급씩 올린다(실버 구간은 골드 4 까지, 골드 구간은 골드 1 까지, 그 밖의 유형은 플래티넘 쪽으로). 실버 구간에서 뽑지 못한 유형은 같은 유형의 골드 구간 목록에서 한 문제를 더 뽑는다.
+4. `node scripts/ai-holdout-pick.mjs <candidates.txt> --decisions <decisions.json>` 이 후보를 순서대로 백준 문제 페이지에서 검사해(요청 간격 2초) 제외 조건에 걸리지 않는 첫 후보를 고른다. 제외 조건: 다른 칸에서 이미 뽑음, 스페셜 저지·인터랙티브·함수 구현·투 스텝·클래스 구현 라벨, 지문에 그림이 있음, 예제가 없거나 6개 이상, 지문이 한국어가 아님.
+5. solved.ac 태그가 없는 유형(`dp-1d`, `dp-2d`, `dp-interval`)은 지문을 읽고 판정해 `decisions.json` 에 번호마다 `ok` 또는 거절 사유를 적는다. 판정이 없는 후보에서 도구가 멈추고 `pending.json` 에 제목과 지문 발췌를 쓴다(`--inspect` 는 멈추지 않고 판정이 필요한 후보를 모두 적는다).
+6. 고른 문제(`picks.json`)를 `ai-eval.mjs --import-boj <번호들> --category <유형 또는 other> --tier <easy|medium> --problems eval/problems/holdout-<판>` 으로 가져오고, `notes` 에 solved.ac 등급과 태그를, `expected.views` 에 유형의 필수 뷰를 적는다.
+
+추첨 기록(`candidates.txt`, `decisions.json`, `picks.md`, `boj-cache/`)은 `eval/out/holdout-<판>/` 에 둔다. `boj-cache` 에는 지문 발췌가 있어 git 에 올리지 않는다.
 
 ## 실패 분류
 
@@ -377,7 +424,7 @@ node scripts/kit-promote.mjs eval/out/<실행 폴더> <문제 id> <name>
 node scripts/ai-eval.mjs --import-boj 1003,9095 --category dp-1d --tier easy
 ```
 
-`allgomath-ai` 의 백준 파서(`--ai-dir` 의 `dist/fetch/`, 빌드 필요)로 문제 페이지를 받아 지문과 예제를 문제 파일에 저장한다. `expected` 는 `{ grade: "FULL", views: [] }`, `summary` 와 `notes` 는 빈 문자열로 만들어지므로 받은 뒤 채운다. 이미 있는 파일은 건너뛴다. 백준 요청 간격은 2초 이상이고, 여러 프로세스가 동시에 가져와도 `eval/out/.boj-fetch.lock` 으로 간격을 지킨다. 실패한 번호는 마지막 줄 `failed:` 에 나오고 종료 코드는 1 이다.
+`allgomath-ai` 의 백준 파서(`--ai-dir` 의 `dist/fetch/`, 빌드 필요)로 문제 페이지를 받아 지문과 예제를 문제 파일에 저장한다. `expected` 는 `{ grade: "FULL", views: [] }`, `summary` 와 `notes` 는 빈 문자열로 만들어지므로 받은 뒤 채운다. 이미 있는 파일은 건너뛴다. 같은 번호가 다른 세트 폴더에 이미 있으면(이 저장소의 `eval/problems` 와 `--problems` 의 부모 폴더 각각에서 최상위와 바로 아래 하위 폴더를 본다) 받지 않고 마지막에 `duplicate:` 줄로 적는다. `--category` 는 25개 유형 id 또는 `other`(25개 유형에 들지 않는 문제) 하나다. 백준 요청 간격은 2초 이상이고, 여러 프로세스가 동시에 가져와도 `eval/out/.boj-fetch.lock` 으로 간격을 지킨다. 실패한 번호는 마지막 줄 `failed:` 에 나오고 종료 코드는 1 이다.
 
 ## 평가 카탈로그
 
@@ -467,7 +514,7 @@ node scripts/ai-eval.mjs --import-boj 1003,9095 --category dp-1d --tier easy
 | `statement`, `samples` | 예 | 지문과 예제 1~5개. 예제 출력은 운영자가 확인한 정답 |
 | `expected.grade` | 예 | 운영자가 정한 기대 등급(이 어휘로 그릴 수 있는가): `FULL`, `PARTIAL`, `NONE` |
 | `expected.views` | 예 | 기대 뷰 유형 목록. `NONE` 이면 빈 배열 |
-| `category` | 아니오 | `retired` 면 교체해 뺀 문제다. `--only` 로 직접 고르지 않으면 실행하지 않고, 통과 집계와 카탈로그 집계에서 빼며, 카탈로그 6.3절과 이력에만 남긴다. 다시 판정할 때 결과 행의 분류와 기대 값은 지금 문제 파일의 값을 쓴다. 그 밖의 값은 분류 id(`impl-sim`, `sorting`, `binary-search`, `parametric-search`, `two-pointers`, `sliding-window`, `prefix-sum`, `greedy`, `dp-1d`, `dp-2d`, `dp-knapsack`, `dp-interval`, `grid-search`, `graph-traversal`, `shortest-path`, `mst`, `topo-sort`, `union-find`, `range-tree`, `stack`, `queue-deque`, `heap`, `string`, `number-theory`, `backtracking`) 또는 `negative` |
+| `category` | 아니오 | `retired` 면 교체해 뺀 문제다. `--only` 로 직접 고르지 않으면 실행하지 않고, 통과 집계와 카탈로그 집계에서 빼며, 카탈로그 6.3절과 이력에만 남긴다. 다시 판정할 때 결과 행의 분류와 기대 값은 지금 문제 파일의 값을 쓴다. 그 밖의 값은 분류 id(`impl-sim`, `sorting`, `binary-search`, `parametric-search`, `two-pointers`, `sliding-window`, `prefix-sum`, `greedy`, `dp-1d`, `dp-2d`, `dp-knapsack`, `dp-interval`, `grid-search`, `graph-traversal`, `shortest-path`, `mst`, `topo-sort`, `union-find`, `range-tree`, `stack`, `queue-deque`, `heap`, `string`, `number-theory`, `backtracking`), `other`(25개 유형에 들지 않는 문제. 세트 목록의 `dir` 폴더에만 둔다) 또는 `negative` |
 | `tier` | 아니오 | `easy`, `medium` 또는 `hard`. 백준 문제 중 `hard` 는 고난도 세트(`set: hard`)로 주 세트 집계에서 빠진다 |
 | `dryRun` | 아니오 | dry-run 에서 가짜 게이트웨이가 돌려줄 단계별 산출물. 스키마는 `allgomath-ai/src/schemas/stages.ts`. `auditPlan`, `auditInsertions` 는 감사 단계의 답이다(없으면 `plan`, `insertions`) |
 
