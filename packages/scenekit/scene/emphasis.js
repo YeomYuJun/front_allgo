@@ -37,7 +37,7 @@ const lineNo = (key) => key.slice(0, key.indexOf(':'))
 
 /*
  * 프레임의 근거 칸(from: { 기록 이름: [색인 경로, ...] })을 장면에 입힌다. decorate 를 거친 장면(바뀐 칸에 recent)을 받는다.
- * 근거 칸에는 후보 색 테두리와 옅은 채움을 얹고, 바뀐 칸(2개까지)으로 화살표를 긋는다. 근거 칸이 한 줄에 3개를 넘으면 한 테두리로 묶어 화살표 하나만 긋는다.
+ * 근거 칸에는 강조 색 점선 테두리와 옅은 채움을 얹고(표시 tag 의 색과 겹치지 않게 점선으로 그린다), 바뀐 칸(2개까지)으로 화살표를 긋는다. 근거 칸이 한 줄에 3개를 넘으면 한 테두리로 묶어 화살표 하나만 긋는다.
  * 다른 구성 줄로 가는 화살표에는 span: true 를 붙인다(줄마다 판이 따로인 3차원 무대는 그 화살표를 그리지 않는다).
  */
 export function applyWhy(scene, from) {
@@ -47,7 +47,7 @@ export function applyWhy(scene, from) {
   const atKey = (n) => (Array.isArray(n.src.at) ? n.src.at.join(',') : String(n.src.at))
   const sources = scene.filter((n) => isCell(n) && want.has(n.src.name) && want.get(n.src.name).has(atKey(n)) && !n.sheet)
   if (!sources.length) return scene
-  const targets = scene.filter((n) => isCell(n) && n.recent && !sources.includes(n)).slice(0, WHY_TARGETS)
+  const targets = scene.filter((n) => isCell(n) && n.recent).slice(0, WHY_TARGETS)
   const out = scene.slice()
   const byLine = new Map()
   for (const s of sources) {
@@ -55,8 +55,8 @@ export function applyWhy(scene, from) {
     if (!byLine.has(line)) byLine.set(line, [])
     byLine.get(line).push(s)
     if (s.kind === 'rect') {
-      const mark = { key: `${line}:whycell:${atKey(s)}`, kind: 'rect', x: s.x, y: s.y, w: s.w, h: s.h, fill: 'st:candidate', opacity: 0.22, z: 0.7 }
-      const ring = { key: `${line}:whyring:${atKey(s)}`, kind: 'rect', x: s.x - 1, y: s.y - 1, w: s.w + 2, h: s.h + 2, stroke: 'st:candidate', z: 1.2 }
+      const mark = { key: `${line}:whycell:${atKey(s)}`, kind: 'rect', x: s.x, y: s.y, w: s.w, h: s.h, fill: 'accent', opacity: 0.12, z: 0.7 }
+      const ring = { key: `${line}:whyring:${atKey(s)}`, kind: 'rect', x: s.x - 1, y: s.y - 1, w: s.w + 2, h: s.h + 2, stroke: 'accent', size: 2, dash: true, z: 1.2 }
       if (s.lift) { mark.lift = s.lift + 0.25; ring.lift = s.lift + 0.5 }
       out.push(mark, ring)
     }
@@ -66,25 +66,25 @@ export function applyWhy(scene, from) {
     if (d < 1) return
     const ux = (b[0] - a[0]) / d, uy = (b[1] - a[1]) / d
     const ca = Math.min(a[2] * 0.6, d / 3), cb = Math.min(b[2] * 0.9, d / 3)
-    const node = { key, kind: 'arrow', x1: a[0] + ux * ca, y1: a[1] + uy * ca, x2: b[0] - ux * cb, y2: b[1] - uy * cb, stroke: 'st:candidate', size: 1.75, z: 3.5 }
+    const node = { key, kind: 'arrow', x1: a[0] + ux * ca, y1: a[1] + uy * ca, x2: b[0] - ux * cb, y2: b[1] - uy * cb, stroke: 'accent', size: 1.75, z: 3.5 }
     if (cross) node.span = true
     // 떠오른 칸 사이의 화살표는 두 끝의 높이 위에 둔다(3차원 무대에서 칸에 가리지 않게)
     if (a[3] > 0 || b[3] > 0) { node.lift1 = a[3] + 1; node.lift2 = b[3] + 1 }
     out.push(node)
   }
   for (const [line, list] of byLine) {
-    let starts = list.map((s) => ({ id: atKey(s), c: centerOf(s) }))
+    let starts = list.map((s) => ({ id: atKey(s), key: s.key, c: centerOf(s) }))
     if (list.length > WHY_ARROWS) {
       const rects = list.filter((s) => s.kind === 'rect')
       if (!rects.length) continue
       const x0 = Math.min(...rects.map((n) => n.x)), x1 = Math.max(...rects.map((n) => n.x + n.w))
       const y0 = Math.min(...rects.map((n) => n.y)), y1 = Math.max(...rects.map((n) => n.y + n.h))
-      out.push({ key: `${line}:whybox:0`, kind: 'path', points: [[x0 - 2, y0 - 2], [x1 + 2, y0 - 2], [x1 + 2, y1 + 2], [x0 - 2, y1 + 2]], closed: true, stroke: 'st:candidate', size: 2.5, z: 2.5 })
+      out.push({ key: `${line}:whybox:0`, kind: 'path', points: [[x0 - 2, y0 - 2], [x1 + 2, y0 - 2], [x1 + 2, y1 + 2], [x0 - 2, y1 + 2]], closed: true, stroke: 'accent', size: 2, dash: true, z: 2.5 })
       starts = [{ id: 'box', c: [(x0 + x1) / 2, (y0 + y1) / 2, Math.min(x1 - x0, y1 - y0) / 2, Math.max(...rects.map((n) => n.lift || 0))] }]
     }
     targets.forEach((t, j) => {
       const tl = lineNo(t.key)
-      for (const s of starts) arrow(`${tl}:whyarrow:${line}.${s.id}>${j}`, s.c, centerOf(t), tl !== line)
+      for (const s of starts) if (s.key !== t.key) arrow(`${tl}:whyarrow:${line}.${s.id}>${j}`, s.c, centerOf(t), tl !== line)
     })
   }
   return out
