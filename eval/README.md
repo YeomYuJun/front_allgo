@@ -349,6 +349,12 @@ node scripts/ai-judge-cli.mjs eval/out/<실행 폴더> --set sample-main --concu
 5. solved.ac 태그가 없는 유형(`dp-1d`, `dp-2d`, `dp-interval`)은 지문을 읽고 판정해 `decisions.json` 에 번호마다 `ok` 또는 거절 사유를 적는다. 판정이 없는 후보에서 도구가 멈추고 `pending.json` 에 제목과 지문 발췌를 쓴다(`--inspect` 는 멈추지 않고 판정이 필요한 후보를 모두 적는다).
 6. 고른 문제(`picks.json`)를 `ai-eval.mjs --import-boj <번호들> --category <유형 또는 other> --tier <easy|medium> --problems eval/problems/holdout-<판>` 으로 가져오고, `notes` 에 solved.ac 등급과 태그를, `expected.views` 에 유형의 필수 뷰를 적는다.
 
+문제 파일이 없는 PC 에서는 저장소에 있는 추첨 결과 `eval/sets/holdout-<판>.picks.json`(번호, 칸, 등급, 태그만 있다)로 같은 세트를 다시 만든다. `allgomath-ai` 를 빌드한 뒤 실행한다. 백준 요청 간격 때문에 100문제에 4분쯤 걸린다.
+
+```powershell
+node scripts/ai-holdout-pick.mjs --picks eval/sets/holdout-1.picks.json --apply eval/problems/holdout-1 --restore
+```
+
 추첨 기록(`candidates.txt`, `decisions.json`, `picks.md`, `boj-cache/`)은 `eval/out/holdout-<판>/` 에 둔다. `boj-cache` 에는 지문 발췌가 있어 git 에 올리지 않는다.
 
 ## 실패 분류

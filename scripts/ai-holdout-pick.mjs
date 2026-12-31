@@ -4,6 +4,7 @@
 //       node scripts/ai-holdout-pick.mjs <candidates.txt> --apply <문제 폴더> [--set-file <eval/sets/이름.txt>]  (가져온 문제 파일에 notes 와 expected.views 를 적고 세트 목록을 쓴다)
 // 출력: <out>/picks.json(고른 문제), picks.md(칸별로 고른 문제와 건너뛴 후보의 사유), boj-cache/<번호>.json(페이지 검사 결과. 지문 발췌가 있어 git 밖에 둔다)
 
+import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -94,9 +95,26 @@ export const TYPE_VIEWS = {
  * 세트 목록 파일(--set-file)을 쓴다. tags.json({ "<번호>": ["태그 키", ...] })이 picks.json 옆에 있으면 태그를 함께 적는다
  */
 function apply(o, out) {
-  const picks = JSON.parse(readFileSync(path.join(out, 'picks.json'), 'utf8'))
+  const picks = JSON.parse(readFileSync(o.picks || path.join(out, 'picks.json'), 'utf8').replace(/^\uFEFF/, ''))
   const tagsFile = path.join(out, 'tags.json')
   const tags = existsSync(tagsFile) ? JSON.parse(readFileSync(tagsFile, 'utf8').replace(/^\uFEFF/, '')) : {}
+  // 저장소에 둔 추첨 결과(eval/sets/<판>.picks.json)는 문제마다 tags 를 함께 갖는다
+  for (const p of picks) if (Array.isArray(p.tags) && !tags[p.number]) tags[p.number] = p.tags
+  // --restore: 문제 파일이 없는 PC 에서 추첨 결과대로 백준에서 다시 가져온다(유형과 난이도별로 ai-eval.mjs --import-boj 를 부른다)
+  if (o.restore) {
+    const groups = new Map()
+    for (const p of picks) {
+      const k = `${p.layer === 'typed' ? p.type : 'other'} ${p.slot === 'S' ? 'easy' : 'medium'}`
+      if (!groups.has(k)) groups.set(k, [])
+      groups.get(k).push(p.number)
+    }
+    for (const [k, nums] of groups) {
+      const [category, tier] = k.split(' ')
+      const r = spawnSync(process.execPath, [path.join(path.dirname(fileURLToPath(import.meta.url)), 'ai-eval.mjs'), '--import-boj', nums.join(','), '--category', category, '--tier', tier, '--problems', o.apply], { encoding: 'utf8' })
+      const bad = String(r.stdout || '').split('\n').filter((l) => /failed|duplicate|invalid/.test(l)).join('; ')
+      console.log(`${k}: ${nums.length} problem(s)${bad ? ` ${bad}` : ''}`)
+    }
+  }
   const missing = []
   for (const p of picks) {
     const file = path.join(o.apply, `${p.id}.json`)
@@ -130,8 +148,12 @@ async function main() {
     else if (a === '--inspect') o.inspect = true
     else if (a === '--apply') o.apply = path.resolve(argv[++i])
     else if (a === '--set-file') o.setFile = path.resolve(argv[++i])
+    else if (a === '--picks') o.picks = path.resolve(argv[++i])
+    else if (a === '--restore') o.restore = true
     else if (!a.startsWith('--')) o.file = path.resolve(a)
   }
+  // --picks 로 추첨 결과 파일을 직접 주면 후보 파일 없이 --apply 만 한다
+  if (o.apply && o.picks) return apply(o, path.dirname(o.picks))
   if (!o.file) { console.log('usage: node scripts/ai-holdout-pick.mjs <candidates.txt> [--out 폴더] [--decisions 파일.json] [--inspect] | --apply <문제 폴더> [--set-file 파일]'); return }
   if (o.apply) return apply(o, o.out || path.dirname(o.file))
   const out = o.out || path.dirname(o.file)
